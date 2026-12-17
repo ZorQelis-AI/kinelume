@@ -633,12 +633,29 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     { offset: height * stride, stride },
     { offset: height * 1.5 * stride, stride },
   ];
-  const BT709: VideoColorSpaceInit = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
-
-  function i420Frame(timestamp: number, duration: number) {
+  /** The finished frame as I420 in `yuvBytes` (rows padded to `stride`), converted on the GPU. */
+  function readI420() {
     yuv.uniforms.uMap!.value = final.texture;
     draw(yuv, yuvTarget);
     renderer.readRenderTargetPixels(yuvTarget, 0, 0, yuvColumns, height * 2, yuvBytes);
+  }
+  /** The same, packed without padding as FFmpeg's yuv420p expects: Y, then U, then V. */
+  const packed = new Uint8Array(width * height * 1.5);
+  function packedI420() {
+    readI420();
+    const half = width / 2;
+    if (stride === width) packed.set(yuvBytes.subarray(0, width * height), 0);
+    else for (let y = 0; y < height; y++) packed.set(yuvBytes.subarray(y * stride, y * stride + width), y * width);
+    for (const [plane, from] of [[0, height * stride], [1, height * 1.5 * stride]] as const) {
+      const to = width * height + plane * half * (height / 2);
+      for (let y = 0; y < height / 2; y++) packed.set(yuvBytes.subarray(from + y * stride, from + y * stride + half), to + y * half);
+    }
+    return packed;
+  }
+  const BT709: VideoColorSpaceInit = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
+
+  function i420Frame(timestamp: number, duration: number) {
+    readI420();
     return new VideoFrame(yuvBytes, { format: 'I420', codedWidth: width, codedHeight: height, timestamp, duration, layout: yuvLayout, colorSpace: BT709 });
   }
 
@@ -725,21 +742,45 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   /** When FFmpeg encodes: send raw RGBA (bottom row first; straight alpha when transparent). */
   const pixels = new Uint8Array(width * height * 4);
   let sending: Promise<unknown> = Promise.resolve();
+  // Frames go over a WebSocket to this page's own server (see engine/uplink.ts); HTTP is the fallback.
+  let uplink: Promise<WebSocket | null> | null = null;
+  const replies: ((text: string) => void)[] = [];
+  const openUplink = () => (uplink ??= new Promise<WebSocket | null>((resolve) => {
+    let socket: WebSocket;
+    try { socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/uplink`, [`kinelume.${options.token}`]); } catch { resolve(null); return; }
+    socket.binaryType = 'arraybuffer';
+    socket.onopen = () => resolve(socket);
+    socket.onerror = () => resolve(null);
+    socket.onclose = () => { uplink = null; for (const reply of replies.splice(0)) reply('error: the uplink closed'); };
+    socket.onmessage = (event) => replies.shift()?.(String(event.data));
+  }));
   async function postRaw(name: string, body: Blob) {
+    const socket = await openUplink();
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      const label = new TextEncoder().encode(name);
+      const reply = new Promise<string>((done) => replies.push(done));
+      socket.send(new Blob([new Uint8Array([label.length]), label, body]));
+      const text = await reply;
+      if (text !== 'ok') throw new Error(`Sending a frame to FFmpeg failed (${text}).`);
+      return;
+    }
     const response = await fetch(`/raw/${name}`, { method: 'POST', body, headers: { 'x-kl-token': options.token } });
     if (!response.ok) throw new Error(`Sending a frame to FFmpeg failed (${response.status}).`);
   }
   /**
    * Returns once the frame is on its way, so the next one is drawn while this one travels. One frame travels at a
-   * time, which keeps them in order; a failure is thrown by the next frame or by flushRaw. The body is a Blob because
-   * Chrome copies any other body, in full, to the debugging connection that guards the network: 0.6 s for a frame.
+   * time, which keeps them in order; a failure is thrown by the next frame or by flushRaw.
    */
-  async function sendRaw(name: string, frame: number, items: { plane: string; url: string }[] = [], shots?: LiveFrame) {
+  async function sendRaw(name: string, frame: number, items: { plane: string; url: string }[] = [], shots?: LiveFrame, format: 'rgba' | 'i420' = 'rgba') {
     const drawn = shots ? await drawLive(shots.shots, shots.fresh) : 0;
     await setLive(items);
     renderFinal(frame);
-    renderer.readRenderTargetPixels(final, 0, 0, width, height, pixels);
-    const body = new Blob([pixels]);
+    let body: Blob;
+    if (format === 'i420') body = new Blob([packedI420()]);
+    else {
+      renderer.readRenderTargetPixels(final, 0, 0, width, height, pixels);
+      body = new Blob([pixels]);
+    }
     await sending;
     sending = postRaw(name, body);
     sending.catch(() => { /* thrown where it is awaited */ });

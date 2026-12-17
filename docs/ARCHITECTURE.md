@@ -69,7 +69,7 @@ Dependencies point downwards: front ends → session → (bundle, server, browse
 ### Output planning (`engine/output.ts`)
 
 - `planOutput(file, request)` is pure and throws `OutputError` for anything impossible. Its `key` names everything that changes encoded bytes and is part of every segment's cache key.
-- H.264 without `--crf` or alpha goes through the browser; everything else through FFmpeg with RGBA input. Raw frames are posted as Blobs (any other request body is copied to the debugging connection, which is slow), one at a time, while the next frame is drawn. Every path writes BT.709 limited range.
+- H.264 without `--crf` or alpha goes through the browser; everything else through FFmpeg with RGBA input. Raw frames travel over a WebSocket to the session's server (`engine/uplink.ts`; HTTP bodies pass through request interception, which is slow), one at a time while the next frame is drawn; opaque 4:2:0 output gets I420 converted on the GPU, everything else RGBA. Every path writes BT.709 limited range.
 
 ### The cache (`.kinelume/`)
 

@@ -3,6 +3,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { publish } from './fsutil';
+import { acceptUplink } from './uplink';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
@@ -200,6 +201,14 @@ export async function serve(roots: ServerRoots) {
     }
   });
 
+  // Raw frames for FFmpeg arrive over a WebSocket: see uplink.ts for why and how it is guarded.
+  const uplinks = new Set<import('node:stream').Duplex>();
+  server.on('upgrade', (request, socket) => {
+    if (acceptUplink(request, socket, `127.0.0.1:${port}`, token, () => rawSink, MAX_BODY)) {
+      uplinks.add(socket);
+      socket.on('close', () => uplinks.delete(socket));
+    }
+  });
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', done); });
   port = (server.address() as { port: number }).port;
   return {
@@ -212,7 +221,7 @@ export async function serve(roots: ServerRoots) {
     /** Hands a freshly photographed live plane to the compositor page. */
     putLive(key: string, data: Buffer) { live.set(key, data); },
     releaseLive(key: string) { live.delete(key); },
-    close: () => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }),
+    close: () => new Promise<void>((done) => { for (const socket of uplinks) socket.destroy(); server.closeAllConnections(); server.close(() => done()); }),
   };
 }
 

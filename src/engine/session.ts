@@ -17,7 +17,7 @@ import { bundle, bundleWorld, BuildError } from './bundle';
 import { FRAMEWORK_MODULES } from './paths';
 import { cachedMesh } from './model';
 import { atomicWrite } from './fsutil';
-import { finalArgs, OutputError, planOutput, segmentEncoder, type OutputPlan, type OutputRequest } from './output';
+import { finalArgs, OutputError, planOutput, rawFormat, rawInput, segmentEncoder, type OutputPlan, type OutputRequest } from './output';
 import { contained, inside, serve } from './server';
 
 const run = promisify(execFile);
@@ -800,9 +800,11 @@ export class Session {
     }
 
     const size = (await this.comp.evaluate('[window.__comp.width, window.__comp.height]')) as [number, number];
-    const { args } = segmentEncoder(plan, await ffmpegEncoders(), this.doc.fps);
+    const format = rawFormat(plan, size[0], size[1]);
+    const { args } = segmentEncoder(plan, await ffmpegEncoders(), this.doc.fps, format);
+    const frameBytes = size[0] * size[1] * (format === 'i420' ? 1.5 : 4);
     const partial = `${finalFile}.${this.runId}.part`;
-    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', size.join('x'), '-r', String(this.doc.fps), '-i', '-',
+    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', ...rawInput(format, size[0], size[1], this.doc.fps),
       ...args, '-f', 'matroska', partial], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
     this.children.add(ffmpeg);
     let failure: Error | null = null;
@@ -825,8 +827,8 @@ export class Session {
     return {
       frame: async (f, items = [], live) => {
         if (failure) throw new Error(`FFmpeg stopped: ${(failure as Error).message} ${stderr.trim()}`.trim());
-        const drawn = (await this.comp.evaluate((name, frame, list, shots) => (window as any).__comp.sendRaw(name, frame, list, shots), key, f, items, live)) as number;
-        sent += size[0] * size[1] * 4;
+        const drawn = (await this.comp.evaluate((name, frame, list, shots, raw) => (window as any).__comp.sendRaw(name, frame, list, shots, raw), key, f, items, live, format)) as number;
+        sent += frameBytes;
         if (sent > SENT_LIMIT) {
           sent = 0;
           await this.freeSent();
