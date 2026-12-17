@@ -278,3 +278,8 @@ export interface RawDocument {
   audio: AudioSpec[];
   findings: Finding[];
 }
+
+/** The live planes of one scene on screen at a frame, with the scene's local time and each plane's drawing scale. */
+export interface LiveShot { scene: number; t: number; planes: { id: string; rect: Rect; scale: number }[] }
+/** A frame's live planes; `fresh` draws all of them, otherwise only those that changed since the previous frame. */
+export interface LiveFrame { shots: LiveShot[]; fresh: boolean }

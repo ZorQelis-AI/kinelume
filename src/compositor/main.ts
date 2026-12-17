@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { evaluate, ease } from '../shared/anim';
 import { planeState, sceneAt, type PlaneState } from '../shared/timeline';
-import type { Effects, LayerDoc, Measurement, PlaneDoc, Rect, SceneDoc, VideoDoc } from '../shared/types';
+import type { Effects, LayerDoc, LiveFrame, LiveShot, Measurement, PlaneDoc, Rect, SceneDoc, VideoDoc } from '../shared/types';
 import * as glsl from './shaders';
 import { createOptics } from './optics';
 import { createScene3D, type Scene3D } from './scene3d';
@@ -178,15 +178,22 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   async function setTexture(id: string, url: string, mips = true) {
     const pending = decoded.get(url);
     decoded.delete(url);
-    const image = await (pending ?? load(url));
+    useImage(id, await (pending ?? load(url)), mips);
+  }
+
+  /**
+   * Puts an image behind a plane: a decoded photograph (premultiplied when decoded) or a canvas the live page was drawn
+   * into (premultiplied inside the canvas, and kept so when uploaded). Either way the texture holds premultiplied colour.
+   */
+  function useImage(id: string, image: ImageBitmap | HTMLCanvasElement, mips: boolean) {
     const known = textures.get(id);
     const sameSize = !!known && sizeOf(known) === `${image.width}x${image.height}`;
     if (known && !sameSize) known.dispose();
-    const previous = known?.image as ImageBitmap | undefined;
+    const previous = known?.image as ImageBitmap | HTMLCanvasElement | undefined;
     const texture = sameSize ? known : new THREE.Texture();
     texture.image = image;
     texture.flipY = false;
-    texture.premultiplyAlpha = false;
+    texture.premultiplyAlpha = image instanceof HTMLCanvasElement;
     texture.colorSpace = THREE.NoColorSpace;
     texture.generateMipmaps = mips;
     texture.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
@@ -200,7 +207,98 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
       screen.needsUpdate = true;
     }
     // The GPU has its own copy now.
-    if (previous && 'close' in previous) previous.close();
+    if (previous && previous !== image && 'close' in previous) previous.close();
+  }
+
+  // ---- live elements drawn in place ----
+  // Chrome's HTML-in-canvas draws an element of this page into a canvas, with no screenshot, PNG or second browser.
+  // A copy of the stage page sits in a frame inside a drawable canvas; each live plane is isolated there exactly as it
+  // is for a photograph, drawn at the photograph's scale into a canvas of its own, and uploaded from that canvas.
+  let live: { host: HTMLCanvasElement; frame: HTMLIFrameElement; win: any; pad: number } | null = null;
+  const liveImages = new Map<string, HTMLCanvasElement>();
+  const liveDrawn = new Set<string>();
+
+  /** Opens the live page. Returns '' when live planes can be drawn here, otherwise why not. */
+  async function openLive(pad: number, planes: { id: string; rect: Rect }[]): Promise<string> {
+    if (typeof (CanvasRenderingContext2D.prototype as any).drawElementImage !== 'function' || typeof (HTMLCanvasElement.prototype as any).requestPaint !== 'function') {
+      return 'this browser cannot draw elements into a canvas';
+    }
+    const host = document.createElement('canvas');
+    host.setAttribute('layoutsubtree', '');
+    host.setAttribute('content', 'drawable');
+    host.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
+    const frame = document.createElement('iframe');
+    frame.setAttribute('drawable', '');
+    frame.style.cssText = `display:block;width:${doc.width + 2 * pad}px;height:${doc.height + 2 * pad}px;border:0;background:transparent`;
+    host.appendChild(frame);
+    document.body.appendChild(host);
+    const fail = (why: string) => { host.remove(); return why; };
+    const loaded = new Promise((done) => frame.addEventListener('load', done, { once: true }));
+    frame.src = '/stage.html';
+    await loaded;
+    const win = frame.contentWindow as any;
+    for (const end = performance.now() + 60_000; !win.__klReady && !win.__klError && performance.now() < end;) await new Promise((done) => setTimeout(done, 20));
+    if (!win.__klReady) return fail(`the live page did not load (${win.__klError ?? 'timed out'})`);
+    const raw = win.__kl.collect() as { scenes: { layers: { kind: string; planes?: { id: string; rect: Rect }[] }[] }[] };
+    const rects = new Map(raw.scenes.flatMap((s) => s.layers.flatMap((l) => (l.planes ?? []).map((p) => [p.id, p.rect] as const))));
+    // The frame is larger than the stage page's window (vw, vh and media queries see a different size): if that moved
+    // anything, drawing here would not match the photographs.
+    for (const p of planes) {
+      const rect = rects.get(p.id);
+      if (!rect || rect.some((v, i) => Math.abs(v - p.rect[i]!) > 0.5)) return fail(`the layout of ${p.id} depends on the window size`);
+    }
+    live = { host, frame, win, pad };
+    return '';
+  }
+
+  const painted = (host: HTMLCanvasElement) => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('The live page was not painted within 5 seconds.')), 5000);
+    host.addEventListener('paint', () => { clearTimeout(timer); resolve(); }, { once: true });
+    (host as any).requestPaint();
+  });
+
+  /**
+   * Draws the live planes of one frame. `shots` are the scenes on screen with their local time and live planes;
+   * a plane is drawn again only when it changed since it was last drawn, or always when `fresh`. Returns how many
+   * were drawn.
+   */
+  async function drawLive(shots: LiveShot[], fresh: boolean): Promise<number> {
+    if (!live) throw new Error('Live planes are not drawn in this page.');
+    const { host, frame, win, pad } = live;
+    if (fresh) liveDrawn.clear();
+    let count = 0;
+    for (const shot of shots) {
+      const changed = new Set((await win.__kl.prepare(shot.scene, shot.t, shot.planes.map((p) => p.id))) as string[]);
+      for (const p of shot.planes) {
+        if (liveDrawn.has(p.id) && !changed.has(p.id)) continue;
+        const [x, y, w, h] = p.rect;
+        const width = Math.max(1, Math.round(w * p.scale));
+        const height = Math.max(1, Math.round(h * p.scale));
+        // Resizing the canvas drops what its children last painted, so it comes before the paint that is drawn; it only
+        // grows, so planes of different sizes do not resize it every time.
+        if (host.width < width || host.height < height) {
+          host.width = Math.max(host.width, width);
+          host.height = Math.max(host.height, height);
+        }
+        win.__kl.isolate(p.id, false);
+        await painted(host);
+        const ctx = host.getContext('2d')!;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.setTransform(p.scale, 0, 0, p.scale, -(pad + x) * p.scale, -(pad + y) * p.scale);
+        (ctx as any).drawElementImage(frame, 0, 0);
+        let image = liveImages.get(p.id);
+        if (!image) liveImages.set(p.id, (image = document.createElement('canvas')));
+        if (image.width !== width || image.height !== height) { image.width = width; image.height = height; }
+        const copy = image.getContext('2d')!;
+        copy.clearRect(0, 0, width, height);
+        copy.drawImage(host, 0, 0, width, height, 0, 0, width, height);
+        useImage(p.id, image, false);
+        liveDrawn.add(p.id);
+        count++;
+      }
+    }
+    return count;
   }
 
   /** The same photograph, tagged as sRGB so 3D lighting treats it correctly. */
@@ -612,10 +710,12 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   const setLive = (items: { plane: string; url: string }[]) =>
     Promise.all(items.map((i) => setTexture(i.plane, i.url, false))).then(() => undefined);
 
-  /** Takes this frame's live photographs, then encodes it: one call from the engine instead of two. */
-  async function encodeWith(items: { plane: string; url: string }[], frame: number) {
+  /** Takes this frame's live photographs or draws its live planes, then encodes it: one call from the engine. */
+  async function encodeWith(items: { plane: string; url: string }[], frame: number, shots?: LiveFrame) {
+    const drawn = shots ? await drawLive(shots.shots, shots.fresh) : 0;
     await setLive(items);
     await encodeFrame(frame);
+    return drawn;
   }
 
   async function encodeRange(from: number, to: number) {
@@ -634,7 +734,8 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
    * time, which keeps them in order; a failure is thrown by the next frame or by flushRaw. The body is a Blob because
    * Chrome copies any other body, in full, to the debugging connection that guards the network: 0.6 s for a frame.
    */
-  async function sendRaw(name: string, frame: number, items: { plane: string; url: string }[] = []) {
+  async function sendRaw(name: string, frame: number, items: { plane: string; url: string }[] = [], shots?: LiveFrame) {
+    const drawn = shots ? await drawLive(shots.shots, shots.fresh) : 0;
     await setLive(items);
     renderFinal(frame);
     renderer.readRenderTargetPixels(final, 0, 0, width, height, pixels);
@@ -642,6 +743,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     await sending;
     sending = postRaw(name, body);
     sending.catch(() => { /* thrown where it is awaited */ });
+    return drawn;
   }
   /** Waits for the last frame to arrive, and leaves the line clear for the next segment even after a failure. */
   async function flushRaw() {
@@ -700,7 +802,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     width, height, gpu, transparent, setTexture, prefetch, encodeWith, prepare, renderFrame, measure, encoderSupport,
     /** GPU problems since the last call. */
     errors: () => errors.splice(0),
-    startSegment, encodeFrame, encodeRange, finishSegment, abortSegment, sendRaw, flushRaw,
+    startSegment, encodeFrame, encodeRange, finishSegment, abortSegment, sendRaw, flushRaw, openLive, drawLive,
     png: () => canvas.toDataURL('image/png'),
   };
 }

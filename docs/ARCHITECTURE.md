@@ -18,7 +18,8 @@ STAGE page ── mount(props) ─ collect ─▶ RawDocument ─ resolveDocumen
    │  models: CSG meshes on the CPU (cached)                                           engine/model.ts
    ▼
 COMPOSITOR page ── setup(doc) ── per frame: planes + backdrops + particles + 3D + effects     compositor/*
-   │  live planes: photographed again only when they change (1–8 stage tabs)          engine/session.ts (capture*)
+   │  live planes: drawn into their textures by a copy of the stage page in the        compositor/main.ts (drawLive)
+   │  compositor (HTML-in-canvas), only when they change; else photographed (1–8 tabs)  engine/session.ts (capture*)
    ▼
 segments (one per scene, cached by content)                                            engine/output.ts plans them
    ├─ H.264 via the browser's encoder: GPU → I420 (BT.709, limited) → .h264

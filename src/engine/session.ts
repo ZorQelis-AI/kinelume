@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import type { Browser, CDPSession, Page } from 'puppeteer-core';
 import { mixAudio, normalise } from '../audio/mix';
 import { planeState, resolveDocument, sceneAt, ValidationError } from '../shared/timeline';
-import type { Finding, Measurement, PlaneDoc, RawDocument, SceneDoc, VideoDoc } from '../shared/types';
+import type { Finding, LiveFrame, LiveShot, Measurement, PlaneDoc, RawDocument, SceneDoc, VideoDoc } from '../shared/types';
 import type { Props } from '../index';
 import type { PropsIssue } from '../stage/runtime';
 import { glMode, launch, type GlMode } from './browser';
@@ -110,7 +110,8 @@ function defaultWorkers() {
 type Live = PlaneDoc & { scene: number; texture: boolean };
 interface FrameCaptures { frame: number; items: { plane: string; key: string }[] }
 interface Sink {
-  frame(frame: number, items?: { plane: string; url: string }[]): Promise<void>;
+  /** Encodes a frame; returns how many live planes the compositor drew for it. */
+  frame(frame: number, items?: { plane: string; url: string }[], live?: LiveFrame): Promise<number>;
   finish(): Promise<void>;
   /** Stops encoding and removes what was written; safe to call after a failure. */
   abort(): Promise<void>;
@@ -180,6 +181,11 @@ export class Session {
   private stages: Page[] = [];
   private comp!: Page;
   private compHeap!: CDPSession;
+  /**
+   * How live planes reach the compositor: drawn there with Chrome's HTML-in-canvas, or photographed in stage tabs.
+   * `KINELUME_LIVE=screenshot` forces photographs; `canvas` makes an unsupported browser an error instead of a fallback.
+   */
+  liveMode: 'canvas' | 'screenshot' = 'screenshot';
   private server!: Awaited<ReturnType<typeof serve>>;
   private live: Live[] = [];
   /** Per scene: everything its 3D is made of (meshes, models, worlds and the files those load). */
@@ -332,6 +338,17 @@ export class Session {
     loaded.forEach((files, i) => this.modelKeys[i]!.push(...files.map((file) => this.fileKey(file))));
     await this.gpuCheck();
     this.lap('3d setup');
+    this.liveMode = 'screenshot';
+    const wanted = process.env.KINELUME_LIVE ?? 'auto';
+    if (this.live.length && wanted !== 'screenshot') {
+      const why = (await this.comp.evaluate(
+        (pad, planes) => (window as any).__comp.openLive(pad, planes), PAD, this.live.map((p) => ({ id: p.id, rect: p.rect })),
+      ).catch((error: Error) => error.message.split('\n')[0]!)) as string;
+      if (!why) this.liveMode = 'canvas';
+      else if (wanted === 'canvas') throw new Error(`KINELUME_LIVE=canvas, but live elements cannot be drawn in the canvas: ${why}.`);
+      else this.options.log(`Live elements are photographed: ${why}.`);
+      this.lap('live page');
+    }
     // Only rendering needs the answer (see resolveEncoder), so stills and checks never wait for it.
     this.encoderProbe = probe;
     this.gpu = (await this.comp.evaluate('window.__comp.gpu')) as string;
@@ -562,7 +579,7 @@ export class Session {
       const [x, y, width, height] = plane.rect;
       const png = await page.screenshot({
         type: 'png', omitBackground: true, captureBeyondViewport: true, optimizeForSpeed: true,
-        clip: { x: PAD + x, y: PAD + y, width, height, scale: plane.capture.scale * Math.min(1, this.options.scale * 1.5) },
+        clip: { x: PAD + x, y: PAD + y, width, height, scale: this.captureScale(plane) },
       });
       return Buffer.from(png);
     } finally {
@@ -613,6 +630,20 @@ export class Session {
   private async useCaptures(items: FrameCaptures['items']) {
     await this.setTextures(items.map((i) => ({ plane: i.plane, url: `/live/${i.key}` })));
     for (const item of items) this.server.releaseLive(item.key);
+  }
+
+  /** The scale a plane is photographed or drawn at: sharper when the camera enlarges it, smaller for drafts. */
+  private captureScale(plane: PlaneDoc) {
+    return plane.capture.scale * Math.min(1, this.options.scale * 1.5);
+  }
+
+  /** What the compositor draws of the live planes at a frame (see `LiveShot`). */
+  private liveShots(frame: number): LiveShot[] {
+    return this.onScreen(frame).map(([index, local]) => ({
+      scene: index,
+      t: local,
+      planes: this.live.filter((p) => p.scene === index && (p.texture || planeState(p, local))).map((p) => ({ id: p.id, rect: p.rect, scale: this.captureScale(p) })),
+    })).filter((shot) => shot.planes.length);
   }
 
   /** Scenes on screen at a frame: the current one, and the previous one during a transition. */
@@ -668,7 +699,9 @@ export class Session {
 
   /** Draws a frame into the compositor's canvas (not encoded). */
   async draw(frame: number, hide: string[] = []) {
-    if (this.live.length) {
+    if (this.live.length && this.liveMode === 'canvas') {
+      this.stats.liveCaptures += (await this.comp.evaluate((shots) => (window as any).__comp.drawLive(shots, true), this.liveShots(frame) as any)) as number;
+    } else if (this.live.length) {
       const [captured] = await this.captureChunk(this.stages[0]!, frame, frame + 1);
       await this.useCaptures(captured!.items);
     }
@@ -757,7 +790,7 @@ export class Session {
       const partial = `${finalFile}.${this.server.token.slice(0, 10)}.part`;
       await this.comp.evaluate((mode, name, bitrate) => (window as any).__comp.startSegment(mode, name, bitrate), this.encoder, key, plan.bitrate);
       return {
-        frame: (f, items = []) => this.comp.evaluate((list, frame) => (window as any).__comp.encodeWith(list, frame), items, f),
+        frame: (f, items = [], live) => this.comp.evaluate((list, frame, shots) => (window as any).__comp.encodeWith(list, frame, shots), items, f, live) as Promise<number>,
         finish: async () => { await this.comp.evaluate('window.__comp.finishSegment()'); await this.freeSent(); await finalise(); },
         abort: async () => {
           await this.comp.evaluate('window.__comp.abortSegment && window.__comp.abortSegment()').catch(() => {});
@@ -790,14 +823,15 @@ export class Session {
       if (failure || ffmpeg.stdin.destroyed) throw failure ?? new Error('FFmpeg stopped');
     });
     return {
-      frame: async (f, items = []) => {
+      frame: async (f, items = [], live) => {
         if (failure) throw new Error(`FFmpeg stopped: ${(failure as Error).message} ${stderr.trim()}`.trim());
-        await this.comp.evaluate((name, frame, list) => (window as any).__comp.sendRaw(name, frame, list), key, f, items);
+        const drawn = (await this.comp.evaluate((name, frame, list, shots) => (window as any).__comp.sendRaw(name, frame, list, shots), key, f, items, live)) as number;
         sent += size[0] * size[1] * 4;
         if (sent > SENT_LIMIT) {
           sent = 0;
           await this.freeSent();
         }
+        return drawn;
       },
       finish: async () => {
         await this.comp.evaluate('window.__comp.flushRaw()');
@@ -841,6 +875,16 @@ export class Session {
             await sink.frame(f);
             done(1);
           }
+        }
+      } else if (this.liveMode === 'canvas') {
+        // The compositor draws live planes itself: no screenshots, no stage tabs.
+        this.stats.workers = 0;
+        for (let f = from; f < to; f++) {
+          signal?.throwIfAborted();
+          const mark = performance.now();
+          this.stats.liveCaptures += await sink.frame(f, [], { shots: this.liveShots(f), fresh: f === from });
+          this.stats.encodeSeconds += (performance.now() - mark) / 1000;
+          done(1);
         }
       } else {
         const tabs = await this.workersFor(Math.min(this.options.workers, Math.ceil((to - from) / CHUNK)));
@@ -931,7 +975,7 @@ export class Session {
         await this.encodeSegment(key, from, to, !!live, plan, report(scene.id, false), signal);
         this.stats.renderedSegments++;
         const seconds = (performance.now() - started) / 1000;
-        this.options.log(`Scene "${scene.id}": ${to - from} frames in ${seconds.toFixed(1)}s (${((to - from) / seconds).toFixed(0)} fps${live ? `, live, ${this.stats.workers} tabs` : ''})`);
+        this.options.log(`Scene "${scene.id}": ${to - from} frames in ${seconds.toFixed(1)}s (${((to - from) / seconds).toFixed(0)} fps${live ? `, live, ${this.liveMode === 'canvas' ? 'drawn in the canvas' : `${this.stats.workers} tabs`}` : ''})`);
       }
       keys.push(key);
     }

@@ -122,7 +122,8 @@ export interface EncoderChoice { name: string; args: string[] }
 export function segmentEncoder(plan: OutputPlan, available: string, fps: number): EncoderChoice {
   const has = (name: string) => new RegExp(`\\b${name}\\b`).test(available);
   const quality = (crfFlag = '-crf') => (plan.bitrate !== null ? ['-b:v', String(plan.bitrate)] : plan.crf !== null ? [crfFlag, String(plan.crf)] : []);
-  const yuv = (pix: string) => ['-vf', `vflip,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=${pix}`, ...COLOR_TAGS];
+  // setparams tags the frames themselves: some FFmpeg builds (Ubuntu's 8.x) let untagged frames override -color_primaries.
+  const yuv = (pix: string) => ['-vf', `vflip,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=${pix},setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709`, ...COLOR_TAGS];
   const gop = ['-g', String(Math.max(1, Math.round(fps * 2)))];
   switch (plan.codec) {
     case 'h264':

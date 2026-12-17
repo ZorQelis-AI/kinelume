@@ -102,7 +102,7 @@ All on one machine (RTX 5060 Ti, i5-14400F, Windows 11, Chrome 159, FFmpeg 2026-
 | Moving elements over steady content ("cards") | 4.9 s | 10.7 s | 17.8 s |
 | Content that changes every frame ("live") | 24.2 s | 10.3 s | 16.9 s |
 
-KineLume is faster on the first kind of scene and **slower** on the second, where Chrome's screenshot pipeline (15 to 20 captures a second) is the limit. That has not been fixed in 0.3. The benchmark scenes were written by KineLume's author and suit its design; a fair public benchmark does not exist yet.
+In 0.2 and 0.3 KineLume was **slower** on the second kind, where Chrome's screenshot pipeline (15 to 20 captures a second) was the limit. Since then live elements are drawn straight into the compositor's canvas (Chrome's HTML-in-canvas): the live scene takes 9.2 to 9.7 s from command to file on the same machine (27.0 s photographed, measured alongside). Remotion and HyperFrames were **not** re-measured with it, so the table above still shows the older KineLume. The benchmark scenes were written by KineLume's author and suit its design; a fair public benchmark does not exist yet.
 
 **0.3 against 0.2** (`node bench/versus.mjs`, five interleaved runs, `--no-cache --no-check`): cards 4.4 s fastest, 7.4 s median (0.2: 5.0 s, 8.2 s); live 16.6 s, 28.6 s (0.2: 16.8 s, 27.4 s). The new colour conversion costs no measurable time; startup is shorter (the command line no longer compiles TypeScript at launch, and the encoder probe no longer blocks).
 

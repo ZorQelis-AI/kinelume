@@ -14,11 +14,14 @@ KineLume follows semantic versioning. Before 1.0, a minor version (0.x) may cont
 
 ### Faster
 
+- **Live content is drawn, not photographed.** Elements whose pixels change every frame (`Live`, `Gsap`, `HtmlClip`, `Video`) were photographed through Chrome's screenshot pipeline, 15 to 20 a second whatever the number of tabs. The compositor now holds a copy of the stage page in a drawable frame and draws each live element straight into its texture with Chrome's HTML-in-canvas, at the photograph's scale. The live benchmark scene (10 s, 1080p, a full-frame live layer) went from 27.0 s to 9.2 to 9.7 s from command to file, its frames from 14 to 73 to 90 a second. Against photographs over 300 frames: mean SSIM 0.998, lowest 0.997, PSNR 43.4 dB. Where Chrome lacks the API, or a live layout depends on the window size (`vw`, `vh`, media queries; checked when the video opens), KineLume photographs as before. `KINELUME_LIVE=screenshot` or `canvas` chooses.
 - **Exports through FFmpeg take about half the time or less** (ProRes, VP9, AV1, H.265, transparent video, `--crf`). Chrome copied every raw frame to the debugging connection that guards the network, about 0.6 s for a 1080p frame. Frames now go as Blobs, which are not copied, and the next frame is drawn while the last one travels. A 4-second 1080p test clip went from 75.8 s to 40.1 s of encoding with identical pixels. One 1080p frame still needs about 0.3 s to arrive, so the browser's own H.264 encoder (the default) remains much faster.
 - `--timings` lists the checks before a render as `before render`; they used to be counted as `encoder probe`.
 
 ### Fixed
 
+- macOS: an installed package printed nothing for any command when its `src/` files looked newer than `dist/`; the launcher now runs `dist/` outside a checkout.
+- Ubuntu's FFmpeg 8 left out the BT.709 primaries tag in x264, H.265 and AV1 files; frames are now tagged in the filter chain as well.
 - The first frame after a hard cut was a blend of both scenes when rendering with `--motion-blur`.
 - Film grain had a faint weave on flat areas; it now has no pattern.
 - Changing a 3D model re-rendered every scene of the video; now only the scenes that use it.
