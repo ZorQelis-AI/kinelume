@@ -1,0 +1,62 @@
+// The command line as a user and an agent meet it: errors are short, JSON is always JSON. Some tests need Chrome.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { after, test } from 'node:test';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const folder = mkdtempSync(join(tmpdir(), 'kinelume-cli-'));
+after(() => rmSync(folder, { recursive: true, force: true }));
+
+const cli = (...args: string[]) => spawnSync(process.execPath, [join(root, 'bin/kinelume.mjs'), ...args], { encoding: 'utf8', timeout: 180_000 });
+
+test('an unknown option is a one-line usage error with exit code 2, not a stack trace', () => {
+  const out = cli('render', 'x.tsx', '--bogus');
+  assert.equal(out.status, 2);
+  assert.match(out.stderr, /Unknown option '--bogus'/);
+  assert.doesNotMatch(out.stderr, /at .*node:internal/);
+});
+
+test('an unknown command and a bad value are usage errors', () => {
+  assert.equal(cli('rendr', 'x.tsx').status, 2);
+  const bad = cli('render', join(root, 'examples/showcase'), '--encoder', 'gpu');
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /--encoder must be auto, webcodecs, ffmpeg/);
+});
+
+test('with --json a failure is still JSON', () => {
+  const missing = cli('info', join(folder, 'nope.tsx'), '--json');
+  assert.equal(missing.status, 2);
+  const report = JSON.parse(missing.stdout);
+  assert.equal(report.ok, false);
+  assert.equal(report.findings[0].code, 'usage');
+});
+
+test('check --json on a project that does not compile prints the findings list', { timeout: 120_000 }, () => {
+  const dir = join(folder, 'broken');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'video.tsx'), `import { Scene, defineVideo } from 'kinelume';\nexport default defineVideo({ render: () => <Scene id="a" duration={1}> });\n`);
+  const out = cli('check', dir, '--json');
+  assert.equal(out.status, 1);
+  const findings = JSON.parse(out.stdout) as { code: string; element?: string }[];
+  assert.ok(Array.isArray(findings));
+  assert.ok(findings.some((f) => f.code === 'build' && /^video\.tsx:2:/.test(f.element ?? '')), out.stdout);
+});
+
+test('a folder is accepted in place of its video.tsx', { timeout: 180_000 }, () => {
+  const dir = join(folder, 'folder');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'video.tsx'), `
+    import { Backdrop, Layer, Motion, Scene, defineVideo } from 'kinelume';
+    export default defineVideo({ width: 320, height: 180, fps: 10, render: () => (
+      <Scene id="a" duration={1}><Backdrop type="gradient" /><Layer><Motion style={{ position: 'absolute', left: 20, top: 20, color: '#fff', font: '700 30px sans-serif' }}>Folder</Motion></Layer></Scene>
+    ) });`);
+  const out = cli('info', dir, '--json');
+  assert.equal(out.status, 0, out.stderr);
+  const info = JSON.parse(out.stdout);
+  assert.equal(info.frames, 10);
+  assert.equal(info.scenes[0].id, 'a');
+});

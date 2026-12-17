@@ -1,0 +1,460 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { basename, dirname, join, resolve } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
+import { runChecks } from './checks/checks';
+import { FRAMEWORK } from './engine/bundle';
+import { packageDir } from './engine/paths';
+import { CODECS, FORMATS, OutputError, planOutput, type OutputRequest } from './engine/output';
+import { Session, SessionError, validateProps, type SessionOptions } from './engine/session';
+import type { Props } from './index';
+import { parseCue } from './shared/timeline';
+import type { Finding } from './shared/types';
+
+const HELP = `KineLume
+
+  kinelume init <folder>                 start a project (the starter template, with editor types)
+  kinelume check <video.tsx> [--json]    find defects
+  kinelume still <video.tsx> --at <s|cue> [-o still.png]
+  kinelume sheet <video.tsx> [--count 12] [-o sheet.png]
+  kinelume info  <video.tsx> [--json]    scenes, cues and what needs the browser
+  kinelume render <video.tsx> [-o out.mp4] [--draft] [--motion-blur 6] [--no-cache] [--force] [--no-check]
+                 [--format mp4|mov|webm|mkv|gif|png] [--codec h264|h265|vp9|av1|prores] [--transparent]
+                 [--crf 18] [--bitrate 8M] [--encoder auto|webcodecs|ffmpeg] [--workers 2] [--timings]
+                 [--props '{"name":"Ada"}' | --props props.json] [--batch rows.json -o "out/{name}.mp4"]
+  kinelume preview <video.tsx> [--port 0]
+  kinelume clean <video.tsx>             delete the cache of a project
+  kinelume mcp                           serve info, check, still, render and props validation to an agent (MCP, stdio)
+
+  <video.tsx> may also be a folder that contains video.tsx.
+  Common: --gl auto|hardware|software   --json   --version   --help`;
+
+/** Exit codes: 0 done, 1 the video has errors or rendering failed, 2 the command line is wrong. */
+const USAGE = 2;
+
+const OPTIONS = {
+  out: { type: 'string', short: 'o' },
+  at: { type: 'string' },
+  count: { type: 'string', default: '12' },
+  port: { type: 'string', default: '0' },
+  'motion-blur': { type: 'string', default: '1' },
+  encoder: { type: 'string', default: 'auto' },
+  workers: { type: 'string' },
+  gl: { type: 'string', default: 'auto' },
+  format: { type: 'string' },
+  codec: { type: 'string' },
+  crf: { type: 'string' },
+  bitrate: { type: 'string' },
+  transparent: { type: 'boolean', default: false },
+  props: { type: 'string' },
+  batch: { type: 'string' },
+  version: { type: 'boolean', default: false },
+  draft: { type: 'boolean', default: false },
+  'no-cache': { type: 'boolean', default: false },
+  force: { type: 'boolean', default: false },
+  'no-check': { type: 'boolean', default: false },
+  timings: { type: 'boolean', default: false },
+  json: { type: 'boolean', default: false },
+  help: { type: 'boolean', short: 'h', default: false },
+} as const;
+
+class UsageError extends Error {}
+
+function parse() {
+  try {
+    return parseArgs({ allowPositionals: true, options: OPTIONS });
+  } catch (error) {
+    // Node's own message names the option; its advice about "--" is noise here.
+    throw new UsageError(String((error as Error).message).split('. To specify')[0]!);
+  }
+}
+
+let values = {} as ReturnType<typeof parse>['values'];
+let command: string | undefined;
+let target: string | undefined;
+
+/** A whole number from a command-line option, or a clear error. */
+function whole(name: string, value: string | undefined, min: number, max: number, fallback: number) {
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw new UsageError(`--${name} must be a whole number from ${min} to ${max}, not "${value}".`);
+  return n;
+}
+function oneOf<T extends string>(name: string, value: string | undefined, allowed: readonly T[]): T {
+  if (!allowed.includes(value as T)) throw new UsageError(`--${name} must be ${allowed.join(', ')}, not "${value}".`);
+  return value as T;
+}
+const log = (message: string) => { if (!values.json) console.log(message); };
+
+/** "8M", "800k" or a plain number of bits per second. */
+function bits(value: string | undefined) {
+  if (value === undefined) return undefined;
+  const m = /^(\d+(?:\.\d+)?)([kKmM]?)$/.exec(value.trim());
+  if (!m) throw new UsageError(`--bitrate must look like 8M, 800k or 8000000, not "${value}".`);
+  return Math.round(Number(m[1]) * (m[2]!.toLowerCase() === 'm' ? 1e6 : m[2]!.toLowerCase() === 'k' ? 1e3 : 1));
+}
+
+/** --props: JSON text, or a JSON file. */
+function readProps(value: string): Props {
+  let text = value;
+  if (!value.trim().startsWith('{')) {
+    if (!existsSync(value)) throw new UsageError(`--props must be a JSON object or a JSON file; "${value}" is neither.`);
+    text = readFileSync(value, 'utf8');
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch (error) { throw new UsageError(`--props is not valid JSON: ${(error as Error).message}`); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new UsageError('--props must be a JSON object.');
+  return parsed as Props;
+}
+
+/** --batch: a JSON array of objects, or JSON Lines (one object per line). */
+function readRows(file: string): Props[] {
+  if (!existsSync(file)) throw new UsageError(`No such batch file: ${resolve(file)}`);
+  const text = readFileSync(file, 'utf8');
+  let rows: unknown;
+  try {
+    rows = text.trim().startsWith('[') ? JSON.parse(text) : text.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
+  } catch (error) {
+    throw new UsageError(`${file} is not a JSON array or JSON Lines: ${(error as Error).message}`);
+  }
+  if (!Array.isArray(rows) || !rows.length) throw new UsageError(`${file} has no rows.`);
+  rows.forEach((row, i) => { if (!row || typeof row !== 'object' || Array.isArray(row)) throw new UsageError(`Row ${i + 1} of ${file} is not an object.`); });
+  return rows as Props[];
+}
+
+/** A file name from a template: {index} is the row number (1-based, zero-padded), {a.b} a prop's value. */
+export function fillTemplate(template: string, props: Props, index: number, count: number) {
+  return template.replace(/\{([A-Za-z0-9_.-]+)\}/g, (_, path: string) => {
+    if (path === 'index') return String(index + 1).padStart(String(count).length, '0');
+    let value: unknown = props;
+    for (const part of path.split('.')) value = value && typeof value === 'object' ? (value as Record<string, unknown>)[part] : undefined;
+    if (value === undefined || value === null || typeof value === 'object') throw new UsageError(`Row ${index + 1} has no value for {${path}} in the output name.`);
+    // Safe as one path segment on every system.
+    const name = String(value).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 100);
+    return name || '_';
+  });
+}
+
+/** The render's output settings from the command line, checked before any browser starts. */
+function outputRequest(encoder: OutputRequest['encoder']): OutputRequest {
+  return {
+    format: values.format === undefined ? undefined : oneOf('format', values.format, FORMATS),
+    codec: values.codec === undefined ? undefined : oneOf('codec', values.codec, CODECS),
+    transparent: values.transparent,
+    crf: values.crf === undefined ? undefined : whole('crf', values.crf, 0, 63, 0),
+    bitrate: bits(values.bitrate),
+    encoder,
+  };
+}
+
+const describe = (f: Finding) => {
+  const where = f.scene ? ` [${f.scene}${f.element ? ` › ${f.element.split('/').pop()}` : ''}]` : f.element ? ` [${f.element}]` : '';
+  return `${f.level.toUpperCase().padEnd(7)} ${f.code}${where} ${f.message}${f.fix ? `\n        fix: ${f.fix}` : ''}`;
+};
+
+/** A video file, or a folder holding video.tsx (or index.tsx). */
+function resolveTarget(path: string): string {
+  const full = resolve(path);
+  if (existsSync(full) && statSync(full).isDirectory()) {
+    for (const name of ['video.tsx', 'index.tsx', 'video.jsx', 'index.jsx']) if (existsSync(join(full, name))) return join(full, name);
+    throw new UsageError(`${full} is a folder without a video.tsx.`);
+  }
+  if (!existsSync(full)) throw new UsageError(`No such file: ${full}`);
+  return full;
+}
+
+async function withSession(options: SessionOptions, work: (session: Session) => Promise<void>) {
+  const props = values.props === undefined ? undefined : readProps(values.props);
+  const session = await Session.open(target!, { log, gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const), props, ...options });
+  try {
+    await work(session);
+  } finally {
+    await session.close();
+  }
+}
+
+/** A time in seconds, or a cue such as "title.land+0.5". */
+function when(session: Session, value: string) {
+  if (/^(\d+(\.\d+)?|\.\d+)$/.test(value)) return Number(value);
+  const cue = parseCue(value);
+  const base = cue ? session.doc.cues[cue.name] : undefined;
+  if (base === undefined) throw new UsageError(`Unknown time or cue "${value}". Known cues: ${Object.keys(session.doc.cues).filter((k) => !k.startsWith('beat.')).join(', ')}, beat.<n>`);
+  return base + cue!.offset;
+}
+
+const frameOf = (session: Session, t: number) => Math.max(0, Math.min(session.frames - 1, Math.round(t * session.doc.fps)));
+
+async function init(folder: string) {
+  const destination = resolve(folder);
+  if (existsSync(destination) && (await readdir(destination)).length) throw new UsageError(`${destination} is not empty; start in a new folder.`);
+  // The starter: checks clean, renders, and needs nothing beyond KineLume (the showcase needs GSAP).
+  await cp(join(FRAMEWORK, 'skills/kinelume/templates/starter'), destination, { recursive: true, force: false, errorOnExist: true, filter: (path) => !/[\\/](\.kinelume|out)([\\/]|$)/.test(path) });
+  await writeFile(join(destination, 'kinelume-env.d.ts'), [
+    '// Lets TypeScript accept the files a KineLume project imports.',
+    "declare module '*.css';",
+    ...['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'woff', 'woff2', 'mp4', 'webm'].map((x) => `declare module '*.${x}' { const url: string; export default url; }`),
+    '',
+  ].join('\n'));
+  // The project's root for imports (see projectRoot), and its scripts.
+  const version = JSON.parse(readFileSync(join(FRAMEWORK, 'package.json'), 'utf8')).version as string;
+  await writeFile(join(destination, 'package.json'), `${JSON.stringify({
+    name: basename(destination).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'video',
+    private: true,
+    type: 'module',
+    scripts: { check: 'kinelume check video.tsx', render: 'kinelume render video.tsx', preview: 'kinelume preview video.tsx' },
+    kinelume: { version },
+  }, null, 2)}\n`);
+  await writeFile(join(destination, '.gitignore'), '.kinelume/\nout/\nnode_modules/\n');
+  // Editor types without installing anything: point TypeScript at this KineLume and its React types.
+  const types = (path: string) => path.replace(/\\/g, '/');
+  await writeFile(join(destination, 'tsconfig.json'), `${JSON.stringify({
+    compilerOptions: {
+      target: 'es2023', module: 'esnext', moduleResolution: 'bundler', jsx: 'react-jsx', strict: true, noEmit: true, skipLibCheck: true,
+      lib: ['es2023', 'dom', 'dom.iterable'], types: [],
+      paths: {
+        kinelume: [types(join(FRAMEWORK, existsSync(join(FRAMEWORK, 'dist/types/index.d.ts')) ? 'dist/types/index.d.ts' : 'src/index.ts'))],
+        'kinelume/world': [types(join(FRAMEWORK, existsSync(join(FRAMEWORK, 'dist/types/world/index.d.ts')) ? 'dist/types/world/index.d.ts' : 'src/world/index.ts'))],
+        react: [types(join(packageDir('@types/react'), 'index.d.ts'))],
+        'react/*': [types(join(packageDir('@types/react'), '*'))],
+      },
+    },
+    include: ['**/*.ts', '**/*.tsx'],
+    exclude: ['node_modules', '.kinelume', 'out'],
+  }, null, 2)}\n`);
+  console.log(`Created ${destination}.\nTry:  kinelume render ${join(folder, 'video.tsx')}\nEditor types come from ${FRAMEWORK} (tsconfig.json).`);
+}
+
+async function preview() {
+  const session = await Session.open(target!, { log, scale: 0.5, gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const) });
+  const page = `<!doctype html><meta charset="utf-8"><title>KineLume preview</title>
+<style>body{margin:0;background:#111;color:#ddd;font:14px system-ui;display:grid;gap:12px;padding:16px;justify-items:center}img{max-width:100%;max-height:80vh}input{width:min(900px,90vw)}</style>
+<img id="f"><input id="s" type="range" min="0" max="${session.frames - 1}" value="0"><div><button id="p">Play</button> <span id="t"></span></div>
+<script>
+const s=document.getElementById('s'),f=document.getElementById('f'),t=document.getElementById('t'),p=document.getElementById('p');let busy=false,next=null,playing=false;
+async function show(n){if(busy){next=n;return}busy=true;const r=await fetch('/frame?f='+n);f.src=URL.createObjectURL(await r.blob());t.textContent=(n/${session.doc.fps}).toFixed(2)+'s';busy=false;
+ if(next!==null){const m=next;next=null;show(m)}else if(playing){s.value=(+s.value+3)%${session.frames};requestAnimationFrame(()=>show(+s.value))}}
+s.oninput=()=>show(+s.value);p.onclick=()=>{playing=!playing;p.textContent=playing?'Pause':'Play';if(playing)show(+s.value)};show(0);
+</script>`;
+  let queue: Promise<unknown> = Promise.resolve();
+  let waiting = 0;
+  const server = createServer((request, response) => {
+    const address = server.address();
+    // Only answer requests that name this exact address, so a web page elsewhere cannot use it.
+    if (!address || typeof address === 'string' || request.headers.host !== `127.0.0.1:${address.port}`) return void response.writeHead(403).end();
+    const url = new URL(request.url ?? '/', 'http://local');
+    if (url.pathname !== '/frame') return void response.writeHead(200, { 'content-type': 'text/html', 'x-content-type-options': 'nosniff' }).end(page);
+    // While scrubbing, requests pile up faster than frames can be drawn; skip the surplus.
+    if (waiting >= 3) return void response.writeHead(503).end();
+    waiting++;
+    const frame = frameOf(session, Number(url.searchParams.get('f')) / session.doc.fps || 0);
+    queue = queue.then(async () => {
+      try {
+        const png = await session.png(frame);
+        response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(png);
+      } catch (error) {
+        if (!response.headersSent) response.writeHead(500).end(String(error instanceof Error ? error.message : error));
+        else response.destroy();
+      } finally {
+        waiting--;
+      }
+    });
+  });
+  await new Promise<void>((done) => server.listen(whole('port', values.port, 0, 65535, 0), '127.0.0.1', done));
+  console.log(`Preview: http://127.0.0.1:${(server.address() as { port: number }).port}  (Ctrl+C to stop)`);
+}
+
+const printTimings = (session: Session) => {
+  if (!values.timings) return;
+  console.error(Object.entries(session.timings).map(([phase, ms]) => `${phase.padEnd(16)} ${(ms / 1000).toFixed(2)}s`).join('\n'));
+};
+
+interface RowResult { index: number; out: string; ok: boolean; seconds: number; error?: string; findings?: Finding[] }
+
+/** Renders one video per row: rows are checked first, then rendered in one session, reusing every unchanged scene. */
+async function batch(file: string, request: OutputRequest, options: SessionOptions) {
+  const base = values.props === undefined ? {} : readProps(values.props);
+  const sets = readRows(file).map((row) => ({ ...base, ...row }));
+  const template = values.out ?? join(dirname(target!), 'out', `video-{index}.${request.format === 'png' ? 'png' : request.format ?? 'mp4'}`);
+  const outs = sets.map((props, i) => resolve(fillTemplate(template, props, i, sets.length)));
+  const clash = outs.find((out, i) => outs.indexOf(out) !== i);
+  if (clash) throw new UsageError(`Two rows would write ${clash}; put {index} or a unique field in -o.`);
+  try { planOutput(outs[0]!, request); } catch (error) { if (error instanceof OutputError) throw new UsageError(error.message); throw error; }
+
+  log(`Checking the props of ${sets.length} rows`);
+  const gl = oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const);
+  const verdicts = await validateProps(target!, sets, { gl });
+  const invalid = verdicts.map((findings, index) => ({ index: index + 1, findings })).filter((row) => row.findings.length);
+  if (invalid.length) {
+    if (values.json) console.log(JSON.stringify({ ok: false, error: `${invalid.length} of ${sets.length} rows have invalid props; nothing was rendered.`, rows: invalid }, null, 2));
+    else {
+      for (const row of invalid) for (const f of row.findings) console.error(`row ${row.index}: ${describe(f)}`);
+      console.error(`${invalid.length} of ${sets.length} rows have invalid props; nothing was rendered.`);
+    }
+    process.exitCode = 1;
+    return;
+  }
+
+  const results: RowResult[] = [];
+  let session: Session | null = null;
+  try {
+    for (let i = 0; i < sets.length; i++) {
+      const started = performance.now();
+      let loaded = false;
+      try {
+        if (session) await session.reload(sets[i]);
+        else session = await Session.open(target!, { ...options, log, gl, props: sets[i], transparent: request.transparent });
+        loaded = true;
+        const blocking = values['no-check'] ? session.findings.filter((f) => f.level === 'error') : (await runChecks(session)).filter((f) => f.level === 'error');
+        if (blocking.length && !values.force) throw new SessionError(blocking, 'Fix these errors, or pass --force to render anyway.');
+        await session.render(outs[i]!, request);
+        results.push({ index: i + 1, out: outs[i]!, ok: true, seconds: (performance.now() - started) / 1000 });
+        log(`[${i + 1}/${sets.length}] ${outs[i]} (${session.stats.renderedSegments} scenes rendered, ${session.stats.cachedSegments} cached)`);
+      } catch (error) {
+        const findings = error instanceof SessionError ? error.findings : undefined;
+        results.push({ index: i + 1, out: outs[i]!, ok: false, seconds: (performance.now() - started) / 1000, error: (error as Error).message, findings });
+        if (!values.json) console.error(`[${i + 1}/${sets.length}] failed: ${(error as Error).message.split('\n')[0]}`);
+        // A row that could not be loaded leaves the session without pages; the next row opens a fresh one.
+        if (!loaded) { await session?.close(); session = null; }
+      }
+    }
+  } finally {
+    await session?.close();
+  }
+  finishBatch(results);
+}
+
+function finishBatch(results: RowResult[]) {
+  const failed = results.filter((r) => !r.ok).length;
+  if (values.json) console.log(JSON.stringify({ ok: failed === 0, rows: results }, null, 2));
+  else log(`${results.length - failed} of ${results.length} videos rendered${failed ? `, ${failed} failed` : ''}.`);
+  if (failed) process.exitCode = 1;
+}
+
+async function main() {
+  const parsed = parse();
+  values = parsed.values;
+  [command, target] = parsed.positionals;
+  if (values.version) return console.log(JSON.parse(readFileSync(join(FRAMEWORK, 'package.json'), 'utf8')).version);
+  if (values.help || !command) return console.log(HELP);
+  if (command === 'mcp') return (await import('./mcp')).serveMcp();
+  const commands = ['init', 'preview', 'clean', 'check', 'still', 'sheet', 'info', 'render', 'mcp'];
+  if (!commands.includes(command)) throw new UsageError(`Unknown command "${command}". Commands: ${commands.join(', ')}.`);
+  if (!target) throw new UsageError(`kinelume ${command} needs a ${command === 'init' ? 'folder' : 'video file or folder'}.`);
+  if (command === 'init') return init(target);
+  target = resolveTarget(target);
+
+  const scale = values.draft ? 0.5 : 1;
+  const motionBlur = whole('motion-blur', values['motion-blur'], 1, 32, 1);
+  const cache = !values['no-cache'];
+  const encoder = oneOf('encoder', values.encoder, ['auto', 'webcodecs', 'ffmpeg'] as const);
+  const workers = values.workers === undefined ? undefined : whole('workers', values.workers, 1, 8, 2);
+
+  switch (command) {
+    case 'preview':
+      return preview();
+    case 'clean':
+      await Session.clean(target);
+      return log('Cache removed.');
+    case 'check':
+      return withSession({ cache }, async (session) => {
+        const findings = await runChecks(session);
+        if (values.json) console.log(JSON.stringify(findings, null, 2));
+        else {
+          for (const f of findings) console.log(describe(f));
+          const errors = findings.filter((f) => f.level === 'error').length;
+          console.log(`${errors} errors, ${findings.length - errors} other findings.`);
+        }
+        printTimings(session);
+        if (findings.some((f) => f.level === 'error')) process.exitCode = 1;
+      });
+    case 'still':
+      return withSession({ scale, motionBlur }, async (session) => {
+        const out = resolve(values.out ?? 'still.png');
+        await mkdir(dirname(out), { recursive: true });
+        await writeFile(out, await session.png(frameOf(session, when(session, values.at ?? '0'))));
+        log(out);
+        printTimings(session);
+      });
+    case 'sheet':
+      return withSession({ scale: 0.5 }, async (session) => {
+        const count = whole('count', values.count, 1, 200, 12);
+        const columns = Math.ceil(Math.sqrt(count * 0.75));
+        const rows = Math.ceil(count / columns);
+        await mkdir(session.work, { recursive: true });
+        const temp = await mkdtemp(join(session.work, 'sheet-'));
+        try {
+          for (let i = 0; i < count; i++) {
+            await writeFile(join(temp, `${String(i).padStart(3, '0')}.png`), await session.png(frameOf(session, ((i + 0.5) / count) * session.doc.duration)));
+          }
+          const out = resolve(values.out ?? 'sheet.png');
+          await mkdir(dirname(out), { recursive: true });
+          await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-i', join(temp, '%03d.png'), '-vf', `scale=640:-2,tile=${columns}x${rows}:padding=8:color=0x202020`, '-frames:v', '1', out]);
+          log(out);
+        } finally {
+          await rm(temp, { recursive: true, force: true });
+        }
+      });
+    case 'info':
+      return withSession({}, async (session) => {
+        const { doc } = session;
+        const scenes = doc.scenes.map((s) => {
+          const planes = s.layers.flatMap((l) => (l.kind === 'html' ? l.planes : []));
+          return { id: s.id, start: s.start, duration: s.duration, layers: s.layers.map((l) => `${l.kind}:${l.id}`), planes: planes.length, livePlanes: planes.filter((p) => p.live).length };
+        });
+        const encoder = (await session.resolveEncoder()) ?? 'ffmpeg';
+        const info = { width: doc.width, height: doc.height, fps: doc.fps, duration: doc.duration, frames: session.frames, gpu: session.gpu, encoder, scenes, cues: doc.cues };
+        if (values.json) console.log(JSON.stringify(info, null, 2));
+        else {
+          console.log(`${doc.width}×${doc.height} @ ${doc.fps}fps, ${doc.duration}s\nGPU: ${session.gpu}\nEncoder: ${info.encoder}`);
+          console.table(scenes.map((s) => ({ ...s, layers: s.layers.join(' ') })));
+          console.log('Cues:', Object.entries(doc.cues).filter(([k]) => !k.startsWith('beat.')).map(([k, v]) => `${k}=${v.toFixed(2)}`).join('  '));
+        }
+      });
+    case 'render': {
+      const request = outputRequest(encoder);
+      if (values.batch !== undefined) return batch(values.batch, request, { scale, motionBlur, cache, encoder, workers });
+      const out = resolve(values.out ?? join(dirname(target), 'out', `video.${request.format === 'png' ? 'png' : request.format ?? 'mp4'}`));
+      // Refuse an impossible combination (a transparent MP4, ProRes in WebM) before opening anything.
+      try { planOutput(out, request); } catch (error) { if (error instanceof OutputError) throw new UsageError(error.message); throw error; }
+      return withSession({ scale, motionBlur, cache, encoder, workers, transparent: request.transparent }, async (session) => {
+        const started = performance.now();
+        // Errors from the document and from the rendered frames (contrast, clipping) stop a render.
+        // `--no-check` skips the (slower) rendered checks, for when `check` has just been run; load-time errors still stop it.
+        const blocking = values['no-check'] ? session.findings.filter((f) => f.level === 'error') : (await runChecks(session)).filter((f) => f.level === 'error');
+        if (blocking.length && !values.force) throw new SessionError(blocking, 'Fix these errors, or pass --force to render anyway.');
+        // A progress line on a terminal; nothing in JSON mode or when output is piped.
+        const progress = !values.json && process.stderr.isTTY;
+        const result = await session.render(out, {
+          ...request,
+          onProgress: progress ? (p) => process.stderr.write(`\r${p.scene.slice(0, 24).padEnd(24)} ${String(p.frames).padStart(6)}/${p.total} frames ${(100 * p.frames / p.total).toFixed(0).padStart(3)}%`) : undefined,
+        });
+        if (progress) process.stderr.write('\n');
+        const seconds = (performance.now() - started) / 1000;
+        const s = session.stats;
+        const { plan } = result;
+        if (values.json) console.log(JSON.stringify({ ok: true, out: result.output, format: plan.format, codec: plan.codec, transparent: plan.transparent, frames: result.frames, seconds, stats: s, timings: session.timings }, null, 2));
+        log(`${result.output}\n${result.frames} frames in ${seconds.toFixed(1)}s after loading · ${plan.format}/${plan.codec}${plan.transparent ? ' with alpha' : ''} via ${plan.path === 'webcodecs' ? `the browser (${session.encoder})` : 'FFmpeg'} · ${s.renderedSegments} scenes rendered, ${s.cachedSegments} cached · ${s.liveCaptures} live captures`);
+        printTimings(session);
+      });
+    }
+  }
+}
+
+main().catch((error) => {
+  const findings: Finding[] = error instanceof SessionError
+    ? error.findings
+    : [{ level: 'error', code: error instanceof UsageError ? 'usage' : 'failed', message: error instanceof Error ? error.message : String(error) }];
+  if (values.json) {
+    // Agents read JSON: a failure is still JSON. `check` keeps its shape (a list of findings).
+    console.log(JSON.stringify(command === 'check' ? findings : { ok: false, error: error instanceof Error ? error.message : String(error), findings }, null, 2));
+  } else {
+    if (error instanceof SessionError) {
+      for (const f of findings) console.error(describe(f));
+      if (error.hint) console.error(error.hint);
+    } else console.error(`kinelume: ${findings[0]!.message}`);
+    if (error instanceof UsageError) console.error('Run "kinelume --help" for the commands and options.');
+  }
+  process.exit(error instanceof UsageError ? USAGE : 1);
+});

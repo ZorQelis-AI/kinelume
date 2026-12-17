@@ -1,0 +1,73 @@
+# Continuous integration: types, build and unit tests everywhere; the whole rendering suite on Linux and macOS.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Everything that needs no browser: types, build, unit tests.
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts
+
+  # The whole suite, rendering with real Chrome and FFmpeg. Runners have no usable GPU, so WebGL runs on SwiftShader.
+  render:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      KINELUME_GL: software
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+      - name: FFmpeg and fonts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
+          # Ubuntu 24.04 keeps Chrome's sandbox from starting; KineLume never turns the sandbox off, so allow it.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - run: ffmpeg -hide_banner -encoders | grep -E "libx264|libx265|libvpx-vp9|libsvtav1|libaom-av1|prores_ks" || true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm test
+        env:
+          KINELUME_BROWSER: ${{ steps.chrome.outputs.chrome-path }}

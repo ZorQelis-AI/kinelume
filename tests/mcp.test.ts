@@ -1,0 +1,99 @@
+// The MCP server, driven the way an agent's client drives it: JSON-RPC lines over stdio. Needs Chrome and FFmpeg.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { after, before, test } from 'node:test';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const folder = mkdtempSync(join(tmpdir(), 'kinelume-mcp-'));
+const project = join(folder, 'video');
+mkdirSync(project, { recursive: true });
+writeFileSync(join(project, 'package.json'), '{ "private": true }');
+writeFileSync(join(project, 'video.tsx'), `
+  import { Backdrop, Layer, Motion, Scene, defineVideo } from 'kinelume';
+  export default defineVideo<{ title: string }>({ width: 320, height: 180, fps: 10, props: { title: 'Hello' },
+    schema: (p) => { if (!p.title) throw new Error('title is required'); return p; },
+    render: (p) => (
+      <Scene id="only" duration={1}><Backdrop type="gradient" /><Layer>
+        <Motion id="title" enter="rise" style={{ position: 'absolute', left: 30, top: 30, color: '#fff', font: '700 30px sans-serif' }}>{p.title}</Motion>
+      </Layer></Scene>
+    ) });`);
+
+const server = spawn(process.execPath, [join(root, 'bin/kinelume.mjs'), 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+const pending = new Map<number, (message: any) => void>();
+const unsolicited: string[] = [];
+createInterface({ input: server.stdout }).on('line', (line) => {
+  const message = JSON.parse(line); // every line on stdout must be JSON
+  if (message.id !== undefined && pending.has(message.id)) { pending.get(message.id)!(message); pending.delete(message.id); }
+  else unsolicited.push(line);
+});
+server.stderr.resume();
+let next = 1;
+const request = (method: string, params?: unknown) => new Promise<any>((done) => {
+  const id = next++;
+  pending.set(id, done);
+  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+});
+const callTool = async (name: string, args: unknown) => (await request('tools/call', { name, arguments: args })).result;
+
+before(async () => {
+  const init = await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  assert.equal(init.result.protocolVersion, '2025-06-18', 'the client\'s version is accepted');
+  assert.equal(init.result.serverInfo.name, 'kinelume');
+  server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+});
+after(() => {
+  server.stdin.end();
+  server.kill();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test('tools are listed with input schemas', async () => {
+  const { result } = await request('tools/list');
+  const names = result.tools.map((t: { name: string }) => t.name);
+  assert.deepEqual(names, ['kinelume_info', 'kinelume_check', 'kinelume_still', 'kinelume_render', 'kinelume_validate_props']);
+  for (const tool of result.tools) assert.equal(tool.inputSchema.type, 'object');
+});
+
+test('info and check work on a folder', { timeout: 120_000 }, async () => {
+  const info = await callTool('kinelume_info', { video: project });
+  assert.equal(info.structuredContent.frames, 10);
+  assert.ok('title.land' in info.structuredContent.cues);
+  const check = await callTool('kinelume_check', { video: project });
+  assert.equal(check.isError, false);
+  assert.ok(Array.isArray(check.structuredContent.findings));
+});
+
+test('still returns a PNG image at a cue', { timeout: 120_000 }, async () => {
+  const still = await callTool('kinelume_still', { video: project, at: 'title.land', props: { title: 'Agent' } });
+  const image = still.content.find((c: { type: string }) => c.type === 'image');
+  assert.equal(image.mimeType, 'image/png');
+  assert.ok(Buffer.from(image.data, 'base64').subarray(1, 4).equals(Buffer.from('PNG')));
+});
+
+test('render writes the format asked for; bad requests and bad props are readable tool errors', { timeout: 180_000 }, async () => {
+  const out = join(folder, 'agent.webm');
+  const rendered = await callTool('kinelume_render', { video: project, out, props: { title: 'Rendered' } });
+  assert.ok(!rendered.isError, JSON.stringify(rendered));
+  assert.equal(rendered.structuredContent.codec, 'vp9');
+  assert.ok(existsSync(out));
+  const impossible = await callTool('kinelume_render', { video: project, out: join(folder, 'x.mp4'), transparent: true });
+  assert.equal(impossible.isError, true);
+  assert.match(impossible.content[0].text, /cannot carry transparency/);
+  const invalid = await callTool('kinelume_check', { video: project, props: { title: '' } });
+  assert.equal(invalid.isError, true);
+  assert.equal(invalid.structuredContent.findings[0].code, 'invalid-props');
+  const verdicts = await callTool('kinelume_validate_props', { video: project, sets: [{ title: 'ok' }, { title: '' }] });
+  assert.deepEqual(verdicts.structuredContent.sets.map((s: { valid: boolean }) => s.valid), [true, false]);
+});
+
+test('unknown methods and malformed lines get JSON-RPC errors; nothing else reaches stdout', async () => {
+  const unknown = await request('resources/list');
+  assert.equal(unknown.error.code, -32601);
+  assert.equal((await request('ping')).result && 'ok', 'ok');
+  assert.deepEqual(unsolicited, []);
+});

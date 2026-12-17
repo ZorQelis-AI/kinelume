@@ -1,0 +1,159 @@
+// KineLume 3D authoring: a compact typed modeling builder and declarative scene objects.
+import { Children, Fragment, isValidElement, type ReactNode } from 'react';
+import type { Anim } from '../shared/anim';
+import type {
+  CameraSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, Vec3,
+} from '../shared/types';
+import { useVideo } from './context';
+
+export class Shape {
+  constructor(readonly spec: ShapeSpec) {}
+  private boolean(kind: 'union' | 'subtract' | 'intersect', other: Shape) {
+    return new Shape({ op: 'boolean', kind, a: this.spec, b: other.spec });
+  }
+  union(other: Shape) { return this.boolean('union', other); }
+  subtract(other: Shape) { return this.boolean('subtract', other); }
+  intersect(other: Shape) { return this.boolean('intersect', other); }
+  translate(x: number, y: number, z: number) {
+    return new Shape({ op: 'transform', child: this.spec, translate: [x, y, z] });
+  }
+  /** Degrees. */
+  rotate(x: number, y: number, z: number) {
+    return new Shape({ op: 'transform', child: this.spec, rotate: [x, y, z] });
+  }
+  scale(x: number, y = x, z = x) {
+    return new Shape({ op: 'transform', child: this.spec, scale: [x, y, z] });
+  }
+}
+
+export const shape = {
+  box: (w: number, h: number, d: number, { radius = 0, bevel }: { radius?: number; bevel?: number } = {}) =>
+    new Shape({ op: 'box', size: [w, h, d], radius, bevel: bevel ?? Math.min(radius, d / 2) }),
+  cylinder: (radius: number, height: number, round = 0) =>
+    new Shape({ op: 'cylinder', radius, height, round }),
+  sphere: (radius: number) => new Shape({ op: 'sphere', radius }),
+  torus: (radius: number, tube: number) => new Shape({ op: 'torus', radius, tube }),
+  extrude: (points: [number, number][], depth: number) => new Shape({ op: 'extrude', points, depth }),
+  revolve: (profile: [number, number][]) => new Shape({ op: 'revolve', profile }),
+  text: (text: string, { size = 1, depth = 0.25 } = {}) => new Shape({ op: 'text', text, size, depth }),
+  /** A flat rounded rectangle with texture coordinates, for screens and cards. */
+  plane: (width: number, height: number, radius = 0) => new Shape({ op: 'plane', width, height, radius }),
+};
+
+export const material = {
+  metal: (color: string, o: { roughness?: number } = {}): MaterialSpec => ({ type: 'metal', color, ...o }),
+  plastic: (color: string, o: { roughness?: number } = {}): MaterialSpec => ({ type: 'plastic', color, ...o }),
+  matte: (color: string): MaterialSpec => ({ type: 'matte', color }),
+  glass: (color = '#ffffff', o: { roughness?: number } = {}): MaterialSpec => ({ type: 'glass', color, ...o }),
+  emissive: (color: string, intensity: Anim = 2): MaterialSpec => ({ type: 'emissive', color, intensity }),
+  /** Shows a `<Layer texture>` of the same scene, unlit. */
+  screen: (layer: string): MaterialSpec => ({ type: 'screen', color: '#ffffff', layer }),
+};
+
+export const camera = {
+  orbit: ({ radius = 8 as Anim, height = 1 as Anim, azimuth = 0 as Anim, target = [0, 0, 0] as Vec3, fov = 35 as Anim, aperture = 0 } = {}): CameraSpec =>
+    ({ orbit: { radius, height, azimuth }, target, fov, aperture }),
+  at: ({ position = [0, 0, 8] as Vec3, target = [0, 0, 0] as Vec3, fov = 35 as Anim, aperture = 0 } = {}): CameraSpec =>
+    ({ position, target, fov, aperture }),
+};
+
+interface Placement { position?: Vec3; rotation?: Vec3; scale?: Anim }
+const place = (p: Placement) => ({
+  position: p.position ?? ([0, 0, 0] as Vec3),
+  rotation: p.rotation ?? ([0, 0, 0] as Vec3),
+  scale: p.scale ?? 1,
+});
+
+type Descriptor<P> = ((props: P) => null) & { toObject: (props: P) => ObjectSpec };
+const descriptor = <P,>(toObject: (props: P) => ObjectSpec): Descriptor<P> =>
+  Object.assign((_: P) => null, { toObject });
+
+export const Mesh = descriptor<Placement & { geo: Shape; material: MaterialSpec }>((p) =>
+  ({ type: 'mesh', geo: p.geo.spec, material: p.material, ...place(p) }));
+
+export const Text3D = descriptor<Placement & { text: string; size?: number; depth?: number; material: MaterialSpec }>((p) =>
+  ({ type: 'mesh', geo: shape.text(p.text, { size: p.size, depth: p.depth }).spec, material: p.material, ...place(p) }));
+
+/** Where problems found while reading children are reported (set by the enclosing Scene3D). */
+let notes: string[] = [];
+
+const nameOf = (type: unknown) =>
+  typeof type === 'string' ? type : (type as { displayName?: string; name?: string }).displayName || (type as { name?: string }).name || 'component';
+
+function objectsOf(children: ReactNode): ObjectSpec[] {
+  const out: ObjectSpec[] = [];
+  Children.forEach(children, (child) => {
+    if (child === null || child === undefined || typeof child === 'boolean') return;
+    if (!isValidElement(child)) {
+      if (String(child).trim()) notes.push(`The text "${String(child).trim().slice(0, 30)}" inside <Scene3D> is ignored.`);
+      return;
+    }
+    if (child.type === Fragment) {
+      out.push(...objectsOf((child.props as { children?: ReactNode }).children));
+      return;
+    }
+    const toObject = (child.type as Partial<Descriptor<unknown>>).toObject;
+    if (toObject) out.push(toObject(child.props));
+    else notes.push(`<${nameOf(child.type)}> inside <Scene3D> is not a 3D object, so it is ignored. Use Mesh, Group, Text3D, Instances, Gltf or World.`);
+  });
+  return out;
+}
+
+/** Moves several objects as one. */
+export const Group = descriptor<Placement & { children?: ReactNode }>((p) =>
+  ({ type: 'group', children: objectsOf(p.children), ...place(p) }));
+
+export const Gltf = descriptor<Placement & { src: string; animation?: string }>((p) =>
+  ({ type: 'gltf', src: p.src, animation: p.animation, ...place(p) }));
+
+/** A 3D scene written in three.js: `src` is a project file that default-exports `defineWorld(...)`. `props` is plain JSON. */
+export const World = descriptor<Placement & { src: string; props?: unknown }>((p) =>
+  ({ type: 'world', src: p.src.replace(/\\/g, '/').replace(/^\.?\//, ''), props: p.props ?? {}, ...place(p) }));
+
+export const Instances = descriptor<Placement & {
+  geo: Shape; material: MaterialSpec; count: number;
+  layout?: 'grid' | 'ring' | 'sphere' | 'scatter'; spacing?: number; seed?: number; wave?: number;
+}>((p) => {
+  const count = Math.max(1, Math.min(50_000, Math.floor(p.count) || 1));
+  if (count !== p.count) notes.push(`Instances count ${p.count} was changed to ${count} (allowed: 1 to 50000).`);
+  return { ...instances(p), count };
+});
+
+const instances = (p: Placement & {
+  geo: Shape; material: MaterialSpec; count: number;
+  layout?: 'grid' | 'ring' | 'sphere' | 'scatter'; spacing?: number; seed?: number; wave?: number;
+}): ObjectSpec => ({
+  type: 'instances', geo: p.geo.spec, material: p.material, count: p.count,
+  layout: p.layout ?? 'grid', spacing: p.spacing ?? 1, seed: p.seed ?? 1, wave: p.wave ?? 0, ...place(p),
+});
+
+const LOOK: Look3D = { tonemap: 'neutral', exposure: 0, glow: 0, flare: 0, streak: 0, ao: 0, aoRadius: 0.5 };
+
+export function Scene3D({ id = 'scene3d', camera: cam, lighting, ground, samples = 1, at = 0, look, children }: {
+  id?: string;
+  camera?: CameraSpec;
+  lighting?: LightingName;
+  /** Height of an invisible floor that receives shadows. */
+  ground?: number;
+  /** Samples per frame, for depth of field, soft shadows and smooth edges (1 to 64). */
+  samples?: number;
+  at?: number;
+  /** Exposure, tone mapping, glow, flares and contact shading. */
+  look?: Partial<Look3D>;
+  children?: ReactNode;
+}) {
+  const theme: Theme = useVideo().theme;
+  notes = [];
+  const objects = objectsOf(children);
+  const spec: Scene3DSpec = {
+    notes,
+    camera: cam ?? camera.orbit(),
+    lighting: lighting ?? theme.lighting,
+    ground: ground ?? null,
+    samples,
+    at,
+    look: { ...LOOK, ...look },
+    objects,
+  };
+  return <div data-kl="3d" data-kl-spec={JSON.stringify({ kind: '3d', id, spec })} />;
+}

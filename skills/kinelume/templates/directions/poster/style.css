@@ -1,0 +1,17 @@
+/* Direction: poster. Flat cobalt, off-white type, yellow, thick black outlines, hard offset shadows. No gradients or glow. */
+.page { position: absolute; inset: 0; padding: 120px; display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+.page-title { justify-content: flex-end; padding-bottom: 140px; }
+.page-title::after { content: ''; position: absolute; right: 150px; top: 150px; width: 520px; height: 520px; background: var(--kl-accent); border: 8px solid #0d0d0d; box-shadow: 18px 18px 0 #0d0d0d; transform: rotate(8deg); }
+.label { align-self: flex-start; padding: 8px 20px; background: var(--kl-accent); color: #0d0d0d; border: 4px solid #0d0d0d; font: 700 28px var(--kl-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.title { font: 700 var(--title-size, 230px)/0.88 var(--kl-display); letter-spacing: -0.06em; color: var(--kl-text); text-shadow: 10px 10px 0 #0d0d0d; }
+.display { font: 700 104px/0.98 var(--kl-display); letter-spacing: -0.045em; color: var(--kl-text); text-shadow: 6px 6px 0 #0d0d0d; }
+.lede { font: 500 40px/1.4 var(--kl-body); color: var(--kl-text); max-width: 980px; }
+.points { display: grid; gap: 24px; margin-top: 16px; }
+.point { display: grid; grid-template-columns: 120px 1fr; padding: 22px 32px; background: var(--kl-text); border: 5px solid #0d0d0d; box-shadow: 12px 12px 0 #0d0d0d; }
+.point .n { font: 700 80px/1 var(--kl-display); letter-spacing: -0.05em; color: var(--kl-bg); }
+.point h3 { font: 700 44px var(--kl-display); letter-spacing: -0.03em; color: #0d0d0d; }
+.point p { margin-top: 4px; font: 500 28px/1.35 var(--kl-body); color: #2a2a2a; }
+.cta { align-self: flex-start; padding: 18px 34px; background: var(--kl-accent); color: #0d0d0d; border: 5px solid #0d0d0d; box-shadow: 10px 10px 0 #0d0d0d; font: 700 36px var(--kl-mono); }
+
+/* Text colour for anything sitting on the accent colour. */
+:root { --on-accent: #0d0d0d; }

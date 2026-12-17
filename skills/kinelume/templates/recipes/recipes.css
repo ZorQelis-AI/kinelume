@@ -1,0 +1,35 @@
+/* Styles for recipes.tsx. Colours come from the theme (--kl-*) and --on-accent, so any direction works. */
+.fill { position: absolute; inset: 0; }
+
+/* Code window: always a dark panel with light text, whatever the page colour. */
+.code { position: absolute; left: 1000px; top: 350px; width: 800px; height: 440px; overflow: hidden; background: #101113; border-radius: 6px; box-shadow: 14px 14px 0 rgba(0, 0, 0, 0.35); }
+.code-bar { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 26px; background: #1d1f22; color: #c9c9c2; font: 500 22px var(--kl-mono); letter-spacing: 0.06em; }
+.code-bar i { width: 14px; height: 14px; border: 2px solid #c9c9c2; border-radius: 50%; }
+.code-bar span { margin-left: 10px; }
+.code pre, .term pre { margin: 0; padding: 26px 32px; font: 500 28px/1.55 var(--kl-mono); color: #ecebe6; white-space: pre; }
+.tok-tag { font-weight: 700; color: #ffffff; } .tok-attr { color: #ff9d7a; } .tok-str { color: #c9d68a; } .tok-dim { color: #8c8c86; }
+.caret { display: inline-block; width: 14px; height: 31px; margin-left: 2px; vertical-align: -6px; background: var(--kl-accent); }
+
+/* Terminal: a dark panel; tones for prompt, error, warning, ok and dim lines. */
+.term { position: absolute; left: 100px; top: 350px; width: 800px; height: 440px; overflow: hidden; background: #101113; border-radius: 6px; box-shadow: 14px 14px 0 rgba(0, 0, 0, 0.35); }
+.t-prompt { color: #ffffff; font-weight: 700; } .t-error { color: #ff8f73; } .t-warn { color: #ffcf6e; } .t-ok { color: #8cf0b4; } .t-dim { color: #a2a29b; }
+
+/* Bars */
+.bars { position: absolute; left: 120px; top: 380px; width: 1680px; display: grid; gap: 22px; }
+.bar-row { display: grid; grid-template-columns: 300px 1fr; align-items: center; }
+.bar-name { font: 500 28px var(--kl-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--kl-text); }
+.bar-track { height: 56px; }
+.bar-fill { height: 100%; display: flex; align-items: center; justify-content: flex-end; padding-right: 20px; font: 700 34px var(--kl-display); font-variant-numeric: tabular-nums; }
+.bar-fill.lead { background: var(--kl-accent); color: var(--on-accent, #0d0d0d); }
+.bar-fill.rest { background: var(--kl-text); color: var(--kl-bg); }
+
+/* A pretend app screen shown on a 3D device (texture layer: plain HTML only, no Motion inside). */
+.screen { padding: 26px 30px; background: #fbfaf6; color: #101113; border: 5px solid #101113; }
+.screen-top { display: flex; justify-content: space-between; font: 600 17px var(--kl-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.screen-title { margin-top: 16px; font: 700 34px var(--kl-display); letter-spacing: -0.02em; }
+.screen-lanes { margin-top: 20px; display: grid; gap: 12px; }
+.screen-lane { position: relative; height: 34px; background: #e6e1d5; }
+.screen-lane b { position: absolute; top: 0; bottom: 0; }
+
+.scene-head { position: absolute; left: 100px; top: 110px; display: flex; flex-direction: column; gap: 24px; }
+.scene-copy { position: absolute; left: 100px; top: 560px; width: 620px; display: flex; flex-direction: column; gap: 22px; }

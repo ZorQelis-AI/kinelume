@@ -1,0 +1,14 @@
+[
+  {"query": "can you make a 20s animated intro for my youtube channel in kinelume? it's called Night Shift Dev, I want it to feel techy but not like every other neon thing", "should_trigger": true},
+  {"query": "my video.tsx imports from 'kinelume' and the render says text-clipped on the title scene, can you fix it", "should_trigger": true},
+  {"query": "write me a product launch video as code, react + gpu, with generated music and a 3D logo at the end", "should_trigger": true},
+  {"query": "run kinelume check on ./promo/video.tsx and tell me what's wrong with the contrast warnings", "should_trigger": true},
+  {"query": "turn these quarterly numbers into a short animated bar chart video, mp4, I don't care what tool as long as it's reproducible from code", "should_trigger": true},
+  {"query": "make a hyperframes composition with an html timeline for my product demo", "should_trigger": false},
+  {"query": "set up a Remotion project and render my React component to mp4", "should_trigger": false},
+  {"query": "trim the first 10 seconds off interview.mp4 and normalise the audio", "should_trigger": false},
+  {"query": "generate an AI video of a dog surfing using a text-to-video model", "should_trigger": false},
+  {"query": "build me a React dashboard component with a bar chart and a dark mode toggle", "should_trigger": false},
+  {"query": "make a looping CSS animation for my landing page hero section", "should_trigger": false},
+  {"query": "convert this mp4 to a gif under 5 MB", "should_trigger": false}
+]

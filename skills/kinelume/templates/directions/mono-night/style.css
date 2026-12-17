@@ -1,0 +1,18 @@
+/* Direction: mono night. Near-black, off-white, one acid lime, hairlines, mono captions. No gradients, glass or glow. */
+.page { position: absolute; inset: 0; padding: 120px; display: flex; flex-direction: column; justify-content: center; gap: 30px;
+  background-image: repeating-linear-gradient(90deg, rgba(236, 235, 230, 0.05) 0 1px, transparent 1px 120px); }
+.page-title { justify-content: flex-end; padding-bottom: 150px; }
+.label { font: 500 24px var(--kl-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--kl-accent); }
+.label::before { content: '//'; margin-right: 14px; }
+.title { font: 600 var(--title-size, 210px)/0.92 var(--kl-display); letter-spacing: -0.06em; color: var(--kl-text); }
+.display { font: 600 96px/1.02 var(--kl-display); letter-spacing: -0.045em; color: var(--kl-text); }
+.lede { font: 400 38px/1.45 var(--kl-body); color: var(--kl-muted); max-width: 980px; }
+.points { margin-top: 20px; border-top: 1px solid #34363b; }
+.point { display: grid; grid-template-columns: 110px 1fr; padding: 28px 0 30px; border-bottom: 1px solid #34363b; }
+.point .n { padding-top: 10px; font: 500 30px var(--kl-mono); color: var(--kl-accent); }
+.point h3 { font: 600 46px var(--kl-display); letter-spacing: -0.03em; color: var(--kl-text); }
+.point p { margin-top: 6px; font: 400 30px/1.4 var(--kl-body); color: var(--kl-muted); }
+.cta { align-self: flex-start; margin-top: 24px; padding: 16px 32px; border: 2px solid var(--kl-accent); color: var(--kl-accent); font: 500 34px var(--kl-mono); }
+
+/* Text colour for anything sitting on the accent colour. */
+:root { --on-accent: #0d0d0d; }

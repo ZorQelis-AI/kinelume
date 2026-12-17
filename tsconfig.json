@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["node"],
+    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"] }
+  },
+  "include": ["src", "examples", "tests"]
+}

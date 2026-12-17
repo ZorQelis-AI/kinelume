@@ -1,0 +1,22 @@
+.bg { position: absolute; inset: 0; overflow: hidden; color: #f4f5fb; font-family: BenchInter, sans-serif; -webkit-font-smoothing: antialiased; }
+.fill { position: absolute; inset: 0; background: linear-gradient(135deg, #0b0d17 0%, #1a1440 55%, #0d3b3a 100%); }
+.bg h1, .bg h2, .bg p { margin: 0; }
+.kicker { position: absolute; left: 130px; top: 110px; font-size: 30px; font-weight: 600; letter-spacing: 0.2em; color: #5ce8d8; }
+.heading { position: absolute; left: 130px; top: 165px; font-size: 76px; font-weight: 700; letter-spacing: -0.03em; white-space: nowrap; }
+.lead { position: absolute; left: 130px; top: 285px; font-size: 34px; color: #b4b9d2; white-space: nowrap; }
+.card { position: absolute; top: 420px; width: 510px; height: 500px; box-sizing: border-box; padding: 48px 44px; border-radius: 34px;
+  background: linear-gradient(165deg, rgba(255,255,255,0.13), rgba(255,255,255,0.04)); border: 1.5px solid rgba(255,255,255,0.18);
+  box-shadow: 0 30px 70px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14); }
+.card0 { left: 130px; } .card1 { left: 705px; } .card2 { left: 1280px; }
+.icon { width: 92px; height: 92px; border-radius: 26px; background: linear-gradient(140deg, #7c6cff, #27d3c3); box-shadow: 0 14px 34px rgba(124,108,255,0.55); }
+.card h2 { font-size: 56px; font-weight: 700; margin-top: 34px; }
+.card p { font-size: 30px; line-height: 1.45; color: #c2c6dc; margin-top: 22px; }
+.tag { position: absolute; left: 44px; bottom: 40px; font-size: 24px; font-weight: 600; color: #8ff0e4; background: rgba(0,0,0,0.38); padding: 10px 18px; border-radius: 12px; }
+
+.total { position: absolute; left: 130px; top: 300px; font-size: 150px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+.bars { position: absolute; left: 130px; right: 130px; bottom: 130px; height: 560px; display: flex; align-items: flex-end; gap: 26px; }
+.slot { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.value { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bar { width: 100%; border-radius: 16px 16px 6px 6px; background: linear-gradient(180deg, #27d3c3, #7c6cff); box-shadow: 0 10px 34px rgba(39,211,195,0.35); }
+.track { position: absolute; left: 130px; right: 130px; bottom: 72px; height: 16px; border-radius: 20px; background: rgba(255,255,255,0.1); overflow: hidden; }
+.progress { height: 100%; background: linear-gradient(90deg, #7c6cff, #27d3c3); }

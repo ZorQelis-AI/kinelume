@@ -1,0 +1,58 @@
+# Choosing a route, and making renders fast
+
+Contents: 1 Why routes matter · 2 The routes · 3 Rules of thumb · 4 Measured numbers · 5 Cache and drafts · 6 When a render is slow
+
+## 1. Why routes matter
+
+KineLume's speed comes from photographing each moving element once and moving the photograph on the GPU. An element whose pixels change over time cannot be moved that way; it has to be photographed again for each changed frame. That costs real time (about 15 to 20 photographs a second on the reference machine, limited by Chrome's screenshot rate). Choosing the right route is the main performance decision.
+
+## 2. The routes
+
+| Need | Use | Cost per frame |
+|---|---|---|
+| Something enters, leaves, moves, scales, fades, blurs, wipes | `Motion`, `Words`, `Stagger`, `enter` / `exit` / `animate` | GPU only: the cheapest |
+| A bar growing, a dot travelling, a drifting layer | `Motion` with `animate` (or `enter="reveal"`) | GPU only |
+| Text typed out, a counter, a chart drawn from a formula | `Live` (function of `time`) | photographed on each changed frame |
+| Complex choreography inside one element | `Gsap` | same |
+| An existing HTML/CSS/JS page | `HtmlClip` | same, for the whole frame unless sized |
+| Footage | `Video` | same |
+| Depth, objects, product shots, device screens | `Scene3D` | GPU only |
+| Backgrounds, particles | `Backdrop`, `Particles` | GPU only |
+
+## 3. Rules of thumb
+
+- Default to `Motion`. Reach for `Live` only when the pixels truly change.
+- Keep live elements small: the photograph is the element's own rectangle. A 800 x 440 code window costs far less than a full-frame live layer. Never wrap a whole page in one `Live`.
+- Split static from live: put the title in a `Motion` and only the typing area in a `Live`.
+- Elements that are live only for part of the scene still cost until the pixels stop changing: unchanged frames are not photographed again.
+- 3D, bars, wipes, reveals, staggers and sound are free by comparison; prefer them.
+- `Gsap` is for choreography you cannot express otherwise (path drawing, text morphs). Build the timeline in `build(root)` and return it; KineLume pauses and seeks it.
+
+## 4. Measured numbers
+
+Reference machine: RTX 5060 Ti, 16 threads, Windows 11, Chrome 159, hardware H.264. Other programs ran at the same time, so expect plus or minus 20%.
+
+| Scene (10 s of 1080p at 30 fps) | Time from command to file |
+|---|---|
+| Elements moving over steady content | about 5 to 8 s |
+| Content changing every frame | about 21 to 28 s |
+| A 52 s film with two small live elements and two 3D scenes, motion blur 4 | about 40 s from an empty cache |
+
+Scenes without live elements render at 70 to 240 frames per second; scenes with live elements are bounded by the photograph rate.
+
+## 5. Cache and drafts
+
+- Photographs, encoded scenes, meshes and generated music are cached under `.kinelume/` next to the project file, keyed by content. Changing one scene re-renders only that scene (and the next one, when it transitions from it). A damaged cache file is rebuilt, never trusted.
+- Scenes with live elements, and scenes that transition out of one, are re-rendered whenever project code changes, because their pixels depend on code.
+- Use `--draft` (half size) for every look; it is several times quicker. Render full size only when the draft is right.
+- `kinelume clean video.tsx` deletes the cache. It is safe at any time; the next render is slower once.
+- Two renders of the same project at once are safe (each has its own scratch folder), but they compete for the GPU.
+
+## 6. When a render is slow
+
+1. `kinelume info video.tsx` lists live planes per scene. Many or large live planes are the cause nine times out of ten.
+2. Shrink or remove live elements; replace typing with `Words` or a `reveal` where the effect allows.
+3. Lower `samples` on 3D scenes (8 to 6), and use `--motion-blur` only on the final render.
+4. `--encoder ffmpeg` is slower than the browser's hardware encoder; leave `auto`.
+5. `--workers` above 2 did not help on the reference machine (Chrome serialises screenshots).
+6. Close other heavy programs: the GPU and CPU are shared.

@@ -1,0 +1,25 @@
+KineLume
+Copyright 2026 KineLume authors
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party packages (installed by the package manager, under their own licences):
+
+  react, react-dom            MIT
+  three                       MIT
+  manifold-3d                 Apache-2.0
+  puppeteer-core              Apache-2.0
+  esbuild, tsx                MIT
+  opentype.js                 MIT
+  @fontsource-variable/inter, @fontsource-variable/space-grotesk,
+  @fontsource/space-grotesk   OFL-1.1 (fonts)
+
+Optional, used by the examples and tests only:
+
+  gsap                        Standard "no charge" licence. Free, but NOT open source.
+                              https://gsap.com/standard-license
+
+Generated sound: the music and sound effects are synthesised by code in src/audio; there are no samples.
+
+External programs, not distributed with KineLume: Chrome or Edge, and FFmpeg
+(whose licence depends on how your copy was built). Video codecs such as H.264
+may be covered by patents.

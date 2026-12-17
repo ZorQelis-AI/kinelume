@@ -1,0 +1,218 @@
+// A loopback-only server for the browser pages. It only answers requests that name this server's
+// own address, serves a fixed set of file types, and accepts writes only with this session's token.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { publish } from './fsutil';
+import { mkdir, realpath, stat } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { extname, join, resolve, sep } from 'node:path';
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.gif': 'image/gif', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf', '.otf': 'font/otf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
+  '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream', '.hdr': 'application/octet-stream',
+  '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.mesh': 'application/octet-stream',
+};
+
+/** JSON that is safe inside a <script> element: no "</script>", no line separators that end a JS string. */
+const scriptJson = (value: unknown) =>
+  JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+
+/** The stage page; the video's props are part of it, so a reload is all a new set of props needs. */
+const stage = (props: unknown) => `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/build/stage.css"></head>
+<body><div id="root"></div><script>window.__klProps = ${props === undefined ? 'undefined' : scriptJson(props)};</script><script src="/build/prelude.js"></script><script src="/build/stage.js"></script></body></html>`;
+const COMPOSITOR = `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">
+<script src="/build/compositor.js"></script></body></html>`;
+
+const MAX_BODY = 512 * 1024 * 1024;
+
+/**
+ * Every page, including a project's own HTML clips, may only talk to this server. Request interception in the
+ * engine already blocks other addresses, but it cannot see WebSocket, EventSource or WebRTC traffic; this policy
+ * covers the first two (WebRTC is turned off by a browser flag). Scripts may still be inline or evaluated, since
+ * project code and libraries such as GSAP rely on that.
+ */
+export const CONTENT_POLICY = [
+  "default-src 'self' data: blob:",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:",
+  "style-src 'self' 'unsafe-inline' data: blob:",
+  "connect-src 'self' data: blob:",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "font-src 'self' data: blob:",
+  "frame-src 'self' data: blob:",
+  "worker-src 'self' data: blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
+
+const headers = (type: string) => ({
+  'content-type': type,
+  'x-content-type-options': 'nosniff',
+  'cache-control': 'no-store',
+  ...(type.startsWith('text/html') ? { 'content-security-policy': CONTENT_POLICY } : {}),
+});
+
+export interface ServerRoots {
+  /** Project files, served at /project/. */
+  project: string;
+  /** Per-run bundles, served at /build/. */
+  build: string;
+  /** Photographs and meshes, served at /cache/. */
+  cache: string;
+  /** Where encoded segments are written. */
+  segments: string;
+  /** Folders searched, in order, for /npm/<package>/… (the project's own, then KineLume's). */
+  modules: string[];
+}
+
+/** Resolves a URL path inside a root, refusing anything that escapes it. Lexical only; see `contained`. */
+export function inside(root: string, path: string): string | null {
+  const full = resolve(root, `.${sep}${path}`);
+  return full.startsWith(resolve(root) + sep) ? full : null;
+}
+
+/** Like `inside`, but also follows links, so a symlink or junction cannot lead out of the root. */
+export async function contained(root: string, path: string): Promise<string | null> {
+  const lexical = inside(root, path);
+  if (!lexical) return null;
+  try {
+    const [real, base] = await Promise.all([realpath(lexical), realpath(root)]);
+    return real.startsWith(base + sep) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Dotfiles and folders (.env, .git, .kinelume) are never served. */
+const hidden = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith('.') && part !== '.' && part !== '..');
+
+function send(response: ServerResponse, status: number, type = 'text/plain', body?: string | Buffer) {
+  response.writeHead(status, headers(type));
+  response.end(body);
+}
+
+async function readBody(request: IncomingMessage, limit = MAX_BODY) {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of request as AsyncIterable<Buffer>) {
+    size += part.length;
+    if (size > limit) throw Object.assign(new Error('Request too large'), { status: 413 });
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
+export async function serve(roots: ServerRoots) {
+  const token = randomBytes(24).toString('hex');
+  const live = new Map<string, Buffer>();
+  let rawSink: ((name: string, data: Buffer) => Promise<void>) | null = null;
+  let port = 0;
+  let props: unknown;
+
+  const mounts: [string, string[], boolean][] = [
+    ['/build/', [roots.build], false],
+    ['/project/', [roots.project], true],
+    ['/cache/', [roots.cache], false],
+    ['/npm/', roots.modules, true],
+  ];
+
+  const authorised = (request: IncomingMessage) => {
+    const given = Buffer.from(String(request.headers['x-kl-token'] ?? ''));
+    const wanted = Buffer.from(token);
+    return given.length === wanted.length && timingSafeEqual(given, wanted);
+  };
+
+  const server = createServer(async (request, response) => {
+    try {
+      // A page on another site can reach this port, but cannot make it believe it is addressed as 127.0.0.1.
+      if (request.headers.host !== `127.0.0.1:${port}`) return send(response, 403);
+      const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+      const path = decodeURIComponent(url.pathname);
+
+      if (request.method === 'POST') {
+        if (!authorised(request)) return send(response, 403);
+        const parts = path.split('/');
+        const [, kind, name] = parts;
+        // Exactly /<kind>/<name>, with a plain name: no dots at the start, no further path.
+        if (parts.length !== 3 || !name || !/^[A-Za-z0-9_][\w.-]*$/.test(name)) return send(response, 400);
+        if (kind === 'segment') {
+          // Segments arrive in parts, so no whole video is ever held in memory.
+          const part = Number(url.searchParams.get('part') ?? 0);
+          const final = join(roots.segments, `${name}.h264`);
+          // Named by this run's token: another run encoding the identical scene must never share the file.
+          const partial = `${final}.${token.slice(0, 10)}.part`;
+          if (!Number.isInteger(part) || part < 0) return send(response, 400);
+          if (part === 0) await mkdir(roots.segments, { recursive: true });
+          const out = createWriteStream(partial, { flags: part === 0 ? 'w' : 'a' });
+          let size = 0;
+          await new Promise<void>((done, fail) => {
+            request.on('data', (chunk: Buffer) => { size += chunk.length; if (size > MAX_BODY) request.destroy(new Error('Request too large')); });
+            request.on('error', fail);
+            out.on('error', fail);
+            out.on('finish', done);
+            request.pipe(out);
+          });
+          if (url.searchParams.get('last') === '1') {
+            await publish(partial, final);
+          }
+          return send(response, 204);
+        }
+        if (kind === 'raw' && rawSink) {
+          await rawSink(name, await readBody(request));
+          return send(response, 204);
+        }
+        return send(response, 404);
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') return send(response, 405);
+
+      if (path === '/favicon.ico') return send(response, 204);
+      if (path === '/stage.html') return send(response, 200, TYPES['.html'], stage(props));
+      if (path === '/comp.html') return send(response, 200, TYPES['.html'], COMPOSITOR);
+      if (path.startsWith('/live/')) {
+        const data = live.get(path.slice(6));
+        return data ? send(response, 200, 'image/png', data) : send(response, 404);
+      }
+      for (const [prefix, folders, strict] of mounts) {
+        if (!path.startsWith(prefix)) continue;
+        const relative = path.slice(prefix.length);
+        if (strict && hidden(relative)) return send(response, 404);
+        const type = TYPES[extname(relative).toLowerCase()];
+        if (strict && !type) return send(response, 404);
+        for (const folder of folders) {
+          const file = await contained(folder, relative);
+          if (!file || !(await stat(file).catch(() => null))?.isFile()) continue;
+          response.writeHead(200, headers(type ?? 'application/octet-stream'));
+          const stream = createReadStream(file);
+          stream.on('error', () => response.destroy());
+          return void stream.pipe(response);
+        }
+        break;
+      }
+      send(response, 404);
+    } catch (error) {
+      const status = (error as { status?: number }).status ?? 500;
+      if (!response.headersSent) send(response, status);
+      else response.destroy();
+    }
+  });
+
+  await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', done); });
+  port = (server.address() as { port: number }).port;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    /** Secret the pages must send with every write. */
+    token,
+    onRaw(sink: typeof rawSink) { rawSink = sink; },
+    /** Props for stage pages loaded from now on (undefined: the video's defaults). */
+    setProps(value: unknown) { props = value === undefined ? undefined : JSON.parse(JSON.stringify(value)); },
+    /** Hands a freshly photographed live plane to the compositor page. */
+    putLive(key: string, data: Buffer) { live.set(key, data); },
+    releaseLive(key: string) { live.delete(key); },
+    close: () => new Promise<void>((done) => { server.closeAllConnections(); server.close(() => done()); }),
+  };
+}
+
