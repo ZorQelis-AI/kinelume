@@ -1,6 +1,6 @@
 // Regression tests for the security fixes of 0.3: what project code can reach.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,7 +70,7 @@ test('a workspace (pnpm-workspace.yaml or "workspaces") is one project: its pack
   writeFileSync(join(ws, 'pnpm-workspace.yaml'), 'packages: ["packages/*", "videos/*"]');
   writeFileSync(join(ws, 'packages', 'brand', 'brand.json'), '{"name":"Acme"}');
   const entry = project('workspace/videos/launch', VIDEO('{brand.name}', "import brand from '../../packages/brand/brand.json';"));
-  assert.equal(projectRoot(join(ws, 'videos', 'launch')), ws);
+  assert.equal(projectRoot(join(ws, 'videos', 'launch')), realpathSync(ws)); // macOS: /var is /private/var
   assert.deepEqual(await buildCodes(entry), []);
 });
 
@@ -82,7 +82,7 @@ test('a package.json in the home folder does not make the whole home folder the 
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   try {
-    assert.equal(projectRoot(join(home, 'loose')).toLowerCase(), join(home, 'loose').toLowerCase());
+    assert.equal(projectRoot(join(home, 'loose')).toLowerCase(), join(realpathSync(home), 'loose').toLowerCase());
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
