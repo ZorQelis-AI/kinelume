@@ -237,7 +237,9 @@ export async function bundleWorld(project: string, src: string, file: string, op
       },
       write: false,
       metafile: true,
-      alias: { 'kinelume/world': join(FRAMEWORK, 'src/world/index.ts') },
+      alias: { 'kinelume/world': join(FRAMEWORK, 'src/world/index.ts'), 'kinelume/kiln': join(FRAMEWORK, 'src/kiln/index.ts') },
+      // The geometry kernel's Node-only branch (it loads its WebAssembly from disk there) is never run in the page.
+      external: ['node:*'],
       loader: { '.glsl': 'text', '.vert': 'text', '.frag': 'text' },
       plugins: [sharedThree, containment(project, options.allowPaths)],
     });

@@ -57,6 +57,7 @@ Editing an existing video: read its `video.tsx`, run `kinelume info video.tsx` f
 | Footage | `Video` |
 | Depth, objects, product shots, device screens | `Scene3D` |
 | Cinematic 3D: sparks, smoke, light beams, water, custom shaders | `World` inside `Scene3D` (three-d.md section 10) |
+| Detailed models: machines, gears, buildings, terrain, trees, boats | Kiln (`kinelume/kiln`) in a `World` (three-d.md section 11); never an outside modeller |
 | Background, particles | `Backdrop`, `Particles` (use sparingly; see design.md) |
 
 ## 5. What to read, and when

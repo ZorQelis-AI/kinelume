@@ -10,7 +10,7 @@
     "skipLibCheck": true,
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": ["node"],
-    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"] }
+    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"], "kinelume/kiln": ["./src/kiln/index.ts"] }
   },
   "include": ["src", "examples", "tests"]
 }

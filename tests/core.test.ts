@@ -64,6 +64,21 @@ test('modeling gives closed solids with the expected volume', async () => {
   }
 });
 
+test('shapes from Kiln: plates with holes and bevels, gears, smooth profiles and tubes, and booleans between them', async () => {
+  const square = (r: number): [number, number][] => [[-r, -r], [r, -r], [r, r], [-r, r]];
+  const plate = await buildMesh(shape.extrude(square(1), 0.5, { holes: [square(0.2)], bevel: 0.05 }).spec);
+  assert.ok(Math.abs(plate.volume - (4 - 0.16) * 0.5) < 0.05, `plate ${plate.volume}`);
+  const gear = await buildMesh(shape.gear(24, { module: 0.1, depth: 0.2, bore: 0.1 }).spec);
+  const pitch = Math.PI * 1.2 ** 2 * 0.2;
+  assert.ok(gear.volume > pitch * 0.8 && gear.volume < pitch * 1.1, `gear ${gear.volume}`);
+  const wire = await buildMesh(shape.tube([[0, 0, 0], [0, 1, 0], [1, 1, 0]], 0.05).spec);
+  assert.ok(wire.volume > 0 && wire.volume < Math.PI * 0.0025 * 2.2, `tube ${wire.volume}`);
+  const vase = await buildMesh(shape.revolve([[0, 0], [0.5, 0], [0.7, 0.6], [0.3, 1.2], [0, 1.2]], { smooth: 6 }).spec);
+  assert.ok(vase.volume > 0.5 && vase.volume < 2, `vase ${vase.volume}`);
+  const axle = await buildMesh(shape.gear(24, { bore: 0.2 }).union(shape.cylinder(0.1, 1).rotate(90, 0, 0)).spec);
+  assert.ok(axle.volume > gear.volume, 'a boolean with a gear');
+});
+
 test('generated sound is audible and repeatable', () => {
   for (const name of ['whoosh', 'impact', 'click', 'pop', 'riser', 'shimmer', 'tick'] as const) {
     const a = sfx(name, 'soft');

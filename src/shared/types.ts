@@ -99,8 +99,10 @@ export type ShapeSpec =
   | { op: 'cylinder'; radius: number; height: number; round: number }
   | { op: 'sphere'; radius: number }
   | { op: 'torus'; radius: number; tube: number }
-  | { op: 'extrude'; points: [number, number][]; depth: number }
-  | { op: 'revolve'; profile: [number, number][] }
+  | { op: 'extrude'; points: [number, number][]; depth: number; holes?: [number, number][][]; bevel?: number }
+  | { op: 'revolve'; profile: [number, number][]; smooth?: number }
+  | { op: 'gear'; teeth: number; module: number; depth: number; bore: number; bevel: number }
+  | { op: 'tube'; points: [number, number, number][]; radius: number; sides: number }
   | { op: 'text'; text: string; size: number; depth: number }
   | { op: 'plane'; width: number; height: number; radius: number }
   | { op: 'boolean'; kind: 'union' | 'subtract' | 'intersect'; a: ShapeSpec; b: ShapeSpec }

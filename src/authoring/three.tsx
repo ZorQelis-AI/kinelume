@@ -2,7 +2,7 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import type { Anim } from '../shared/anim';
 import type {
-  CameraSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, Vec3,
+  CameraSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3,
 } from '../shared/types';
 import { useVideo } from './context';
 
@@ -33,8 +33,16 @@ export const shape = {
     new Shape({ op: 'cylinder', radius, height, round }),
   sphere: (radius: number) => new Shape({ op: 'sphere', radius }),
   torus: (radius: number, tube: number) => new Shape({ op: 'torus', radius, tube }),
-  extrude: (points: [number, number][], depth: number) => new Shape({ op: 'extrude', points, depth }),
-  revolve: (profile: [number, number][]) => new Shape({ op: 'revolve', profile }),
+  /** A plate from an outline, `depth` thick along z; `holes` go through it, `bevel` rounds its edges. */
+  extrude: (points: [number, number][], depth: number, { holes, bevel }: { holes?: [number, number][][]; bevel?: number } = {}) =>
+    new Shape({ op: 'extrude', points, depth, ...(holes?.length ? { holes } : {}), ...(bevel ? { bevel } : {}) }),
+  /** A profile of [radius, height] points turned about y; `smooth` puts that many points on a curve between each pair. */
+  revolve: (profile: [number, number][], { smooth }: { smooth?: number } = {}) => new Shape({ op: 'revolve', profile, ...(smooth ? { smooth } : {}) }),
+  /** A spur gear with involute teeth, facing z. Gears of the same `module` mesh at (teeth₁ + teeth₂) × module / 2 apart. */
+  gear: (teeth: number, { module = 0.1, depth = 0.2, bore = 0, bevel = 0.01 }: { module?: number; depth?: number; bore?: number; bevel?: number } = {}) =>
+    new Shape({ op: 'gear', teeth, module, depth, bore, bevel }),
+  /** A round wire through 3D points, capped at both ends. */
+  tube: (points: [number, number, number][], radius: number, { sides = 12 }: { sides?: number } = {}) => new Shape({ op: 'tube', points, radius, sides }),
   text: (text: string, { size = 1, depth = 0.25 } = {}) => new Shape({ op: 'text', text, size, depth }),
   /** A flat rounded rectangle with texture coordinates, for screens and cards. */
   plane: (width: number, height: number, radius = 0) => new Shape({ op: 'plane', width, height, radius }),
@@ -127,6 +135,7 @@ const instances = (p: Placement & {
   layout: p.layout ?? 'grid', spacing: p.spacing ?? 1, seed: p.seed ?? 1, wave: p.wave ?? 0, ...place(p),
 });
 
+const TONEMAPS: readonly string[] = ['neutral', 'agx', 'aces'] satisfies ToneMapName[];
 const LOOK: Look3D = { tonemap: 'neutral', exposure: 0, glow: 0, flare: 0, streak: 0, ao: 0, aoRadius: 0.5 };
 
 export function Scene3D({ id = 'scene3d', camera: cam, lighting, ground, samples = 1, at = 0, look, children }: {
@@ -145,6 +154,9 @@ export function Scene3D({ id = 'scene3d', camera: cam, lighting, ground, samples
   const theme: Theme = useVideo().theme;
   notes = [];
   const objects = objectsOf(children);
+  if (look?.tonemap !== undefined && !TONEMAPS.includes(look.tonemap)) {
+    notes.push(`Tone mapping "${look.tonemap}" does not exist, so "neutral" is used. Use ${TONEMAPS.map((t) => `"${t}"`).join(', ')}.`);
+  }
   const spec: Scene3DSpec = {
     notes,
     camera: cam ?? camera.orbit(),

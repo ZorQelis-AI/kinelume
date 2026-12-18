@@ -127,7 +127,7 @@ See three-d.md. The shape of it:
 
 `look` is how the 3D camera turns light into a picture: `{ tonemap: 'neutral' | 'agx' | 'aces', exposure, glow, flare, streak, ao, aoRadius }`. `neutral` (default) keeps colours as authored; `agx` and `aces` roll highlights off like film. `exposure` is in stops. `glow` (0 to about 0.2) scatters light from things brighter than white, `flare` and `streak` (0 to 1) add lens ghosts and horizontal streaks, `ao` (0 to 1) darkens where surfaces meet within `aoRadius` units. All but `tonemap`, `ao` and `aoRadius` can be animated.
 
-`World` draws a scene written directly in three.js: `src` is a project file that default-exports `defineWorld(...)` from `'kinelume/world'`, `props` is plain JSON. Use it when the components above are not enough: custom shaders, particles, light beams, water, anything three.js can do. See three-d.md section 10.
+`World` draws a scene written directly in three.js: `src` is a project file that default-exports `defineWorld(...)` from `'kinelume/world'`, `props` is plain JSON. Use it when the components above are not enough: custom shaders, particles, light beams, water, anything three.js can do. See three-d.md section 10; models for worlds come from Kiln (`kinelume/kiln`, section 11).
 
 ## 8. Command line
 

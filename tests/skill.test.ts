@@ -56,6 +56,13 @@ test('every long reference has a table of contents', () => {
   }
 });
 
+test('the 3D reference covers every export of Kiln, the modeler', async () => {
+  const kiln = await import('../src/kiln/index');
+  const text = read('references', 'three-d.md');
+  const missing = Object.keys(kiln).filter((name) => !text.includes(name));
+  assert.deepEqual(missing, [], 'Kiln exports missing from references/three-d.md');
+});
+
 test('the API reference covers every export of the package', () => {
   const missing = Object.keys(api).filter((name) => name !== 'default' && !has(read('references', 'api.md'), name));
   assert.deepEqual(missing, [], 'exports missing from references/api.md');

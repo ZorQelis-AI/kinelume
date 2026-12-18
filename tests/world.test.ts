@@ -159,3 +159,32 @@ test('problems with a world are findings that say what to do', { timeout: 240_00
   const away = `import { readFileSync } from '../../../../outside'; export default readFileSync;`;
   code(await problem('worlds/a.ts', { 'a.ts': away }), 'build');
 });
+
+test('a world builds a Kiln model in the page, booleans included', { timeout: 240_000 }, async () => {
+  const { entry } = project(`
+    export default defineVideo({ ${size}, render: () => <Scene id="one" duration={0.5}><Scene3D lighting="none" look={{ tonemap: 'neutral' }}><World src="worlds/part.ts" /></Scene3D></Scene> });`, {
+    'part.ts': `
+      import * as THREE from 'three';
+      import { defineWorld } from 'kinelume/world';
+      import { finish, form, model, part, ready } from 'kinelume/kiln';
+      export default defineWorld(async (ctx) => {
+        await ready();
+        // A white slab with a hole through its middle: the red wall behind shows through the hole only.
+        const slab = form.box(4, 4, 0.2).subtract(form.cylinder(0.5, 1, { segments: 64 }).rotate(90));
+        ctx.root.add(model({ slab: part(slab, finish.glow('#ffffff', 1)) }).toObject());
+        const back = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: '#ff0000' }));
+        back.position.z = -2;
+        ctx.root.add(back);
+        return { camera: () => ({ position: [0, 0, 6], target: [0, 0, 0] }) };
+      });`,
+  });
+  const session = await Session.open(entry);
+  try {
+    const png = await session.png(1);
+    const [hole, slab] = [pixel(png, 160, 90), pixel(png, 200, 90)];
+    assert.ok(hole[0] > 150 && hole[1] < 80, `red through the hole: ${hole}`);
+    assert.ok(slab[0] > 150 && slab[1] > 150 && slab[2] > 150, `white slab: ${slab}`);
+  } finally {
+    await session.close();
+  }
+});

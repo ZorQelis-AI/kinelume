@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { curve, defineWorld, evaluate, keys, particles, studio } from 'kinelume/world';
 import { glassy, metals, shelf } from './parts';
+import { machine } from '../assets/machine';
 
 /** Colour of something glowing hot, 0 (barely red) to 1 (white). */
 export const ember = (k: number) => new THREE.Color(1, 0.05 + 0.66 * k ** 1.5, 0.006 + 0.42 * k ** 3);
@@ -17,7 +18,7 @@ export default defineWorld(async (ctx) => {
   const shine = metals();
   const glass = glassy();
   const wire = new THREE.MeshStandardMaterial({ color: '#1b0f08', roughness: 0.5, emissive: '#ffffff', emissiveIntensity: 1 });
-  const part = await shelf(ctx, 'models/machine.glb', { ...shine, glass, filament: wire });
+  const part = shelf(await machine(), { ...shine, glass, filament: wire });
 
   const bulb = new THREE.Group();
   for (const name of ['bulb_glass', 'bulb_base', 'bulb_stem', 'bulb_wires', 'bulb_filament']) bulb.add(part(name));

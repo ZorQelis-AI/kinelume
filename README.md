@@ -1,6 +1,6 @@
 # KineLume
 
-A code-to-video framework for people and AI agents. **React + TypeScript** says what exists and when, **HTML + CSS** says how it looks, the **GPU** moves it, and **GSAP, frame-driven React or plain HTML** takes over when motion has to change the pixels themselves. Built in: 3D modelling, generated music and sound effects, and a checker that measures rendered frames and tells an agent what is wrong before it renders.
+A code-to-video framework for people and AI agents. **React + TypeScript** says what exists and when, **HTML + CSS** says how it looks, the **GPU** moves it, and **GSAP, frame-driven React or plain HTML** takes over when motion has to change the pixels themselves. Built in: 3D modelling (Kiln: models written in TypeScript, from gears that mesh to whole islands), generated music and sound effects, and a checker that measures rendered frames and tells an agent what is wrong before it renders.
 
 Version 0.3. Apache 2.0, no telemetry. Not yet published to npm.
 
@@ -27,7 +27,7 @@ node bin/kinelume.mjs init my-video
 node bin/kinelume.mjs render my-video
 ```
 
-`init` creates a project from the starter (three scenes, music, sound effects) with `tsconfig.json` so your editor has types, and `render` writes `my-video/out/video.mp4`. `examples/first-light` is a 48-second 3D film (modelled assets, particles, light beams, an original score); `examples/film` is a 52-second launch film; `examples/showcase` shows every feature.
+`init` creates a project from the starter (three scenes, music, sound effects) with `tsconfig.json` so your editor has types, and `render` writes `my-video/out/video.mp4`. `examples/first-light` is a 48-second 3D film (every model written with Kiln, particles, light beams, an original score); `examples/film` is a 52-second launch film; `examples/showcase` shows every feature.
 
 ## Commands
 
@@ -136,7 +136,7 @@ pnpm test
 
 ## Not in this version
 
-Distributed rendering, an embeddable player or editor, HDR, captions and speech, Remotion or HyperFrames project compatibility, glTF export, deformers, custom shader packages, live (changing) content inside a 3D screen texture. 3D text uses one bundled Latin font. The music and effects have been checked by measurement, not by ear.
+Distributed rendering, an embeddable player or editor, HDR, captions and speech, Remotion or HyperFrames project compatibility, deformers, custom shader packages, live (changing) content inside a 3D screen texture. 3D text uses one bundled Latin font. The music and effects have been checked by measurement, not by ear.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.3 and how to migrate.
 

@@ -1,6 +1,6 @@
 # 3D: modelling, camera, light, screens
 
-Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js
+Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code
 
 ## 1. How it works
 
@@ -29,8 +29,10 @@ shape.box(w, h, d, { radius, bevel })          // radius rounds the edges; bevel
 shape.cylinder(radius, height, round)          // round softens both rims
 shape.sphere(radius)
 shape.torus(radius, tube)
-shape.extrude(points, depth)                   // closed polygon [[x, y], ...]; rounded corners via templates/recipes roundedPolygon
-shape.revolve(profile)                         // [[radius, height], ...] turned around y: vases, bottles, pawns
+shape.extrude(points, depth, { holes, bevel }) // closed polygon [[x, y], ...]; holes go through; bevel rounds the edges
+shape.revolve(profile, { smooth })             // [[radius, height], ...] turned around y: vases, bottles, pawns; smooth: 6 curves it
+shape.gear(teeth, { module, depth, bore, bevel }) // involute gear facing z; same module meshes at (t1 + t2) * module / 2
+shape.tube(points, radius, { sides })          // a wire through [[x, y, z], ...]
 shape.text('Hi', { size, depth })              // 3D lettering in the bundled grotesque
 shape.plane(width, height, radius)             // flat rounded rectangle with texture coordinates, for screens and cards
 ```
@@ -134,11 +136,77 @@ export default defineWorld<{ warm: boolean }>(async (ctx, props) => {
 | `particles(ctx, { count, motion, shape, soft, light })` | thousands of GPU particles; `motion` is GLSL that gives position, size and colour at time `t`. Shapes `glow spark disc smoke` |
 | `beam(ctx, { length, from, to, color, intensity, dust })` | light made visible by dust, along +z, cut off by solid objects |
 | `wear(material, { scale, smudge, bump, dirt, amount, brushed })` | uneven gloss, dents and dirt without texture coordinates |
-| `mirror(ctx, { size, strength, blur, wet, fadeAt })`, `reflection(ctx, mesh)` | a reflecting floor; or only the reflection, for your own water shader |
+| `mirror(ctx, { size, strength, blur, wet, fadeAt, scale })`, `reflection(ctx, mesh, { scale })` | a reflecting floor; or only the reflection, for your own water shader. `scale: 0.5` draws the reflection at half resolution: the same look for a blurred floor (blur 0.15 and up), a quarter of the work |
 | `studio(panels)` | a dark room with softboxes, for `ctx.environment` |
 | `noiseGLSL` | `kNoise kFbm kCurl kHash` for your shaders |
 | `curve keys tween spin evaluate ease` | the value system of section 5 in api.md |
 
 What makes it look like film, in order of effect: a dark room with a few bright panels (`studio`) instead of even light; `samples` 32 to 64 with `aperture` 0.03 to 0.06; light values far above 1 for sparks, lamps and sun (20 to 200) with `glow` around 0.1; `tonemap: 'agx'`; `wear` on every metal; one moving light; a camera that never stops dead (`curve`). Keep `flare` under 0.2. Very bright dots far out of focus on solid objects show as separate points: raise `samples`, or draw them with `particles`, which blur exactly.
 
-Three.js comes from KineLume (do not install another copy for rendering); add `@types/three` to the project for editor types. Models can be made by script in Blender (`blender --background --python make.py`) and exported as `.glb`.
+Three.js comes from KineLume (do not install another copy for rendering); add `@types/three` to the project for editor types. Model with Kiln (section 11); a `.glb` made elsewhere loads with `ctx.gltf`.
+
+## 11. Kiln: models written in code
+
+Kiln (`kinelume/kiln`) is KineLume's modeler. A model is TypeScript in a world: outlines become plates, profiles are turned, wires follow paths, terrain rises from a height function, and named parts get finishes. It is built in the render page when the world loads, so there is no other program, no export step and no model file. Use it for anything section 4 cannot make: machines with holes and bevels, gears that mesh, buildings, terrain, trees, boats, cables. Do not reach for Blender or another tool: the First Light film (`examples/first-light/assets/machine.ts` and `island.ts`) is modelled entirely with Kiln.
+
+```ts
+import * as THREE from 'three';
+import { defineWorld, studio } from 'kinelume/world';
+import { finish, form, model, outline, part, ready } from 'kinelume/kiln';
+
+export default defineWorld(async (ctx) => {
+  // Flat metal facing the camera mirrors what is behind the camera: put a softbox there, and one to the side.
+  await ctx.environment(studio([{ size: [8, 3], intensity: 6, position: [0, 3, 9] }, { size: [2, 6], intensity: 10, position: [-6, 2, 3] }]));
+  await ready();                                              // only for add / subtract / intersect
+  const g = outline.gear({ teeth: 48 });                      // module 0.1: pitch radius 2.4
+  const wheel = g.hole(outline.circle(0.07), outline.spokes({ inner: 0.3, outer: g.root - 0.16, count: 6, width: 0.14 }))
+    .extrude(0.16, { bevel: 0.008 });
+  const pinion = outline.gear({ teeth: 12 }).extrude(0.2, { bevel: 0.008 });
+  const brass = finish.metal('#c9983f', { rough: 0.24, name: 'brass' });
+  const steel = finish.metal('#b9bec6', { rough: 0.22, name: 'steel' });
+  const clock = model({ wheel: part(wheel, brass), pinion: part(pinion, steel) }).toObject();
+  ctx.root.add(clock);
+  const [big, small] = ['wheel', 'pinion'].map((n) => clock.getObjectByName(n)!);
+  small.position.x = (48 + 12) * 0.05;                        // where the two pitch circles touch
+  return {
+    // 48 / 12 = 4 times as fast, the other way, half a tooth (180° / 12) round so its teeth meet the wheel's gaps.
+    update(t) { big.rotation.z = t * 0.5; small.rotation.z = Math.PI / 12 - t * 2; },
+    camera: () => ({ position: [1, 0.5, 7], target: [1, 0, 0], fov: 35 }),
+  };
+});
+```
+
+A part spins about its own origin: build anything that turns centred, and place its object, not its form.
+
+| Outlines: 2D, in the xy plane | |
+|---|---|
+| `outline.circle(r, { segments, at })`, `ellipse(rx, ry)`, `rect(w, h, { round, at })`, `polygon(points)`, `regular(sides, r)`, `ring(outer, inner)`, `star(points, outer, inner)` | shapes; any winding |
+| `outline.gear({ teeth, module })` | involute teeth that mesh with any gear of the same `module` at (teeth₁ + teeth₂) × module / 2; gives `.pitch`, `.root`, `.tip` radii |
+| `outline.spokes({ inner, outer, count, width, curve, round })` | the windows between a wheel's spokes, to cut with `hole` |
+| `.hole(...outlines)`, `.add(...outlines)`, `.round(r, steps)`, `.move(x, y)`, `.rotate(deg)`, `.scale(x, y)`, `.mirror('x')`, `.radial(n)`, `.loops` | `round` cuts true circular fillets |
+| `.extrude(depth, { bevel, bevelSegments, center })` | a plate along z, centred; `bevel` rounds every edge without changing the outline or the thickness |
+
+| Forms: 3D | |
+|---|---|
+| `form.box(w, h, d, { bevel, segments })`, `cylinder(r, h, { top, segments })` (axis y), `sphere(r)`, `capsule(r, length)`, `torus(radius, tube)` (xy plane), `blob(r, { detail })` | solids |
+| `form.lathe(profile, { segments, closed, smooth, axis })` | `[radius, height]` points turned about y (or `axis: 'z'`); ends on the axis make a solid, `closed` a ring, otherwise a surface facing away from the axis; `smooth: 8` curves through the points |
+| `form.tube(points, radius, { sides, closed })` | a wire through 3D points; `radius` may be one per point; it does not twist |
+| `form.grid(width, depth, { cells, height: (x, z) => y, keep })` | terrain; `keep(x, z, y)` drops cells (under water) |
+| `form.patch((u, v) => [x, y, z], { cells })`, `form.loft(rows, { caps, closed })`, `form.polygon(points)` | sails, hulls, shells, flat pieces |
+| `.move`, `.rotate(x, y, z)` (degrees: about x, then y, then z), `.scale`, `.mirror('x')`, `.flip()` | placing |
+| `.warp((p, i) => ...)`, `.displace({ amount, scale, octaves, seed, along })`, `.thicken(t, { centre })` | bending, roughening (rocks, bushes), giving a surface a thickness |
+| `.merge(...forms)`, `.radial(count, axis)`, `.array(count, step)`, `.at(points)` | copies, without a boolean |
+| `.add(...forms)`, `.subtract(...forms)`, `.intersect(form)` | booleans on closed forms, after `await ready()` (an open surface is refused: `thicken` it first) |
+| `.triangles`, `.bounds`, `.volume`, `.toArrays()`, `Form.join(forms)` | measuring |
+
+| Finishes, parts, models | |
+|---|---|
+| `finish.metal(color, { rough, name })`, `plastic`, `matte`, `enamel(color, { coat })`, `glass({ tint, ior, rough, amount })`, `glow(color, strength, { base })` | a `Finish`; `name` lets a world swap in its own material (`toObject((f) => mine[f.name!] ?? standardMaterial(f))`) |
+| `part(forms, finish, { smooth })` | one finish; `smooth` is the crease angle: edges sharper than it stay crisp (0 faceted, 30 default, 180 smooth everywhere) |
+| `model({ name: part, other: model })`, `.move`, `.rotate`, `.scale`, `.with(name, child)`, `.triangles` | named parts; nest models for things that move together |
+| `.toObject(materials?)` | a `THREE.Group` of named meshes (`getObjectByName`) with `standardMaterial(finish)` materials |
+| `toGLB(model)` | the model as a `.glb` (names, materials, normals) for other tools |
+| `noise(x, y, z)`, `fbm(x, y, z, octaves)`, `random(seed)` (`.range`, `.int`, `.pick`), `normals(geometry, crease)`, `KilnError`, `Outline`, `Form`, `Part`, `Model` | the same on every machine and run |
+
+Costs and habits: a model is rebuilt each time its world loads, so keep it to about a second (the projector, 209 000 triangles, builds in 0.3 s; the island with its placements in 0.7 s). Take randomness from `random(seed)` and `noise`, never `Math.random`. Kiln also runs in Node (`node --import tsx make.ts`) to write a `.glb` with `toGLB`.
+

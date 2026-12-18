@@ -1,10 +1,12 @@
-// KineLume 3D modeling: turns shape descriptions into closed meshes on the CPU (no GPU, no browser).
+// KineLume 3D modeling for <Mesh>: turns shape descriptions into closed meshes on the CPU (no GPU, no browser).
+// Plates with holes and bevels, gears, smoothed profiles and tubes come from Kiln (src/kiln), the modeler worlds use.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import Module from 'manifold-3d';
 import opentype from 'opentype.js';
+import { form, outline, type Form } from '../kiln/index';
 import type { ShapeSpec } from '../shared/types';
 import { atomicWrite } from './fsutil';
 import { packageDir } from './paths';
@@ -103,6 +105,10 @@ class Scope {
 function solid(wasm: Wasm, spec: ShapeSpec, scope: Scope): Solid {
   const { Manifold, CrossSection } = wasm;
   const k = scope.keep.bind(scope);
+  const kiln = (f: Form) => {
+    const { positions, indices } = f.toArrays();
+    return k(new Manifold(new wasm.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices })));
+  };
   switch (spec.op) {
     case 'box':
       return spec.radius > 0
@@ -124,9 +130,19 @@ function solid(wasm: Wasm, spec: ShapeSpec, scope: Scope): Solid {
     case 'torus':
       return k(k(k(CrossSection.circle(spec.tube, 48)).translate([spec.radius, 0])).revolve(144));
     case 'extrude':
+      if (spec.holes?.length || spec.bevel) {
+        return kiln(outline.polygon(spec.points).hole(...(spec.holes ?? []).map(outline.polygon)).extrude(spec.depth, { bevel: spec.bevel ?? 0 }));
+      }
       return k(k(new CrossSection(oriented([spec.points]))).extrude(spec.depth, 0, 0, [1, 1], true));
     case 'revolve':
+      if (spec.smooth) return kiln(form.lathe(spec.profile, { segments: 96, smooth: spec.smooth, closed: true }));
       return k(k(k(new CrossSection(oriented([spec.profile]))).revolve(96)).rotate([-90, 0, 0]));
+    case 'gear': {
+      const gear = outline.gear({ teeth: spec.teeth, module: spec.module });
+      return kiln((spec.bore > 0 ? gear.hole(outline.circle(spec.bore, { segments: 48 })) : gear).extrude(spec.depth, { bevel: spec.bevel }));
+    }
+    case 'tube':
+      return kiln(form.tube(spec.points, spec.radius, { sides: spec.sides }));
     case 'text':
       return k(k(new CrossSection(oriented(outlines(spec.text, spec.size)))).extrude(spec.depth, 0, 0, [1, 1], true));
     case 'boolean': {

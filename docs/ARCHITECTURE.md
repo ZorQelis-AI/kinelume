@@ -15,7 +15,8 @@ stage.js + compositor.js + prelude.js   (per run, in .kinelume/runs/<id>/build)
 STAGE page ── mount(props) ─ collect ─▶ RawDocument ─ resolveDocument ─▶ VideoDoc     stage/runtime.tsx, shared/timeline.ts
    │                                                                                    (props: schema, calculate)
    │  bake: photograph each still plane once (PNG, cached by content)                 engine/session.ts (bake)
-   │  models: CSG meshes on the CPU (cached)                                           engine/model.ts
+   │  models: <Mesh> shapes built on the CPU (cached); Kiln models build with their     engine/model.ts, kiln/*
+   │  world in the compositor page
    ▼
 COMPOSITOR page ── setup(doc) ── per frame: planes + backdrops + particles + 3D + effects     compositor/*
    │  live planes: drawn into their textures by a copy of the stage page in the        compositor/main.ts (drawLive)
@@ -45,7 +46,8 @@ join (bytes or concat list) ─▶ + soundtrack (synthesised, mixed, loudness-ma
 | `engine/browser.ts` | Node | finding and launching Chrome, offline and GL flags | puppeteer-core |
 | `engine/output.ts` | Node, pure | what a render produces and the FFmpeg arguments for it | nothing |
 | `engine/session.ts` | Node | one open video: browsers, pages, caches, rendering, reloads, cleanup | everything above |
-| `engine/model.ts` | Node | solid modelling | manifold-3d, opentype.js |
+| `engine/model.ts` | Node | solid modelling for `<Mesh>` shapes | manifold-3d, opentype.js, Kiln |
+| `kiln/*` | browser (in worlds) and Node | `kinelume/kiln`: the modeler (outlines, forms, booleans, normals, models, GLB); `kiln/mesh.ts` is its kernel-free core, also used by the compositor | three.js, manifold-3d (loaded by `ready()`) |
 | `compositor/*` | browser (GPU) | drawing frames, effects, the YUV conversion, the browser encoder; `scene3d.ts` samples 3D scenes over lens and shutter, `optics.ts` turns their light into a picture | three.js |
 | `world/*` | browser (GPU), bundled with a project's worlds | `kinelume/world`: the contract and building blocks for scenes written in three.js | three.js (the compositor's copy) |
 | `audio/*` | Node | sound effects, music, mixing, loudness | FFmpeg (decode, loudness) |

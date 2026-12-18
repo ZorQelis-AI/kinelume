@@ -109,7 +109,7 @@ export default defineWorld(async (ctx) => {
   root.add(swarm);
 
   // ---- floor, and the ring of light the landing sends across it ----
-  const floor = mirror(ctx, { size: 80, color: '#050506', strength: 0.34, blur: 0.22, wet: 0.75, fadeAt: 30, fade: '#030304' });
+  const floor = mirror(ctx, { size: 80, color: '#050506', strength: 0.34, blur: 0.22, wet: 0.75, fadeAt: 30, fade: '#030304', scale: 0.5 });
   root.add(floor);
   const uSince = { value: -1 };
   const wave = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({

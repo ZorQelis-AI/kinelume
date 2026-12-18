@@ -1,6 +1,6 @@
 # First Light
 
-A 48-second 3D film made with KineLume: a spark burns along a fuse, lights a bulb, starts a projector, and the projector's light becomes an island, a planet and a name. No footage, no stock models, no recorded sound.
+A 48-second 3D film made with KineLume: a spark burns along a fuse, lights a bulb, starts a projector, and the projector's light becomes an island, a planet and a name. No footage, no stock models, no recorded sound, and no other program: every model is written in TypeScript with Kiln, KineLume's modeler, and built in the render page.
 
 ```
 node audio/score.mjs                                     # once: writes the music and sound effects (about 20 s)
@@ -9,7 +9,7 @@ node ../../bin/kinelume.mjs render video.tsx --draft --motion-blur 4 -o out/draf
 node stills.mjs video.tsx out/look.png 2.6,24.8,44        # several moments side by side
 ```
 
-Rendering takes about 19 minutes on an RTX 5060 Ti (the title, with a mirror floor and 42 000 particles at 64 samples, is 12 of them); scenes that have not changed come from the cache.
+Rendering took 16 minutes on an RTX 5060 Ti (18 December 2026; it was 19 before frames reached FFmpeg over the uplink). The title, with a mirror floor and 42 000 particles at 64 samples, is 11 of them; its reflection is now drawn at half resolution, which took a fifth off a one-second sample of it and changes only the floor's grain. Scenes that have not changed come from the cache.
 
 | Seconds | Scene | World |
 |---|---|---|
@@ -25,8 +25,8 @@ Rendering takes about 19 minutes on an RTX 5060 Ti (the title, with a mirror flo
 
 | Part | Made by | Rebuild |
 |---|---|---|
-| Gears, projector, bulb, lens, socket | `assets/machine.py` | `blender --background --factory-startup --python assets/machine.py` |
-| Island, lighthouse, village, trees, boats, gull | `assets/island.py` | `blender --background --factory-startup --python assets/island.py` |
+| Gears, projector, bulb, lens, socket | `assets/machine.ts`, modelled with Kiln (`kinelume/kiln`) | nothing to rebuild: built when the world loads (about 0.3 s) |
+| Island, lighthouse, village, trees, boats, gull, and where every house, tree and rock stands | `assets/island.ts`, modelled with Kiln | nothing to rebuild: built when the world loads (about 0.7 s) |
 | Title letters | `assets/letters.mjs`, from Space Grotesk (SIL Open Font License) | `node assets/letters.mjs` |
 | Pictures on the film strip | `assets/strip.mjs`, frames of this film | `node assets/strip.mjs` |
 | Music and sound effects | `audio/score.mjs`, synthesised sample by sample | `node audio/score.mjs` |

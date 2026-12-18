@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { beam, curve, defineWorld, evaluate, particles, studio } from 'kinelume/world';
 import { ember } from './bulb';
 import { glassy, metals, shelf } from './parts';
+import { machine } from '../assets/machine';
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -73,7 +74,7 @@ export default defineWorld<{ shot: 0 | 1 }>(async (ctx, { shot }) => {
   ], { ambient: '#040406' }), { intensity: 0.42 });
   const shine = metals();
   const wire = new THREE.MeshStandardMaterial({ color: '#000000', emissive: ember(1), emissiveIntensity: 46 });
-  const part = await shelf(ctx, 'models/machine.glb', { ...shine, glass: glassy(), filament: wire });
+  const part = shelf(await machine(), { ...shine, glass: glassy(), filament: wire });
   const put = (name: string, x: number, y: number, z = 0, size = 1) => {
     const p = part(name);
     p.position.set(x, y, z);
