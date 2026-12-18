@@ -64,6 +64,8 @@ export function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }) {
     protocolTimeout: 600_000, // long browser calls are made in steps below this
     args: [
       '--force-color-profile=srgb',
+      // HTML-in-canvas: live elements are drawn straight into the compositor's canvas where Chrome supports it.
+      '--enable-blink-features=CanvasDrawElement',
       '--font-render-hinting=none',
       '--hide-scrollbars',
       '--disable-background-timer-throttling',

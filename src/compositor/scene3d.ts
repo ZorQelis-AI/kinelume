@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { normals } from '../kiln/mesh';
 import { evaluate } from '../shared/anim';
 import type { MaterialSpec, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, Vec3 } from '../shared/types';
 import type { Sample, View, World, WorldContext, WorldFactory } from '../world';
@@ -77,7 +77,7 @@ async function loadMesh(key: string) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(data, 8, vertices! * 3), 3));
   geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data, 8 + vertices! * 12, triangles! * 3), 1));
-  return toCreasedNormals(geometry, 35 * RAD);
+  return normals(geometry, 35);
 }
 
 const geometryFor = (geo: ShapeSpec, mesh: string | undefined) =>

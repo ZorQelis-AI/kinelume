@@ -1,12 +1,13 @@
 // Regression tests for the security fixes of 0.3: what project code can reach.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { bundle, BuildError, projectRoot } from '../src/engine/bundle';
-import { CONTENT_POLICY } from '../src/engine/server';
+import { CONTENT_POLICY, serve } from '../src/engine/server';
+import { connect } from 'node:net';
 import { Session, SessionError } from '../src/engine/session';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-security-'));
@@ -70,7 +71,7 @@ test('a workspace (pnpm-workspace.yaml or "workspaces") is one project: its pack
   writeFileSync(join(ws, 'pnpm-workspace.yaml'), 'packages: ["packages/*", "videos/*"]');
   writeFileSync(join(ws, 'packages', 'brand', 'brand.json'), '{"name":"Acme"}');
   const entry = project('workspace/videos/launch', VIDEO('{brand.name}', "import brand from '../../packages/brand/brand.json';"));
-  assert.equal(projectRoot(join(ws, 'videos', 'launch')), ws);
+  assert.equal(projectRoot(join(ws, 'videos', 'launch')), realpathSync(ws)); // macOS: /var is /private/var
   assert.deepEqual(await buildCodes(entry), []);
 });
 
@@ -82,7 +83,7 @@ test('a package.json in the home folder does not make the whole home folder the 
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   try {
-    assert.equal(projectRoot(join(home, 'loose')).toLowerCase(), join(home, 'loose').toLowerCase());
+    assert.equal(projectRoot(join(home, 'loose')).toLowerCase(), join(realpathSync(home), 'loose').toLowerCase());
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
@@ -128,5 +129,40 @@ test('a WebSocket or EventSource from project code is blocked and reported', { t
   } finally {
     await session.close();
     listener.close();
+  }
+});
+
+test('the frame uplink takes only this session\'s token, at its own address, and delivers frames in order', async () => {
+  const empty = mkdtempSync(join(folder, 'uplink-'));
+  const server = await serve({ project: empty, build: empty, cache: empty, segments: empty, modules: [] });
+  const received: string[] = [];
+  server.onRaw(async (name, data) => { received.push(`${name}:${data.length}:${data[0]}`); });
+  const port = Number(new URL(server.url).port);
+  /** The status line the server answers a WebSocket handshake with. */
+  const handshake = (host: string, protocol: string) => new Promise<string>((done) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.once('data', (d) => { done(d.toString('latin1').split('\r\n')[0]!); socket.destroy(); });
+    socket.write(`GET /uplink HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: ${protocol}\r\n\r\n`);
+  });
+  try {
+    assert.match(await handshake(`127.0.0.1:${port}`, `kinelume.${server.token}`), / 101 /);
+    assert.match(await handshake(`127.0.0.1:${port}`, 'kinelume.wrong'), / 403 /);
+    assert.match(await handshake(`127.0.0.1:${port}`, 'chat'), / 403 /);
+    assert.match(await handshake(`evil.example:${port}`, `kinelume.${server.token}`), / 403 /);
+    // A real client: three frames, each answered before the next, arrive whole and in order.
+    const socket = new WebSocket(`${server.url.replace('http', 'ws')}/uplink`, [`kinelume.${server.token}`]);
+    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error('refused')); });
+    for (const [i, size] of [100_000, 3_110_400, 7].entries()) {
+      const frame = new Uint8Array(1 + 3 + size);
+      frame.set([3, ...Buffer.from('seg')]);
+      frame[4] = i + 1;
+      const reply = new Promise((done) => { socket.onmessage = (event) => done(event.data); });
+      socket.send(frame);
+      assert.equal(await reply, 'ok');
+    }
+    socket.close();
+    assert.deepEqual(received, ['seg:100000:1', 'seg:3110400:2', 'seg:7:3']);
+  } finally {
+    await server.close();
   }
 });

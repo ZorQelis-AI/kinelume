@@ -116,13 +116,34 @@ export const COLOR_TAGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '
 export interface EncoderChoice { name: string; args: string[] }
 
 /**
- * The FFmpeg encoder and its arguments for one scene, given the encoders this FFmpeg has. Frames arrive as RGBA
- * (straight alpha) and are converted to BT.709 limited range here, so every codec gets the same colours.
+ * How frames reach FFmpeg. `i420`: converted to BT.709 limited range on the GPU (the same conversion the browser's
+ * encoder gets) and packed as 4:2:0, about three eighths of RGBA; for opaque 4:2:0 output of even size. `rgba`:
+ * everything else (alpha, 4:2:2 or 4:4:4, RGB intermediates), converted by FFmpeg.
  */
-export function segmentEncoder(plan: OutputPlan, available: string, fps: number): EncoderChoice {
+export type RawFormat = 'rgba' | 'i420';
+export function rawFormat(plan: OutputPlan, width: number, height: number): RawFormat {
+  const four20 = ['h264', 'h265', 'vp9', 'av1'].includes(plan.codec);
+  return four20 && !plan.transparent && width % 2 === 0 && height % 2 === 0 ? 'i420' : 'rgba';
+}
+
+/** FFmpeg's input arguments for raw frames in `format`. */
+export function rawInput(format: RawFormat, width: number, height: number, fps: number): string[] {
+  const pixels = format === 'i420' ? ['-pix_fmt', 'yuv420p', ...COLOR_TAGS] : ['-pix_fmt', 'rgba'];
+  return ['-f', 'rawvideo', ...pixels, '-s', `${width}x${height}`, '-r', String(fps), '-i', '-'];
+}
+
+/**
+ * The FFmpeg encoder and its arguments for one scene, given the encoders this FFmpeg has. RGBA frames (straight
+ * alpha, bottom row first) are converted to BT.709 limited range here; I420 frames arrive converted and top row first.
+ */
+export function segmentEncoder(plan: OutputPlan, available: string, fps: number, input: RawFormat = 'rgba'): EncoderChoice {
   const has = (name: string) => new RegExp(`\\b${name}\\b`).test(available);
   const quality = (crfFlag = '-crf') => (plan.bitrate !== null ? ['-b:v', String(plan.bitrate)] : plan.crf !== null ? [crfFlag, String(plan.crf)] : []);
-  const yuv = (pix: string) => ['-vf', `vflip,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=${pix}`, ...COLOR_TAGS];
+  // setparams tags the frames themselves: some FFmpeg builds (Ubuntu's 8.x) let untagged frames override -color_primaries.
+  const tags = 'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+  const yuv = (pix: string) => input === 'i420' && pix === 'yuv420p'
+    ? ['-vf', tags, ...COLOR_TAGS]
+    : ['-vf', `vflip,scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=${pix},${tags}`, ...COLOR_TAGS];
   const gop = ['-g', String(Math.max(1, Math.round(fps * 2)))];
   switch (plan.codec) {
     case 'h264':

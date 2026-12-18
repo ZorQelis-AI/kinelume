@@ -1,6 +1,6 @@
 # KineLume
 
-A code-to-video framework for people and AI agents. **React + TypeScript** says what exists and when, **HTML + CSS** says how it looks, the **GPU** moves it, and **GSAP, frame-driven React or plain HTML** takes over when motion has to change the pixels themselves. Built in: 3D modelling, generated music and sound effects, and a checker that measures rendered frames and tells an agent what is wrong before it renders.
+A code-to-video framework for people and AI agents. **React + TypeScript** says what exists and when, **HTML + CSS** says how it looks, the **GPU** moves it, and **GSAP, frame-driven React or plain HTML** takes over when motion has to change the pixels themselves. Built in: 3D modelling (Kiln: models written in TypeScript, from gears that mesh to whole islands), generated music and sound effects, and a checker that measures rendered frames and tells an agent what is wrong before it renders.
 
 Version 0.3. Apache 2.0, no telemetry. Not yet published to npm.
 
@@ -27,7 +27,7 @@ node bin/kinelume.mjs init my-video
 node bin/kinelume.mjs render my-video
 ```
 
-`init` creates a project from the starter (three scenes, music, sound effects) with `tsconfig.json` so your editor has types, and `render` writes `my-video/out/video.mp4`. `examples/first-light` is a 48-second 3D film (modelled assets, particles, light beams, an original score); `examples/film` is a 52-second launch film; `examples/showcase` shows every feature.
+`init` creates a project from the starter (three scenes, music, sound effects) with `tsconfig.json` so your editor has types, and `render` writes `my-video/out/video.mp4`. `examples/first-light` is a 48-second 3D film (every model written with Kiln, particles, light beams, an original score); `examples/film` is a 52-second launch film; `examples/showcase` shows every feature.
 
 ## Commands
 
@@ -102,7 +102,7 @@ All on one machine (RTX 5060 Ti, i5-14400F, Windows 11, Chrome 159, FFmpeg 2026-
 | Moving elements over steady content ("cards") | 4.9 s | 10.7 s | 17.8 s |
 | Content that changes every frame ("live") | 24.2 s | 10.3 s | 16.9 s |
 
-KineLume is faster on the first kind of scene and **slower** on the second, where Chrome's screenshot pipeline (15 to 20 captures a second) is the limit. That has not been fixed in 0.3. The benchmark scenes were written by KineLume's author and suit its design; a fair public benchmark does not exist yet.
+In 0.2 and 0.3 KineLume was **slower** on the second kind, where Chrome's screenshot pipeline (15 to 20 captures a second) was the limit. Since then live elements are drawn straight into the compositor's canvas (Chrome's HTML-in-canvas): the live scene takes 9.2 to 9.7 s from command to file on the same machine (27.0 s photographed, measured alongside). Remotion and HyperFrames were **not** re-measured with it, so the table above still shows the older KineLume. The benchmark scenes were written by KineLume's author and suit its design; a fair public benchmark does not exist yet.
 
 **0.3 against 0.2** (`node bench/versus.mjs`, five interleaved runs, `--no-cache --no-check`): cards 4.4 s fastest, 7.4 s median (0.2: 5.0 s, 8.2 s); live 16.6 s, 28.6 s (0.2: 16.8 s, 27.4 s). The new colour conversion costs no measurable time; startup is shorter (the command line no longer compiles TypeScript at launch, and the encoder probe no longer blocks).
 
@@ -136,7 +136,7 @@ pnpm test
 
 ## Not in this version
 
-Distributed rendering, an embeddable player or editor, HDR, captions and speech, Remotion or HyperFrames project compatibility, glTF export, deformers, custom shader packages, live (changing) content inside a 3D screen texture. 3D text uses one bundled Latin font. The music and effects have been checked by measurement, not by ear.
+Distributed rendering, an embeddable player or editor, HDR, captions and speech, Remotion or HyperFrames project compatibility, deformers, custom shader packages, live (changing) content inside a 3D screen texture. 3D text uses one bundled Latin font. The music and effects have been checked by measurement, not by ear.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.3 and how to migrate.
 

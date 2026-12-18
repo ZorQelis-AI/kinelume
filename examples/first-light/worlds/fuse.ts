@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { curve, defineWorld, evaluate, noiseGLSL, particles, studio, wear } from 'kinelume/world';
 import { metals, shelf } from './parts';
+import { machine } from '../assets/machine';
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -27,7 +28,7 @@ export default defineWorld(async (ctx) => {
     { size: [3, 0.6], intensity: 2, position: [6, 3, 3], color: '#bcd0ff' },
   ], { ambient: '#020203' }), { intensity: 0.1 });
   const shine = metals();
-  const part = await shelf(ctx, 'models/machine.glb', shine);
+  const part = shelf(await machine(), shine);
 
   // ---- the bench: dark, oiled, brushed steel ----
   const bench = new THREE.Mesh(new THREE.PlaneGeometry(30, 16).rotateX(-Math.PI / 2), wear(

@@ -34,7 +34,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run build
-      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts
+      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts
 
   # The whole suite, rendering with real Chrome and FFmpeg. Runners have no usable GPU, so WebGL runs on SwiftShader.
   render:
@@ -53,8 +53,6 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: browser-actions/setup-chrome@v1
-        id: chrome
       - name: FFmpeg and fonts (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -68,6 +66,9 @@ jobs:
       - run: ffmpeg -hide_banner -encoders | grep -E "libx264|libx265|libvpx-vp9|libsvtav1|libaom-av1|prores_ks" || true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      # The runner's own Google Chrome: plain Chromium cannot play H.264 footage.
+      - name: Chrome
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version; else google-chrome --version; fi
       - run: pnpm test
-        env:
-          KINELUME_BROWSER: ${{ steps.chrome.outputs.chrome-path }}

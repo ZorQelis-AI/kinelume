@@ -1,4 +1,4 @@
-// First Light: 48 seconds, six three.js worlds, no footage. Models: assets/*.py (Blender). Score: audio/score.mjs.
+// First Light: 48 seconds, six three.js worlds, no footage. Models: assets/*.ts (Kiln). Score: audio/score.mjs.
 import { Layer, Motion, Music, Scene, Scene3D, Sfx, World, defineVideo, tween } from 'kinelume';
 import type { ReactNode } from 'react';
 import theme from './theme';

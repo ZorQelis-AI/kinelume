@@ -35,6 +35,10 @@
       "types": "./dist/types/world/index.d.ts",
       "default": "./src/world/index.ts"
     },
+    "./kiln": {
+      "types": "./dist/types/kiln/index.d.ts",
+      "default": "./src/kiln/index.ts"
+    },
     "./package.json": "./package.json"
   },
   "files": [

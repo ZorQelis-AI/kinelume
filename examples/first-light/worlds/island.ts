@@ -1,13 +1,8 @@
 // "And a world appears": an island grows out of the sea, a day passes, and the lighthouse is lit.
 import * as THREE from 'three';
 import { beam, curve, defineWorld, evaluate, keys, noiseGLSL, particles, reflection } from 'kinelume/world';
+import { island, type Placement } from '../assets/island';
 import { shelf } from './parts';
-
-interface Placement { at: [number, number, number]; turn: number; kind: number; size: number }
-interface Places {
-  trees: Placement[]; houses: Placement[]; rocks: Placement[];
-  spots: { lighthouse: [number, number, number]; mill: [number, number, number]; pier: { at: [number, number, number]; turn: number } };
-}
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -44,7 +39,7 @@ const pop = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : 1 - Math.exp(-6 * p) * Mat
 
 export default defineWorld(async (ctx) => {
   const { root } = ctx;
-  const places = await ctx.json<Places>('models/island.json');
+  const { model: parts, places } = island();
   const uSun = { value: new THREE.Vector3(0, 1, 0) };
   const uNight = { value: 0 };
   const skyUniforms = { uSun, uNight };
@@ -70,13 +65,8 @@ export default defineWorld(async (ctx) => {
             transformed.xz += vec2(0.045, 0.02) * gust * transformed.y * transformed.y * 1.6; }`);
     };
   }
-  const part = await shelf(ctx, 'models/island.glb', palette);
-  /** Parts of this file are used the way three.js stands them: y up. */
-  const stand = (name: string, swap?: Record<string, THREE.Material>) => {
-    const p = part(name, swap);
-    p.children[0]!.rotation.set(0, 0, 0);
-    return p;
-  };
+  /** The island's parts, standing as three.js stands them: y up. */
+  const stand = shelf(parts, palette);
 
   // ---- land ----
   const land = standard('#7fa04f', 0.95);

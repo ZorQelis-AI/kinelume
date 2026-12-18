@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { beam, defineWorld, evaluate, keys, particles, studio, wear } from 'kinelume/world';
 import { glassy, metals, shelf } from './parts';
+import { machine } from '../assets/machine';
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -22,7 +23,7 @@ export default defineWorld(async (ctx) => {
     { size: [1, 6], intensity: 6, position: [5, -1, 4], color: '#ffb676' },
   ], { ambient: '#050506' }), { intensity: 1.5 });
   const shine = metals();
-  const part = await shelf(ctx, 'models/machine.glb', { ...shine, glass: glassy(0.3) });
+  const part = shelf(await machine(), { ...shine, glass: glassy(0.3) });
   const barrel = part('barrel');
   barrel.scale.setScalar(1.12);
   barrel.position.z = 0.35;

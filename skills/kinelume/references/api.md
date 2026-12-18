@@ -79,7 +79,7 @@ Tracks for `animate`: `x y z scale scaleX scaleY rotate rotateX rotateY opacity 
 
 ## 3. Elements that change their pixels
 
-These are photographed again whenever their pixels change (slower; see routes-and-performance.md). Use the cheapest route that does the job.
+These are drawn again whenever their pixels change (slower than `Motion`; see routes-and-performance.md). Use the cheapest route that does the job.
 
 - `Live`: children is a function `({ time, frame, progress }) => JSX`, where `time` is seconds from the scene start. For typing, counters, charts that grow, anything that is a function of time. Accepts every Motion prop.
 - `Gsap`: `build={(root) => timeline}` returns a paused-or-pausable GSAP timeline built on the element (`import { gsap } from 'gsap'`); `timelineAt` is when it starts (seconds). KineLume seeks it per frame. GSAP is free but not open source.
@@ -127,7 +127,7 @@ See three-d.md. The shape of it:
 
 `look` is how the 3D camera turns light into a picture: `{ tonemap: 'neutral' | 'agx' | 'aces', exposure, glow, flare, streak, ao, aoRadius }`. `neutral` (default) keeps colours as authored; `agx` and `aces` roll highlights off like film. `exposure` is in stops. `glow` (0 to about 0.2) scatters light from things brighter than white, `flare` and `streak` (0 to 1) add lens ghosts and horizontal streaks, `ao` (0 to 1) darkens where surfaces meet within `aoRadius` units. All but `tonemap`, `ao` and `aoRadius` can be animated.
 
-`World` draws a scene written directly in three.js: `src` is a project file that default-exports `defineWorld(...)` from `'kinelume/world'`, `props` is plain JSON. Use it when the components above are not enough: custom shaders, particles, light beams, water, anything three.js can do. See three-d.md section 10.
+`World` draws a scene written directly in three.js: `src` is a project file that default-exports `defineWorld(...)` from `'kinelume/world'`, `props` is plain JSON. Use it when the components above are not enough: custom shaders, particles, light beams, water, anything three.js can do. See three-d.md section 10; models for worlds come from Kiln (`kinelume/kiln`, section 11).
 
 ## 8. Command line
 
@@ -163,5 +163,5 @@ From Node: `import { renderVideo, renderStill, checkVideo, validateProps, Sessio
 | `Instances` count | 1 to 50 000 |
 | `Scene3D` samples | 1 to 64 |
 | Findings reported | the first 500 |
-| Live capture speed | about 15 to 20 photographs a second (Chrome's screenshot rate) |
+| Live element speed | drawn in the canvas: about 70 to 90 frames a second for a full-frame layer; photographed (older Chrome, or a layout that uses `vw`/`vh`): about 15 to 20 |
 | Browser access | only the local server; any other address is blocked and reported as `network` |

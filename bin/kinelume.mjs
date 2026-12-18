@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Runs the built command line (dist/cli.mjs). In a checkout where src/ has changed since the last build, runs the
-// TypeScript sources instead, so a developer never runs stale code.
+// Runs the built command line (dist/cli.mjs). In a checkout (tests/ present) where src/ has changed since the last
+// build, runs the TypeScript sources instead, so a developer never runs stale code. An installed package always
+// runs dist/: installers do not keep file times in order.
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,7 +18,8 @@ function newestSource(dir) {
   return newest;
 }
 
-const fresh = existsSync(built) && (!existsSync(join(root, 'src')) || statSync(built).mtimeMs >= newestSource(join(root, 'src')));
+const checkout = existsSync(join(root, 'tests')) && existsSync(join(root, 'src'));
+const fresh = existsSync(built) && (!checkout || statSync(built).mtimeMs >= newestSource(join(root, 'src')));
 if (fresh) {
   await import(pathToFileURL(built).href);
 } else {

@@ -314,6 +314,11 @@ export interface MirrorOptions {
   /** Distance at which the floor fades into `fade` (default: never). */
   fadeAt?: number;
   fade?: string;
+  /**
+   * Resolution of the reflection, as a share of the frame's (default 1). A blurred floor (blur 0.15 and up) looks
+   * the same at 0.5 and draws the reflection in a quarter of the pixels.
+   */
+  scale?: number;
 }
 
 /**
@@ -386,7 +391,7 @@ export function mirror(ctx: WorldContext, o: MirrorOptions): THREE.Mesh<THREE.Pl
   const floor = new THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>(new THREE.PlaneGeometry(o.size, o.size).rotateX(-Math.PI / 2));
   floor.material = new THREE.ShaderMaterial({
     uniforms: {
-      ...ctx.uniforms, ...reflection(ctx, floor),
+      ...ctx.uniforms, ...reflection(ctx, floor, { scale: o.scale ?? 1 }),
       uColor: { value: new THREE.Color(o.color ?? '#050506') }, uFade: { value: new THREE.Color(o.fade ?? '#000000') },
       uSet: { value: new THREE.Vector4(o.strength ?? 0.5, o.blur ?? 0.1, o.wet ?? 0, o.fadeAt ?? 1e9) },
     },

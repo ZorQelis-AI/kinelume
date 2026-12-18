@@ -1,6 +1,8 @@
-// The projector's parts (models/machine.glb, built by assets/machine.py) with the film's materials.
+// The film's materials, and a shelf that hands out its models' parts (assets/machine.ts and assets/island.ts, made
+// with Kiln when the world loads).
 import * as THREE from 'three';
-import { wear, type WorldContext } from 'kinelume/world';
+import { standardMaterial, type Model } from 'kinelume/kiln';
+import { wear } from 'kinelume/world';
 
 export type Part = THREE.Group;
 
@@ -37,24 +39,20 @@ export function metals() {
 }
 export type Metals = ReturnType<typeof metals>;
 
-/** Loads a model file and hands out copies of its named parts, upright as they were modelled (z towards the viewer). */
-export async function shelf(ctx: WorldContext, file: string, materials: Partial<Record<string, THREE.Material>>) {
-  const { scene } = await ctx.gltf(file);
+/** Hands out copies of a model's named parts, with these materials in place of the model's own finishes (by name). */
+export function shelf(source: Model, materials: Partial<Record<string, THREE.Material>>) {
+  const scene = source.toObject((look) => materials[look.name ?? ''] ?? standardMaterial(look));
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
-    const own = mesh.material as THREE.MeshStandardMaterial;
-    mesh.material = materials[own.name] ?? own;
     const clear = (mesh.material as THREE.Material).transparent;
     mesh.castShadow = !clear;
     mesh.receiveShadow = !clear;
   });
   return (name: string, swap?: Partial<Record<string, THREE.Material>>): Part => {
-    const source = scene.getObjectByName(name);
-    if (!source) throw new Error(`${file} has no part "${name}".`);
+    const source = scene.children.find((c) => c.name === name);
+    if (!source) throw new Error(`The model has no part "${name}".`);
     const copy = source.clone(true);
-    copy.position.set(0, 0, 0);
-    copy.rotation.set(Math.PI / 2, 0, 0);
     if (swap) {
       copy.traverse((o) => {
         const mesh = o as THREE.Mesh;

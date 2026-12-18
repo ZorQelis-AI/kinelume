@@ -4,7 +4,7 @@ Contents: 1 Why routes matter · 2 The routes · 3 Rules of thumb · 4 Measured 
 
 ## 1. Why routes matter
 
-KineLume's speed comes from photographing each moving element once and moving the photograph on the GPU. An element whose pixels change over time cannot be moved that way; it has to be photographed again for each changed frame. That costs real time (about 15 to 20 photographs a second on the reference machine, limited by Chrome's screenshot rate). Choosing the right route is the main performance decision.
+KineLume's speed comes from photographing each moving element once and moving the photograph on the GPU. An element whose pixels change over time cannot be moved that way; it has to be drawn again for each changed frame. Where Chrome supports drawing an element into a canvas (HTML-in-canvas, Chrome 159 here), the compositor draws it straight into its texture: about 70 to 90 frames a second for a full-frame live layer on the reference machine. Elsewhere, and for layouts that depend on the window size (`vw`, `vh`, media queries), it is photographed instead: about 15 to 20 a second. Choosing the right route is still the main performance decision.
 
 ## 2. The routes
 
@@ -12,7 +12,7 @@ KineLume's speed comes from photographing each moving element once and moving th
 |---|---|---|
 | Something enters, leaves, moves, scales, fades, blurs, wipes | `Motion`, `Words`, `Stagger`, `enter` / `exit` / `animate` | GPU only: the cheapest |
 | A bar growing, a dot travelling, a drifting layer | `Motion` with `animate` (or `enter="reveal"`) | GPU only |
-| Text typed out, a counter, a chart drawn from a formula | `Live` (function of `time`) | photographed on each changed frame |
+| Text typed out, a counter, a chart drawn from a formula | `Live` (function of `time`) | drawn again on each changed frame |
 | Complex choreography inside one element | `Gsap` | same |
 | An existing HTML/CSS/JS page | `HtmlClip` | same, for the whole frame unless sized |
 | Footage | `Video` | same |
@@ -24,7 +24,9 @@ KineLume's speed comes from photographing each moving element once and moving th
 - Default to `Motion`. Reach for `Live` only when the pixels truly change.
 - Keep live elements small: the photograph is the element's own rectangle. A 800 x 440 code window costs far less than a full-frame live layer. Never wrap a whole page in one `Live`.
 - Split static from live: put the title in a `Motion` and only the typing area in a `Live`.
-- Elements that are live only for part of the scene still cost until the pixels stop changing: unchanged frames are not photographed again.
+- Elements that are live only for part of the scene still cost until the pixels stop changing: unchanged frames are not drawn again.
+- Size live layouts in pixels or percentages, not `vw` and `vh`: a layout that depends on the window size is photographed, which is about five times slower.
+- `KINELUME_LIVE=screenshot` forces photographs (to compare, or to work around a Chrome problem); `KINELUME_LIVE=canvas` makes it an error when live elements cannot be drawn in the canvas.
 - 3D, bars, wipes, reveals, staggers and sound are free by comparison; prefer them.
 - `Gsap` is for choreography you cannot express otherwise (path drawing, text morphs). Build the timeline in `build(root)` and return it; KineLume pauses and seeks it.
 
@@ -35,10 +37,10 @@ Reference machine: RTX 5060 Ti, 16 threads, Windows 11, Chrome 159, hardware H.2
 | Scene (10 s of 1080p at 30 fps) | Time from command to file |
 |---|---|
 | Elements moving over steady content | about 5 to 8 s |
-| Content changing every frame | about 21 to 28 s |
+| Content changing every frame (one full-frame live layer) | about 9 to 10 s drawn in the canvas; 21 to 28 s photographed |
 | A 52 s film with two small live elements and two 3D scenes, motion blur 4 | about 40 s from an empty cache |
 
-Scenes without live elements render at 70 to 240 frames per second; scenes with live elements are bounded by the photograph rate.
+Scenes without live elements render at 70 to 240 frames per second, and live layers drawn in the canvas at about 70 to 90; photographed live layers are bounded by the screenshot rate.
 
 ## 5. Cache and drafts
 
