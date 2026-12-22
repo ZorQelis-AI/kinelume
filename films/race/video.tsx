@@ -7,6 +7,7 @@ import cities from '../hundred/clip/cities.json';
 import { colours, mark } from '../../brand/mark';
 import run from './assets/run.json';
 import wave from './assets/wave.json';
+import score from './score';
 import theme from './theme';
 import './style.css';
 
@@ -43,7 +44,7 @@ export default defineVideo({
   width: 1080, height: 1920, fps: 30, theme,
   render: () => (
     <>
-      <Music style="drive" gain={0.8} />
+      <Music score={score} gain={1} />
 
       <Scene id="race" duration={8.5}>
         <Layer className="race">
@@ -58,19 +59,18 @@ export default defineVideo({
           }}</Live>
           <Motion id="here" className="here" enter="fade" at={0.4}><i /> the frame you are watching</Motion>
         </Layer>
-        <Sfx sound="riser" at={Math.max(0, DONE - 1.6)} gain={0.5} />
-        <Sfx sound="impact" at={DONE} gain={0.6} />
+        <Sfx sound="boom" at={DONE} gain={0.45} pitch={3} />
       </Scene>
 
       <Scene id="spare" duration={1.5} transition={{ type: 'push', duration: 0.35 }}>
         <Layer className="flare"><Motion id="spare-a" className="huge" enter="rise" at={0.1}>So, while<br />we have<br />time:</Motion></Layer>
-        <Sfx sound="whoosh" at={0} gain={0.5} />
+        <Sfx sound="zap" at={0} gain={0.45} />
       </Scene>
 
       <Scene id="captions" duration={2} transition={{ type: 'whip', duration: 0.3 }}>
         <Layer className="paper" />
         <Captions source={SAY} mode="build" position="middle" maxWords={5} style={{ font: "700 176px/1.02 var(--kl-display)", letterSpacing: "-0.05em", color: "#14171c", background: "none", textAlign: "left", width: 900, padding: 0, textShadow: "none" }} />
-        <Sfx sound="whoosh" at={0} gain={0.4} />
+        <Sfx sound="whoosh" at={-0.1} duration={0.4} gain={0.45} pitch={7} />
       </Scene>
 
       <Scene id="chart" duration={2} transition={{ type: 'push', direction: 'up', duration: 0.35 }}>
@@ -82,7 +82,7 @@ export default defineVideo({
           <div className="axis">{hours.map((_, i) => <span key={i}>{i + 5}h</span>)}</div>
           <p>Sunrise on 1 January 2027 in 100 cities</p>
         </Layer>
-        <Sfx sound="pop" at={0.2} gain={0.6} />
+        <Sfx sound="whoosh" at={-0.1} duration={0.4} gain={0.35} pitch={3} />
       </Scene>
 
       <Scene id="shapes" duration={2} transition={{ type: 'slide', direction: 'left', duration: 0.35 }}>
@@ -90,7 +90,7 @@ export default defineVideo({
           <Motion id="shapes-head" className="head" enter="rise" at={0.05}>One file.<br />Every shape.</Motion>
           <Live id="frame" className="stage">{({ time }) => <Frame time={time} />}</Live>
         </Layer>
-        <Sfx sound="click" at={0.75} gain={0.9} /><Sfx sound="click" at={1.25} gain={0.9} />
+        <Sfx sound="zap" at={0.72} duration={0.2} gain={0.3} pitch={7} /><Sfx sound="zap" at={1.22} duration={0.2} gain={0.3} pitch={12} />
       </Scene>
 
       <Scene id="sound" duration={1.5} transition={{ type: 'wipe', duration: 0.35 }}>
@@ -110,7 +110,7 @@ export default defineVideo({
           <Motion id="what" className="what" enter="rise" at={0.2}>Video, written as code.</Motion>
           <Motion id="by" className="by" enter="fade" at={0.35}>by ZorQelis AI</Motion>
         </Layer>
-        <Sfx sound="stinger" at={0.05} gain={0.7} />
+        <Sfx sound="glitch" at={0} gain={0.3} />
       </Scene>
     </>
   ),

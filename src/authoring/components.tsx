@@ -4,16 +4,16 @@ import {
   type CSSProperties, type ElementType, type ReactNode, type Ref,
 } from 'react';
 import type { AudioSpec, Effects, MotionSpec, MusicStyle, PresetName, SceneDoc, SfxName, TransitionName, TransitionSpec } from '../shared/types';
+import type { Score } from '../score';
+import { EFFECTS } from '../score/effects';
+import { STYLES } from '../score/instruments';
+import { mediaUrl } from '../shared/media';
 import { SceneContext, StaggerContext, liveClock, seekers, useVideo } from './context';
 
 const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
 /** URL of a file inside the project folder. */
-export const asset = (path: string) => {
-  const clean = path.replace(/\\/g, '/').replace(/^\.?\//, '');
-  if (clean.split('/').includes('..')) throw new Error(`asset("${path}") points outside the project folder.`);
-  return `/project/${clean.split('/').map(encodeURIComponent).join('/')}`;
-};
+export const asset = (path: string) => mediaUrl(path);
 
 export function Scene({ id, duration, transition, effects, camera, children }: {
   id: string;
@@ -253,6 +253,7 @@ function AudioMarker(spec: Omit<AudioSpec, 'scene'>) {
 }
 
 interface FileSound {
+  /** A sound or video file: "audio/hit.wav", or an imported one. */
   src?: string;
   /** For files: where in the file to start, in seconds. */
   from?: number;
@@ -263,18 +264,40 @@ interface FileSound {
   /** Seconds of fading at the start and at the end. */
   fadeIn?: number;
   fadeOut?: number;
+  /** Semitones up or down (a file gets shorter or longer with it, like a record). */
+  pitch?: number;
+  /** -1 left to 1 right. */
+  pan?: number;
+  /** Level over time, on top of `gain`: [seconds from its start, level] points. */
+  volume?: [seconds: number, level: number][];
   at?: number | string;
   gain?: number;
 }
 
-export const Sfx = ({ at = 0, gain = 1, ...sound }: { sound?: SfxName } & FileSound) => <AudioMarker type="sfx" at={at} gain={gain} {...sound} />;
+const known = (what: string, name: string, names: readonly string[]) => { if (!names.includes(name)) throw new Error(`There is no ${what} "${name}". Use ${names.join(', ')}.`); };
 
-/** Generated music in a `style`, or your own file. It ends with its scene (or the video) and fades by itself. */
-export const Music = ({ style = 'ambient', arc, src, at = 0, gain = 0.5, ...file }: {
+/** A sound effect by name, or your own file. Every use of a name is another take of it; `seed` picks one. */
+export const Sfx = ({ at = 0, gain = 1, ...sound }: { sound?: SfxName; seed?: number } & FileSound) => {
+  if (sound.sound !== undefined) known('sound effect', sound.sound, Object.keys(EFFECTS));
+  return <AudioMarker type="sfx" at={at} gain={gain} {...sound} />;
+};
+
+/**
+ * Music: a score written with `kinelume/score`, your own file, or a piece that KineLume writes in a `style`. It ends with
+ * its scene (or the video) and fades by itself.
+ */
+export const Music = ({ style = 'ambient', arc, seed, score, src, at = 0, gain = 0.5, ...file }: {
+  score?: Score;
   style?: MusicStyle;
-  /** How intense the music is over its length, as [position 0–1, energy 0–1] pairs (for `cinematic`). */
-  arc?: [number, number][];
-} & FileSound) => <AudioMarker type="music" style={src ? undefined : style} arc={src ? undefined : arc} src={src} at={at} gain={gain} {...file} />;
+  /** How intense a style is over its length, as [position 0-1, energy 0-1] pairs. */
+  arc?: [position: number, energy: number][];
+  /** Another number, another piece in the same style. Left out, the piece belongs to the theme. */
+  seed?: number;
+} & FileSound) => {
+  const written = !src && !score;
+  if (written) known('music style', style, STYLES);
+  return <AudioMarker type="music" {...(written ? { style, arc, seed } : { score, src })} at={at} gain={gain} {...file} />;
+};
 
 /** A recording of someone speaking. Music plays quieter under it. */
 export const Voice = ({ at = 0, gain = 1, ...file }: FileSound & { src: string }) => <AudioMarker type="voice" at={at} gain={gain} {...file} />;

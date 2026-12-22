@@ -1,8 +1,9 @@
 // An instrument played by falling marbles, for tall screens. 30 seconds:
 //   kinelume render films/marbles --motion-blur 8
 // tune.ts is the whole thing: the notes, where each bar stands, and how a marble gets from one to the next. The world
-// draws it, score.ts sounds it (node --import tsx films/marbles/score.ts, once after a change).
-import { Layer, Motion, Music, Scene, Scene3D, Sfx, World, defineVideo } from 'kinelume';
+// draws it and score.ts plays it.
+import { Layer, Motion, Music, Scene, Scene3D, World, defineVideo } from 'kinelume';
+import score from './score';
 import theme from './theme';
 import './style.css';
 
@@ -14,7 +15,7 @@ export default defineVideo({
   width: 1080, height: 1920, fps: 30, theme,
   render: () => (
     <>
-      <Music src="audio/canon.m4a" gain={1} />
+      <Music score={score} gain={1} />
 
       <Scene id="one" duration={4.5}>
         {machine(0)}
@@ -46,7 +47,6 @@ export default defineVideo({
           <Motion id="what" className="what" enter="rise" at={0.95}>Pictures, 3D and sound,<br />written as code.</Motion>
           <Motion id="by" className="by" enter="fade" at={1.5}>by ZorQelis AI</Motion>
         </Layer>
-        <Sfx sound="impact" at={0} gain={0.35} />
       </Scene>
     </>
   ),

@@ -11,7 +11,7 @@
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": ["node"],
     "resolveJsonModule": true,
-    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"], "kinelume/kiln": ["./src/kiln/index.ts"] }
+    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"], "kinelume/kiln": ["./src/kiln/index.ts"], "kinelume/score": ["./src/score/index.ts"] }
   },
   "include": ["src", "examples", "films", "brand", "tests"]
 }

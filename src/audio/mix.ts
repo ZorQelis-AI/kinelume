@@ -7,11 +7,18 @@ import { promisify } from 'node:util';
 import { atomicWrite } from '../engine/fsutil';
 import { contained } from '../engine/server';
 import { parseCue } from '../shared/timeline';
+import { mediaFile } from '../shared/media';
 import type { AudioSpec, VideoDoc } from '../shared/types';
-import { RATE, music, sfxStereo } from './synth';
+import { EFFECTS, type EffectInfo } from '../score/effects';
+import { compose } from '../score/styles';
+import { RATE, type Stereo } from './dsp';
+import { effect } from './effects';
+import { perform, resampled } from './perform';
 
 const run = promisify(execFile);
-type Stereo = [Float32Array, Float32Array];
+
+/** The folders sound files are read from. */
+export interface SoundRoots { project: string; build?: string }
 
 /** Start time of a sound in seconds from the start of the video, or null for an unknown cue. */
 export function audioStart(doc: VideoDoc, spec: AudioSpec): number | null {
@@ -26,11 +33,11 @@ export function audioStart(doc: VideoDoc, spec: AudioSpec): number | null {
 const SOUND_FILES = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|aif|aiff|caf|mp4|m4v|mov|webm|mkv)$/i;
 
 /** Reads a sound file as 48 kHz stereo: `seconds` of it, starting `from` seconds in. */
-async function decode(project: string, source: string, from: number, seconds: number): Promise<Stereo> {
-  const relativePath = source.replace(/^\.?[\\/]/, '');
+async function decode(roots: SoundRoots, source: string, from: number, seconds: number): Promise<Stereo> {
+  const { root, path: relativePath } = mediaFile(source);
   if (!SOUND_FILES.test(relativePath)) throw new Error(`Sound file "${source}" is not a supported audio or video file (wav, mp3, ogg, opus, flac, m4a, aac, aiff, mp4, mov, webm, mkv).`);
   // Follows links too, so a symlink inside the project cannot lead to a file elsewhere.
-  const path = await contained(project, relativePath);
+  const folder = roots[root], path = folder ? await contained(folder, relativePath) : null;
   if (!path) throw new Error(`Sound file "${source}" was not found inside the project folder.`);
   // Only what can be heard is decoded: an hour-long recording costs a 30-second video 30 seconds.
   const wanted = Math.ceil(seconds * RATE);
@@ -86,12 +93,26 @@ function fade(clip: Stereo, intoSeconds: number, outSeconds: number) {
   }
 }
 
-function addInto(bus: Stereo, clip: Stereo, start: number, gain: number) {
+/** Adds a clip to a bus at its level and place, which may change over time. */
+function addInto(bus: Stereo, clip: Stereo, start: number, { gain, pan = 0, volume }: Pick<AudioSpec, 'gain' | 'pan' | 'volume'>) {
   const offset = Math.round(start * RATE);
+  if (volume?.length) {
+    const points = [...volume].sort((a, b) => a[0] - b[0]);
+    clip = clip.map((from) => {
+      const out = new Float32Array(from.length);
+      for (let i = 0, k = 0; i < from.length; i++) {
+        const t = i / RATE;
+        while (k < points.length - 1 && t >= points[k + 1]![0]) k++;
+        const [t0, v0] = points[k]!, next = points[k + 1];
+        out[i] = from[i]! * (t <= t0 || !next ? v0 : v0 + ((next[1] - v0) * (t - t0)) / Math.max(1e-6, next[0] - t0));
+      }
+      return out;
+    }) as Stereo;
+  }
   for (let c = 0; c < 2; c++) {
     const to = bus[c]!;
-    const from = clip[c]!;
-    for (let i = Math.max(0, -offset); i < from.length && i + offset < to.length; i++) to[i + offset]! += from[i]! * gain;
+    const from = clip[c]!, level = gain * Math.min(1, 1 + (c ? pan : -pan));
+    for (let i = Math.max(0, -offset); i < from.length && i + offset < to.length; i++) to[i + offset]! += from[i]! * level;
   }
 }
 
@@ -145,11 +166,17 @@ export async function normalise(input: string, output: string): Promise<{ before
   return { before: integrated, after };
 }
 
-/** Generated music takes seconds to make, so it is kept on disk under a hash of everything that shapes it. */
-async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, cache?: string): Promise<Stereo> {
-  const make = () => music(spec.style ?? 'ambient', seconds, doc.theme.sound, { arc: spec.arc });
-  if (!cache) return make();
-  const key = createHash('sha256').update(JSON.stringify(['music2', spec.style, spec.arc, seconds.toFixed(3), doc.theme.sound])).digest('hex').slice(0, 24);
+/** A number that belongs to a design: two themes never get the same piece of music, and editing scenes does not change it. */
+const seedOf = ({ name, colors, sound }: VideoDoc['theme']) => createHash('sha256').update(JSON.stringify([name, colors, sound])).digest().readUInt16LE(0);
+
+/** Music takes seconds to make, so it is kept on disk under a hash of everything that shapes it. */
+async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, load: (src: string) => Promise<Stereo>, cache?: string): Promise<Stereo> {
+  const { bpm, root, tone } = doc.theme.sound;
+  const score = spec.score ?? compose({ style: spec.style ?? 'ambient', seconds, tempo: bpm, key: root, tone, seed: spec.seed ?? seedOf(doc.theme), arc: spec.arc });
+  const make = () => perform(score, seconds, load);
+  // Recordings can change under the same name, so a score with some is always played anew.
+  if (!cache || score.tracks.some((t) => t.sample)) return make();
+  const key = createHash('sha256').update(JSON.stringify(['music3', score, seconds.toFixed(3)])).digest('hex').slice(0, 24);
   const file = join(cache, `music-${key}.f32`);
   try {
     const data = await readFile(file);
@@ -159,14 +186,14 @@ async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, cach
       return [all.slice(0, half), all.slice(half)];
     }
   } catch { /* not cached yet */ }
-  const clip = make();
+  const clip = await make();
   await mkdir(cache, { recursive: true });
   await atomicWrite(file, Buffer.concat(clip.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))));
   return clip;
 }
 
 /** Mixes everything to a WAV file (or, with `out` null, only measures it). `peak` is before the limiter; 1 is full scale. */
-export async function mixAudio(doc: VideoDoc, project: string, out: string | null, cache?: string) {
+export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | null, cache?: string) {
   const length = Math.ceil(doc.duration * RATE);
   if (length * 4 > 0xfffffff0 - 44) throw new Error('The soundtrack is too long for a WAV file (over about 6 hours).');
   const bus = (): Stereo => [new Float32Array(length), new Float32Array(length)];
@@ -176,6 +203,9 @@ export async function mixAudio(doc: VideoDoc, project: string, out: string | nul
   // The same effect or file is often used many times over.
   const made = new Map<string, Promise<Stereo> | Stereo>();
   const once = (key: string, make: () => Promise<Stereo> | Stereo) => made.get(key) ?? (made.set(key, make()), made.get(key)!);
+  const sample = async (src: string) => once(`sample|${src}`, () => decode(roots, src, 0, 120));
+  /** How often each effect has been heard: every use is another take of it (of six). */
+  const takes = new Map<string, number>();
 
   for (const spec of doc.audio) {
     const start = audioStart(doc, spec);
@@ -189,20 +219,28 @@ export async function mixAudio(doc: VideoDoc, project: string, out: string | nul
     let clip: Stereo;
     if (spec.src) {
       const from = spec.from ?? 0;
-      const file = await once(`${spec.src}|${from}|${seconds}`, () => decode(project, spec.src!, from, seconds));
-      clip = [file[0].slice(), file[1].slice()];
+      const ratio = 2 ** ((spec.pitch ?? 0) / 12), wanted = seconds * ratio;
+      const file = await once(`${spec.src}|${from}|${wanted}`, () => decode(roots, spec.src!, from, wanted));
+      clip = ratio === 1 ? [file[0].slice(), file[1].slice()] : resampled(file, ratio);
       if (spec.loop) clip = repeated(clip, Math.round(seconds * RATE));
-    } else if (spec.type === 'music') clip = await cachedMusic(spec, seconds, doc, cache);
+    } else if (spec.type === 'music') clip = await cachedMusic(spec, seconds, doc, sample, cache);
     else {
-      const effect = await once(`sfx:${spec.sound}`, () => sfxStereo(spec.sound ?? 'click', doc.theme.sound.tone));
-      clip = spec.duration === undefined && spec.fadeIn === undefined && spec.fadeOut === undefined ? effect
-        : effect.map((channel) => channel.slice(0, Math.round(seconds * RATE))) as Stereo;
+      const name = spec.sound ?? 'click', info: EffectInfo = EFFECTS[name], take = spec.seed ?? takes.get(name) ?? 0;
+      if (spec.seed === undefined) takes.set(name, (take + 1) % 6);
+      // Rain goes on until it is told to stop, or its scene is over.
+      const until = info.lasts ? Math.min(seconds, spec.duration ?? (scene ? scene.start + scene.duration - start : Infinity)) : spec.duration;
+      clip = await once(`sfx:${name}|${take}|${spec.pitch ?? 0}|${until ?? ''}`, () => effect(name, { tone: doc.theme.sound.tone, pitch: spec.pitch, seconds: until, seed: take }));
+      if (info.lasts || spec.fadeIn !== undefined || spec.fadeOut !== undefined) clip = clip.map((channel) => channel.slice(0, Math.round(seconds * RATE))) as Stereo;
+      if (info.lasts) fade(clip, spec.fadeIn ?? 0.3, spec.fadeOut ?? 0.4);
+      else if (spec.fadeIn || spec.fadeOut) fade(clip, spec.fadeIn ?? 0, spec.fadeOut ?? 0);
+      addInto(target, clip, start, spec);
+      continue;
     }
     // Music never starts or stops with a click, and neither does a recording that is cut short.
     const cut = !!spec.src && clip[0].length >= Math.floor(seconds * RATE) - 1;
     const music = spec.type === 'music';
     if (music || spec.fadeIn || spec.fadeOut || cut) fade(clip, spec.fadeIn ?? (music ? 0.35 : 0), spec.fadeOut ?? (music ? 1.5 : cut ? 0.03 : 0));
-    addInto(target, clip, start, spec.gain);
+    addInto(target, clip, start, spec);
   }
 
   if (doc.audio.some((a) => a.type === 'voice')) duck(bed, voice);

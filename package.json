@@ -45,6 +45,10 @@
       "types": "./dist/types/kiln/index.d.ts",
       "default": "./src/kiln/index.ts"
     },
+    "./score": {
+      "types": "./dist/types/score/index.d.ts",
+      "default": "./src/score/index.ts"
+    },
     "./package.json": "./package.json"
   },
   "files": [

@@ -1,4 +1,7 @@
 // The scene document: plain data that describes a whole video.
+import type { Score } from '../score';
+import type { EffectName } from '../score/effects';
+import type { StyleName } from '../score/instruments';
 import type { Anim, Easing } from './anim';
 
 export type Rect = [x: number, y: number, width: number, height: number];
@@ -255,15 +258,19 @@ export interface SceneDoc {
   camera: { x?: Anim; y?: Anim; scale?: Anim; rotate?: Anim };
 }
 
-export type SfxName = 'whoosh' | 'impact' | 'click' | 'pop' | 'riser' | 'shimmer' | 'tick' | 'sparkle' | 'swell' | 'glitch' | 'boom' | 'stinger';
-export type MusicStyle = 'ambient' | 'drive' | 'cinematic';
+export type SfxName = EffectName;
+export type MusicStyle = StyleName;
 
 export interface AudioSpec {
   type: 'sfx' | 'music' | 'voice';
   sound?: SfxName;
   style?: MusicStyle;
-  /** How intense the music is over its length: [position 0–1, energy 0–1] pairs. Used by `cinematic`. */
+  /** How intense a style is over its length: [position 0–1, energy 0–1] pairs. */
   arc?: [number, number][];
+  /** Which piece a style writes, or which take of an effect is played. */
+  seed?: number;
+  /** Music written with kinelume/score. */
+  score?: Score;
   src?: string;
   /** Seconds from the start of its scene (or of the video), or a cue. */
   at: number | string;
@@ -272,6 +279,12 @@ export interface AudioSpec {
   from?: number;
   /** Seconds to play; the default is all of it. */
   duration?: number;
+  /** Semitones up or down. */
+  pitch?: number;
+  /** -1 left to 1 right. */
+  pan?: number;
+  /** Level over time, on top of `gain`: [seconds from its start, level] points. */
+  volume?: [number, number][];
   /** Repeats a file until its duration (or its scene, or the video) is filled. */
   loop?: boolean;
   /** Seconds of fading at the ends. Music fades by itself (0.35 in, 1.5 out). */

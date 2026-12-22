@@ -817,7 +817,7 @@ export class Session {
   /** The soundtrack, mixed and loudness-matched; made once, on a thread of its own. Null when the video has no sound. */
   soundtrack(): Promise<Soundtrack> | null {
     if (!this.doc.audio.length) return null;
-    return (this.sound ??= later(soundtrack(this.doc, this.project, this.cacheDir('audio'), this.options.cache, this.options.log)));
+    return (this.sound ??= later(soundtrack(this.doc, { project: this.project, build: this.runDir('build') }, this.cacheDir('audio'), this.options.cache, this.options.log)));
   }
 
   /**

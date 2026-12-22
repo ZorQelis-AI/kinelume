@@ -220,6 +220,7 @@ async function init(folder: string) {
         kinelume: [types(join(FRAMEWORK, existsSync(join(FRAMEWORK, 'dist/types/index.d.ts')) ? 'dist/types/index.d.ts' : 'src/index.ts'))],
         'kinelume/world': [types(join(FRAMEWORK, existsSync(join(FRAMEWORK, 'dist/types/world/index.d.ts')) ? 'dist/types/world/index.d.ts' : 'src/world/index.ts'))],
         'kinelume/kiln': [types(join(FRAMEWORK, existsSync(join(FRAMEWORK, 'dist/types/kiln/index.d.ts')) ? 'dist/types/kiln/index.d.ts' : 'src/kiln/index.ts'))],
+        'kinelume/score': [types(join(FRAMEWORK, existsSync(join(FRAMEWORK, 'dist/types/score/index.d.ts')) ? 'dist/types/score/index.d.ts' : 'src/score/index.ts'))],
         react: [types(join(packageDir('@types/react'), 'index.d.ts'))],
         'react/*': [types(join(packageDir('@types/react'), '*'))],
       },
