@@ -224,6 +224,17 @@ export interface Look3D {
   ao: number;
   /** How far that darkening reaches, in scene units. */
   aoRadius: number;
+  /** An ink line around solid things and along their edges (0 to 1). It needs a background: the scene fills the frame. */
+  ink?: Anim;
+  /** Width of the line in pixels of a 1080-line picture (1.6), its colour, and the distance at which it has thinned to a third (60). */
+  inkWidth?: number;
+  inkColor?: string;
+  inkReach?: number;
+  /** Lays the picture down in brush strokes that follow its shapes (0 to 1). */
+  paint?: Anim;
+  /** How much of the painting is there: at 0 only the drawing on `paper`, at 1 all of it (default). */
+  wash?: Anim;
+  paper?: string;
 }
 
 export interface CameraSpec {

@@ -1,6 +1,6 @@
 # 3D: modelling, camera, light, screens
 
-Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code · 12 Hard things, and where they are done
+Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code · 12 Hard things, and where they are done · 13 Drawn and painted: a storybook look
 
 ## 1. How it works
 
@@ -262,4 +262,25 @@ Paths are in KineLume's own folder. Read the file before writing your own.
 | Many screens that play | `films/hundred/worlds/wall.ts` | Frames laid out in one picture, a cell chosen in the shader (`flat` varyings for its number); `kShown` for true colours |
 | Something that bounces in time with sound | `films/marbles/tune.ts` | The arc between two hits is worked out from their times, and the sound is made from the same list |
 | A cut into a picture | `examples/first-light/worlds/projector.ts`, `make.mjs` | The picture in the scene is the next scene's first frame, and the camera stops where it fills the view |
+| A character who acts: walking on given footfalls, reaching for things, sitting down | `films/last-letter/look/actor.ts`, `story.ts` | Hands and feet are placed first, the joints between find their own bend. A list of footfalls (when, which foot, where) moves the feet and is played as steps and creaks, so both always agree |
+| Grass, flowers and trees by the thousand | `films/last-letter/look/nature.ts` | One draw call per kind, bent by the wind in the vertex shader; lit as if each stood upright, so a meadow is one surface and not a million edges |
+| Seasons, a day that passes | `films/last-letter/look/paint.ts` (`HOURS`, `seasonAt`), `worlds/seasons.ts` | One function says how much of each season there is at a place; every material asks it. A front that moves through the picture changes everything at once |
 | Snow on trees and rocks | `examples/astra/worlds/winter.ts` | Laid in the shader by which way a surface faces, after the normal is known |
+
+## 13. Drawn and painted: a storybook look
+
+```tsx
+<Scene3D lighting="none" samples={48} look={{ ink: 0.88, paint: 0.52, ao: 0.6, aoRadius: 0.3, glow: 0.07 }}><World src="worlds/road.ts" /></Scene3D>
+```
+
+| Look | What it does |
+|---|---|
+| `ink` (0 to 1), `inkWidth` (1.6 px at 1080p), `inkColor` (`#2b211b`), `inkReach` (60) | A pen line on the near side of every step in depth and, thinner, where a surface folds. It swells and thins like a hand's, blurs with the lens, and has thinned to a third at `inkReach` units |
+| `paint` (0 to 1) | An anisotropic Kuwahara filter: texture becomes strokes that follow the shapes, edges stay. 0.3 for close views with writing in them, 0.5 for landscapes |
+| `wash` (1), `paper` (`#f1e8d6`) | The painting arriving: 0 is the drawing on paper, 1 all of it. `keys([0.2, 0], [3, 1])` opens a film as a sketch that is painted in |
+
+- Ink needs a scene that fills the frame (a background or a sky dome): the line is kept in the picture's transparency.
+- Grass, foliage, wires and crowds of small things get a line round every blade, which is black mush. Take them out with `mesh.userData.ink = false`: they are then drawn after the line, and cover it where they stand in front. Such things cast no shadow; give them an unseen twin that does (`leaves` in `films/last-letter/look/nature.ts`).
+- The look multiplies what the scene gives it. Light in two soft tones instead of a smooth ramp, blotches in the colours, and haze that takes the colour of the hour do most of the work: `films/last-letter/look/paint.ts` is a material and a sky to copy.
+- A camera's tone curve makes dark colours glow. Painted shadows are muted: `lift` in the same file.
+- In a world, `look(t)` may return `ink`, `paint` and `wash`.

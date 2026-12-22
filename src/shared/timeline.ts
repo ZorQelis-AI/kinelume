@@ -230,6 +230,7 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
         for (const key of ['radius', 'height', 'azimuth'] as const) checked(camera.orbit, key, key === 'radius' ? 8 : 0, `The camera's ${key}`, s.id, layer.id);
         checked(camera, 'fov', 35, "The camera's fov", s.id, layer.id);
         for (const key of ['exposure', 'glow', 'flare', 'streak'] as const) checked(look, key, 0, `The look's ${key}`, s.id, layer.id);
+        for (const key of ['ink', 'paint', 'wash'] as const) if (look[key] !== undefined) checked(look, key, key === 'wash' ? 1 : 0, `The look's ${key}`, s.id, layer.id);
         for (const o of objects) object3d(o, s.id, layer.id);
       }
     }

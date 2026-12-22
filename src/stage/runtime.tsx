@@ -598,6 +598,11 @@ export async function mount(definition: VideoDefinition) {
     restore();
     set(element, 'visibility', 'visible');
     if (kind !== 'texture') for (const nested of all(element, PLANE)) set(nested, 'visibility', 'hidden');
+    // Hidden is not enough for an SVG filter that makes its own picture (feTurbulence, feFlood, feImage): Chrome paints it all
+    // the same. Everything beside the element is made see-through as well; what is around it cannot be, or it would go too.
+    for (const other of [...scenes(), ...all<HTMLElement>(document, '.kl-layer'), ...all<HTMLElement>(document, PLANE)]) {
+      if (!other.contains(element) && (kind === 'texture' ? !element.contains(other) : true)) set(other, 'opacity', '0');
+    }
     // The compositor cuts it off itself (see clipsOf), so photograph the element whole.
     if (kind === 'plane') for (let p = element.parentElement; p && !p.classList.contains('kl-scene'); p = p.parentElement) {
       const s = getComputedStyle(p);

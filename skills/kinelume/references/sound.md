@@ -177,20 +177,24 @@ Every use is another take (six in turn; `seed` picks one), so repeated clicks do
 | `drip` | 0.35 s | a drop into still water |
 | `bubbles` | 1.6 s | bubbles that rise |
 | `crunch` | 0.22 s | a step in snow |
+| `step` | 0.3 s | a boot on a path |
+| `creak` | 0.5 s | an old joint or hinge that turns |
 | `spark` | 1.1 s | a match or a fuse catches |
 | `chime` | 2.4 s | wind chimes, touched |
 | `zap` | 0.3 s | a falling electric tone |
 | `heartbeat` | 0.7 s | lub-dub |
 | `howl` | 3.6 s | a wolf, far away |
 | `gull` | 1.6 s | a seagull calls |
+| `chirp` | 0.7 s | one small bird, close by |
 | `foghorn` | 3 s | a ship in the fog |
 
-`whoosh`, `riser`, `swell`, `howl`, `foghorn`, `bubbles`, `page` and `spark` stretch to their `duration`.
+`whoosh`, `riser`, `swell`, `howl`, `foghorn`, `bubbles`, `page`, `spark` and `creak` stretch to their `duration`.
 
 | Goes on (until its `duration` or its scene is over) | |
 |---|---|
 | `rain` | steady rain |
 | `wind` | wind that rises and falls |
+| `grass` | wind in long grass |
 | `sea` | waves on a shore |
 | `fire` | a fire that crackles |
 | `fuse` | a burning fuse |

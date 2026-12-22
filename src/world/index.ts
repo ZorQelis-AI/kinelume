@@ -39,7 +39,7 @@ export interface World {
   /** Replaces the Scene3D's `camera`. */
   camera?(t: number): View;
   /** Replaces parts of the Scene3D's look over time. */
-  look?(t: number): Partial<{ exposure: number; glow: number; flare: number; streak: number; ao: number }>;
+  look?(t: number): Partial<{ exposure: number; glow: number; flare: number; streak: number; ao: number; ink: number; paint: number; wash: number }>;
 }
 
 export interface WorldContext {

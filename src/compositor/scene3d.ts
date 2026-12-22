@@ -44,6 +44,8 @@ interface Stage {
 
 /** Objects drawn after the solid ones, once the depth of those is known. */
 const SEE_THROUGH = 1;
+/** Solid things that get no ink line (`userData.ink = false`): grass, foliage, crowds of small things. */
+const UNINKED = 2;
 
 const RAD = Math.PI / 180;
 const vec = (v: Vec3, t: number, out: THREE.Vector3) =>
@@ -476,12 +478,14 @@ export async function createScene3D(spec: Scene3DSpec, shared: Omit<Scene3DConte
   const updaters = await Promise.all(spec.objects.map((object) => build(object, scene, context, stage)));
   const world = stage.worlds.find((w) => w.camera);
   const looks = stage.worlds.filter((w) => w.look);
-  const staged = spec.look.ao > 0 || stage.depth;
+  const inked = spec.look.ink !== undefined || looks.some((w) => w.look!(0).ink !== undefined);
+  const staged = spec.look.ao > 0 || stage.depth || inked;
   if (staged) {
     scene.traverse((object) => {
-      if ((object as THREE.Light).isLight) object.layers.enable(SEE_THROUGH);
+      if ((object as THREE.Light).isLight) { object.layers.enable(SEE_THROUGH); object.layers.enable(UNINKED); }
       const material = (object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (material && [material].flat().every((m) => m.transparent)) object.layers.set(SEE_THROUGH);
+      else if (inked && object.userData.ink === false) object.layers.set(UNINKED);
     });
   }
   const eye = new THREE.Vector3();
@@ -577,6 +581,14 @@ export async function createScene3D(spec: Scene3DSpec, shared: Omit<Scene3DConte
       const { background } = scene;
       scene.background = null;
       renderer.shadowMap.autoUpdate = false;
+      if (inked) {
+        const ink = looks.reduce((v, w) => w.look!(t).ink ?? v, evaluate(spec.look.ink, t, 0));
+        optics.ink(target, camera, { strength: ink, width: spec.look.inkWidth ?? 1.6, reach: spec.look.inkReach ?? 60 });
+        // Grass and foliage come after the line, so that they cover the lines of what they stand before.
+        camera.layers.set(UNINKED);
+        renderer.setRenderTarget(target);
+        renderer.render(scene, camera);
+      }
       camera.layers.set(SEE_THROUGH);
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
@@ -620,6 +632,8 @@ export async function createScene3D(spec: Scene3DSpec, shared: Omit<Scene3DConte
       const base: DevelopSettings = {
         tonemap: look.tonemap, exposure: evaluate(look.exposure, t, 0), glow: evaluate(look.glow, t, 0),
         flare: evaluate(look.flare, t, 0), streak: evaluate(look.streak, t, 0),
+        ink: inked ? evaluate(look.ink, t, 0) : null, inkColor: look.inkColor ?? '#2b211b',
+        paint: evaluate(look.paint, t, 0), wash: evaluate(look.wash, t, 1), paper: look.paper ?? '#f1e8d6',
       };
       return looks.reduce((settings, w) => ({ ...settings, ...w.look!(t) }), base);
     },
