@@ -6,8 +6,7 @@ bench/out/
 *.part
 .DS_Store
 dist/
+.dist-*/
 # Tool state with machine paths, Python caches
 .hyperframes/
 __pycache__/
-# The film's soundtrack is made by examples/first-light/audio/score.mjs (about 20 s)
-examples/first-light/audio/*.wav

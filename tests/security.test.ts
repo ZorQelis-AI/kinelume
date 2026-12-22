@@ -136,7 +136,7 @@ test('the frame uplink takes only this session\'s token, at its own address, and
   const empty = mkdtempSync(join(folder, 'uplink-'));
   const server = await serve({ project: empty, build: empty, cache: empty, segments: empty, modules: [] });
   const received: string[] = [];
-  server.onRaw(async (name, data) => { received.push(`${name}:${data.length}:${data[0]}`); });
+  server.onRaw('seg', async (data) => { received.push(`seg:${data.length}:${data[0]}`); });
   const port = Number(new URL(server.url).port);
   /** The status line the server answers a WebSocket handshake with. */
   const handshake = (host: string, protocol: string) => new Promise<string>((done) => {
@@ -153,9 +153,9 @@ test('the frame uplink takes only this session\'s token, at its own address, and
     const socket = new WebSocket(`${server.url.replace('http', 'ws')}/uplink`, [`kinelume.${server.token}`]);
     await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error('refused')); });
     for (const [i, size] of [100_000, 3_110_400, 7].entries()) {
-      const frame = new Uint8Array(1 + 3 + size);
-      frame.set([3, ...Buffer.from('seg')]);
-      frame[4] = i + 1;
+      const frame = new Uint8Array(1 + 7 + size);
+      frame.set([7, ...Buffer.from('raw/seg')]);
+      frame[8] = i + 1;
       const reply = new Promise((done) => { socket.onmessage = (event) => done(event.data); });
       socket.send(frame);
       assert.equal(await reply, 'ok');

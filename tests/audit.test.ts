@@ -1,11 +1,13 @@
 // Regression tests for the defects found in the audit. These need no browser.
 import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { defineTheme, themes } from '../src/authoring/theme';
+import { normalise } from '../src/audio/mix';
 import { music, sfxStereo } from '../src/audio/synth';
 import { contained, inside, serve } from '../src/engine/server';
 import { parseCue, resolveDocument, ValidationError } from '../src/shared/timeline';
@@ -34,7 +36,8 @@ test('cues are parsed strictly', () => {
 });
 
 test('impossible frame rates and sizes are refused, bad durations and values are reported', () => {
-  assert.throws(() => resolveDocument(document({ fps: 29.97 })), ValidationError);
+  assert.throws(() => resolveDocument(document({ fps: 29.5 })), ValidationError);
+  assert.equal(resolveDocument(document({ fps: 29.97 })).doc.fps, 30000 / 1001, 'a broadcast rate is its exact fraction');
   assert.throws(() => resolveDocument(document({ fps: 0 })), ValidationError);
   assert.throws(() => resolveDocument(document({ width: 100_000 })), ValidationError);
   const { doc, findings } = resolveDocument(document({}, { duration: -3, transition: { type: 'sparkle' as never, duration: 0.5 } }));
@@ -120,4 +123,22 @@ test('path containment refuses escapes, including through links', async () => {
     symlinkSync(folder, join(root, 'link'), 'junction');
     assert.equal(await contained(root, 'link/outside.png'), null, 'a link that leaves the root is refused');
   } catch { /* links need extra rights on some systems */ }
+});
+
+test('loudness matching keeps the dynamics: one gain for quiet and loud alike, peaks held under the ceiling', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kinelume-loud-'));
+  try {
+    // Four quiet seconds, then four that are 14 dB louder and have sharp peaks.
+    const make = 'aevalsrc=exprs=0.06*sin(2*PI*220*t)*if(lt(t\\,4)\\,1\\,5)+if(gt(t\\,4)*lt(mod(t\\,0.5)\\,0.004)\\,0.6*sin(2*PI*90*t)\\,0):s=48000:d=8,pan=stereo|c0=c0|c1=c0';
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', make, '-c:a', 'pcm_s16le', join(dir, 'in.wav')]);
+    const { after } = await normalise(join(dir, 'in.wav'), join(dir, 'out.wav'));
+    assert.ok(Math.abs(after + 14) < 0.7, `-14 LUFS, not ${after}`);
+    const level = (file: string, from: number) => Number(/RMS level dB: (-?[\d.]+)/.exec(spawnSync('ffmpeg', ['-hide_banner', '-ss', String(from), '-t', '2', '-i', join(dir, file), '-af', 'astats', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)![1]);
+    const step = (file: string) => level(file, 5) - level(file, 1);
+    assert.ok(Math.abs(step('in.wav') - step('out.wav')) < 0.5, `the step from quiet to loud was ${step('in.wav')} dB and is ${step('out.wav')} dB`);
+    const peak = Number([...spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', join(dir, 'out.wav'), '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.matchAll(/Peak:\s+(-?[\d.]+) dBFS/g)].pop()![1]);
+    assert.ok(peak < -1.5, `true peak ${peak}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

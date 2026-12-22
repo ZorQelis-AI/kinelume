@@ -1,6 +1,7 @@
 // Bundles the user's video for the stage page, and the compositor.
 import * as esbuild from 'esbuild';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import type { Finding } from '../shared/types';
@@ -8,7 +9,7 @@ import { FRAMEWORK, FRAMEWORK_MODULES, packageDir } from './paths';
 
 export { FRAMEWORK } from './paths';
 
-const FILES = Object.fromEntries(
+const FILES: Record<string, esbuild.Loader> = Object.fromEntries(
   ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.mp4', '.webm'].map((x) => [x, 'file' as const]),
 );
 
@@ -36,7 +37,7 @@ export class BuildError extends Error {
 }
 
 const real = (path: string) => {
-  try { return realpathSync(path); } catch { return resolve(path); }
+  try { return realpathSync.native(path); } catch { return resolve(path); }
 };
 /** Case-insensitive on Windows, where C:\A and c:\a are the same folder. */
 const norm = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
@@ -82,10 +83,9 @@ export function allowedRoots(extra: string[] = []): string[] {
  * (no dotfiles), any `node_modules` folder (packages, including pnpm's linked store), KineLume itself, and folders
  * named in `KINELUME_ALLOW_PATHS` (for example a monorepo's shared packages).
  */
-export function containment(project: string, extra: string[] = []): esbuild.Plugin {
+function boundary(project: string, extra: string[] = []) {
   const root = projectRoot(project);
   const roots = [real(FRAMEWORK), ...allowedRoots(extra)];
-  const SKIP = { kinelume: 'containment' };
   const allowed = (path: string) => {
     const parts = path.split(/[\\/]/);
     const modules = parts.lastIndexOf('node_modules');
@@ -95,6 +95,13 @@ export function containment(project: string, extra: string[] = []): esbuild.Plug
     // Inside the project, but never a dotfile or a file in a dot folder (.env, .git, .kinelume).
     return !relative(root, path).split(/[\\/]/).some((part) => part.startsWith('.'));
   };
+  return { root, allowed };
+}
+
+/** Refuses an import outside the boundary where it is written, so that the message can name the line. */
+function containment(project: string, extra: string[] = []): esbuild.Plugin {
+  const { root, allowed } = boundary(project, extra);
+  const SKIP = { kinelume: 'containment' };
   return {
     name: 'kinelume-containment',
     setup(build) {
@@ -119,6 +126,26 @@ export function containment(project: string, extra: string[] = []): esbuild.Plug
       });
     },
   };
+}
+
+/** Files esbuild lists that are not files: what it was handed, KineLume's own stand-ins, and packages switched off for browsers. */
+const NOT_FILES = /^(<stdin>|kinelume-three:three)$|^\(disabled\):/;
+
+/**
+ * Bundles project code and returns the files without writing them. What was read is checked against the boundary
+ * afterwards, before anything is used: asking about every import while bundling takes three times as long. Only when
+ * something is wrong is it done again that way, to find the line.
+ */
+async function build(project: string, extra: string[] | undefined, options: esbuild.BuildOptions) {
+  const all = { ...options, absWorkingDir: project, write: false as const, metafile: true as const };
+  const { allowed } = boundary(project, extra);
+  const strays = (result: { metafile: esbuild.Metafile }) => Object.keys(result.metafile.inputs).filter((input) => !NOT_FILES.test(input) && !allowed(real(resolve(project, input))));
+  const quick = await esbuild.build(all).catch(() => null);
+  if (quick && !strays(quick).length) return quick;
+  const careful = await esbuild.build({ ...all, plugins: [...(options.plugins ?? []), containment(project, extra)] });
+  const left = strays(careful);
+  if (left.length) throw new BuildError(left.map((path): Finding => ({ level: 'error', code: 'import-outside-project', element: path, message: `${path} is outside the project folder.`, fix: 'Copy the file into the project folder.' })));
+  return careful;
 }
 
 /** esbuild's messages as findings, with paths relative to the project. */
@@ -146,13 +173,19 @@ export interface BundleOptions {
   allowPaths?: string[];
 }
 
+/** Bundles everything a session needs; returns what the project's code does that can make renders differ. */
 export async function bundle(entry: string, outdir: string, options: BundleOptions = {}): Promise<Finding[]> {
+  const [findings] = await Promise.all([bundleStage(entry, outdir, options), bundlePages(outdir)]);
+  return findings;
+}
+
+/** Bundles the project's own code for the stage page. */
+export async function bundleStage(entry: string, outdir: string, options: BundleOptions = {}): Promise<Finding[]> {
   const project = dirname(entry);
-  let stage: esbuild.BuildResult<{ metafile: true }>;
+  let stage: Awaited<ReturnType<typeof build>>;
   try {
-    stage = await esbuild.build({
+    stage = await build(project, options.allowPaths, {
       ...shared,
-      absWorkingDir: project,
       stdin: {
         contents: `
           import '@fontsource-variable/inter';
@@ -174,26 +207,32 @@ export async function bundle(entry: string, outdir: string, options: BundleOptio
         '@fontsource-variable/inter': packageDir('@fontsource-variable/inter'),
         '@fontsource-variable/space-grotesk': packageDir('@fontsource-variable/space-grotesk'),
       },
-      loader: FILES,
+      loader: { ...FILES, '.srt': 'text', '.vtt': 'text', '.glsl': 'text' },
       publicPath: '/build',
       // Project URLs in CSS are served as they are.
       external: ['/project/*', '/npm/*'],
       assetNames: 'assets/[name]-[hash]',
-      metafile: true,
-      plugins: [containment(project, options.allowPaths)],
     });
   } catch (failure) {
-    throw new BuildError(toFindings(failure, project));
+    throw failure instanceof BuildError ? failure : new BuildError(toFindings(failure, project));
   }
-
-  await esbuild.build({
-    ...shared,
-    entryPoints: [join(FRAMEWORK, 'src/compositor/main.ts')],
-    outfile: join(outdir, 'compositor.js'),
-  });
-  await esbuild.build({ ...shared, entryPoints: [join(FRAMEWORK, 'src/stage/prelude.ts')], outfile: join(outdir, 'prelude.js') });
+  await Promise.all(stage.outputFiles.map(async ({ path, contents }) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, contents); }));
 
   return repeatable(project, Object.keys(stage.metafile.inputs), NONDETERMINISTIC, 'Drive everything from the time passed to <Live>; the network is blocked during renders.');
+}
+
+/** Set to true in dist/ by scripts/build.mjs, which has bundled these pages already. */
+declare const KINELUME_BUILT: boolean | undefined;
+const PAGES = { compositor: 'src/compositor/main.ts', prelude: 'src/stage/prelude.ts', preview: 'src/preview/client.ts' };
+
+/** Puts scripts of KineLume's own pages into a folder; they hold nothing of the project. */
+export async function bundlePages(outdir: string, names: (keyof typeof PAGES)[] = ['compositor', 'prelude']): Promise<void> {
+  await Promise.all(names.map((name) => {
+    const [built, outfile] = [join(FRAMEWORK, 'dist', 'pages', `${name}.js`), join(outdir, `${name}.js`)];
+    return typeof KINELUME_BUILT !== 'undefined' && KINELUME_BUILT && existsSync(built)
+      ? copyFile(built, outfile)
+      : esbuild.build({ ...shared, absWorkingDir: FRAMEWORK, entryPoints: [join(FRAMEWORK, PAGES[name])], outfile });
+  }));
 }
 
 /** Rendering must be repeatable, so point out sources of randomness and timing in project files. */
@@ -224,29 +263,31 @@ const sharedThree: esbuild.Plugin = {
   },
 };
 
-/** Bundles one world (a project file written in three.js) into a script for the compositor page. */
-export async function bundleWorld(project: string, src: string, file: string, options: BundleOptions = {}): Promise<{ code: string; findings: Finding[] }> {
+/**
+ * Bundles one world (a project file written in three.js) into a script for the compositor page. With `model` the file is
+ * a Kiln model: the parts of Kiln that place, inspect and export it come along, from the same copy the file itself uses.
+ */
+export async function bundleWorld(project: string, src: string, file: string, options: BundleOptions & { model?: boolean } = {}): Promise<{ code: string; findings: Finding[] }> {
   try {
-    const result = await esbuild.build({
+    const result = await build(project, options.allowPaths, {
       ...shared,
-      absWorkingDir: project,
       stdin: {
-        contents: `import * as world from ${JSON.stringify(file)};\n(window.__klWorlds ??= {})[${JSON.stringify(src)}] = world;`,
+        contents: `import * as file from ${JSON.stringify(file)};\n${options.model
+          ? `import { asModel, inspect, toGLB } from 'kinelume/kiln';\n(window.__klModels ??= {})[${JSON.stringify(src)}] = { file, asModel, inspect, toGLB };`
+          : `(window.__klWorlds ??= {})[${JSON.stringify(src)}] = file;`}`,
         resolveDir: project,
         loader: 'ts',
       },
-      write: false,
-      metafile: true,
       alias: { 'kinelume/world': join(FRAMEWORK, 'src/world/index.ts'), 'kinelume/kiln': join(FRAMEWORK, 'src/kiln/index.ts') },
       // The geometry kernel's Node-only branch (it loads its WebAssembly from disk there) is never run in the page.
       external: ['node:*'],
       loader: { '.glsl': 'text', '.vert': 'text', '.frag': 'text' },
-      plugins: [sharedThree, containment(project, options.allowPaths)],
+      plugins: [sharedThree],
     });
     const findings = repeatable(project, Object.keys(result.metafile.inputs), NONDETERMINISTIC_WORLD,
-      'Derive everything from the time given to update(t), and take random numbers from ctx.random(seed).');
+      options.model ? 'Take random numbers from random(seed) of kinelume/kiln.' : 'Derive everything from the time given to update(t), and take random numbers from ctx.random(seed).');
     return { code: result.outputFiles[0]!.text, findings };
   } catch (failure) {
-    throw new BuildError(toFindings(failure, project));
+    throw failure instanceof BuildError ? failure : new BuildError(toFindings(failure, project));
   }
 }

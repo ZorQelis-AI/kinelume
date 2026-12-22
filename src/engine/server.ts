@@ -2,8 +2,8 @@
 // own address, serves a fixed set of file types, and accepts writes only with this session's token.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { publish } from './fsutil';
-import { acceptUplink } from './uplink';
+import { atomicWrite, publish } from './fsutil';
+import { acceptUplink, type Receive } from './uplink';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
@@ -28,6 +28,16 @@ const COMPOSITOR = `<!doctype html><html><head><meta charset="utf-8"></head><bod
 <script src="/build/compositor.js"></script></body></html>`;
 
 const MAX_BODY = 512 * 1024 * 1024;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** One "bytes=a-b" range of a file `size` bytes long; null for none (or several, which nothing here needs). */
+function range(header: string | undefined, size: number): { start: number; end: number } | 'invalid' | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
+  if (!m || (!m[1] && !m[2])) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
+  return start > end || start >= size ? 'invalid' : { start, end };
+}
 
 /**
  * Every page, including a project's own HTML clips, may only talk to this server. Request interception in the
@@ -110,7 +120,18 @@ async function readBody(request: IncomingMessage, limit = MAX_BODY) {
 export async function serve(roots: ServerRoots) {
   const token = randomBytes(24).toString('hex');
   const live = new Map<string, Buffer>();
-  let rawSink: ((name: string, data: Buffer) => Promise<void>) | null = null;
+  const sinks = new Map<string, (data: Buffer) => Promise<void>>();
+  /** What pages may hand in: frames for an encoder that is waiting, and photographs for the cache. */
+  const receive: Receive = async (kind, name, data) => {
+    if (kind === 'raw') {
+      const sink = sinks.get(name);
+      if (!sink) throw new Error('no encoder is waiting for this frame');
+      await sink(data);
+    } else if (kind === 'photo') {
+      if (!/^[0-9a-f]{24}$/.test(name) || !data.subarray(0, 8).equals(PNG)) throw new Error('not a photograph');
+      await atomicWrite(join(roots.cache, 'planes', `${name}.png`), data);
+    } else throw new Error(`"${kind}" is not accepted`);
+  };
   let port = 0;
   let props: unknown;
 
@@ -162,8 +183,8 @@ export async function serve(roots: ServerRoots) {
           }
           return send(response, 204);
         }
-        if (kind === 'raw' && rawSink) {
-          await rawSink(name, await readBody(request));
+        if (kind === 'raw' || kind === 'photo') {
+          await receive(kind, name, await readBody(request));
           return send(response, 204);
         }
         return send(response, 404);
@@ -185,9 +206,21 @@ export async function serve(roots: ServerRoots) {
         if (strict && !type) return send(response, 404);
         for (const folder of folders) {
           const file = await contained(folder, relative);
-          if (!file || !(await stat(file).catch(() => null))?.isFile()) continue;
-          response.writeHead(200, headers(type ?? 'application/octet-stream'));
-          const stream = createReadStream(file);
+          const info = file ? await stat(file).catch(() => null) : null;
+          if (!file || !info?.isFile()) continue;
+          // Footage is read from the middle, and most MP4 files keep their index at the end: both need byte ranges.
+          const part = range(request.headers.range, info.size);
+          if (part === 'invalid') {
+            response.writeHead(416, { ...headers(type ?? 'application/octet-stream'), 'content-range': `bytes */${info.size}` });
+            return void response.end();
+          }
+          const { start, end } = part ?? { start: 0, end: info.size - 1 };
+          response.writeHead(part ? 206 : 200, {
+            ...headers(type ?? 'application/octet-stream'), 'accept-ranges': 'bytes', 'content-length': Math.max(0, end - start + 1),
+            ...(part ? { 'content-range': `bytes ${start}-${end}/${info.size}` } : {}),
+          });
+          if (request.method === 'HEAD' || !info.size) return void response.end();
+          const stream = createReadStream(file, { start, end });
           stream.on('error', () => response.destroy());
           return void stream.pipe(response);
         }
@@ -204,7 +237,7 @@ export async function serve(roots: ServerRoots) {
   // Raw frames for FFmpeg arrive over a WebSocket: see uplink.ts for why and how it is guarded.
   const uplinks = new Set<import('node:stream').Duplex>();
   server.on('upgrade', (request, socket) => {
-    if (acceptUplink(request, socket, `127.0.0.1:${port}`, token, () => rawSink, MAX_BODY)) {
+    if (acceptUplink(request, socket, `127.0.0.1:${port}`, token, receive, MAX_BODY)) {
       uplinks.add(socket);
       socket.on('close', () => uplinks.delete(socket));
     }
@@ -215,7 +248,8 @@ export async function serve(roots: ServerRoots) {
     url: `http://127.0.0.1:${port}`,
     /** Secret the pages must send with every write. */
     token,
-    onRaw(sink: typeof rawSink) { rawSink = sink; },
+    /** Takes the raw frames sent for a segment; null when it is finished. */
+    onRaw(segment: string, sink: ((data: Buffer) => Promise<void>) | null) { if (sink) sinks.set(segment, sink); else sinks.delete(segment); },
     /** Props for stage pages loaded from now on (undefined: the video's defaults). */
     setProps(value: unknown) { props = value === undefined ? undefined : JSON.parse(JSON.stringify(value)); },
     /** Hands a freshly photographed live plane to the compositor page. */

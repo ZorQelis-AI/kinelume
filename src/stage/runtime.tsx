@@ -4,7 +4,8 @@ import { flushSync } from 'react-dom';
 import type { Props, VideoDefinition } from '../index';
 import { checkFormat } from '../shared/format';
 import { VideoContext, liveClock, seekers } from '../authoring/context';
-import type { Finding, MotionSpec, RawDocument, RawLayer, RawPlane, RawScene, Rect, TextInfo } from '../shared/types';
+import { seedOf } from '../shared/timeline';
+import type { Clip, Finding, MotionSpec, RawDocument, RawLayer, RawPlane, RawScene, Rect, TextInfo } from '../shared/types';
 
 /** Space around each frame so elements resting partly off screen can still be photographed. */
 export const PAD = 256;
@@ -24,6 +25,9 @@ function seekVideo(v: HTMLVideoElement, t: number): Promise<void> {
   const length = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
   let time = from + Math.max(0, t - at);
   time = v.dataset.klLoop === '1' && Number.isFinite(length) ? time % length : Math.min(time, Math.max(0, length - 0.001));
+  // Just inside the frame, not on its first instant: file times are rounded to microseconds or milliseconds, and a
+  // moment that lands a hair before a frame shows the one before it.
+  time = Math.min(time + 0.001, Math.max(0, length - 0.0005));
   if (Math.abs(v.currentTime - time) < 0.0005 && !v.seeking) return Promise.resolve();
   return new Promise((done) => {
     let timer: ReturnType<typeof setTimeout>;
@@ -104,6 +108,15 @@ function paints(el: HTMLElement): boolean {
   return ['::before', '::after'].some((p) => !['none', 'normal'].includes(getComputedStyle(el, p).content));
 }
 
+/** Whether an element paints more than its letters: something that can stand between its text and what is behind it. */
+function fills(el: HTMLElement): boolean {
+  if (/^(img|svg|canvas|video|iframe|input|textarea)$/i.test(el.tagName)) return true;
+  const s = getComputedStyle(el);
+  if (s.display === 'none') return false;
+  if (s.backgroundImage !== 'none' || !/rgba\(.*,\s*0\)|transparent/.test(s.backgroundColor)) return true;
+  return ['::before', '::after'].some((p) => !['none', 'normal'].includes(getComputedStyle(el, p).content));
+}
+
 /** How far shadows and filters reach outside an element's box. */
 function bleed(elements: HTMLElement[]): number {
   let pad = 24;
@@ -136,24 +149,50 @@ function measure(el: HTMLElement, origin: DOMRect): { rect: Rect; box: Rect } {
   return { rect: [b[0] - pad, b[1] - pad, b[2] + pad * 2, b[3] + pad * 2], box };
 }
 
+/** Photographs begin and end on multiples of this many pixels, so that they are whole pixels in drafts too. */
+const GRID = 4;
+
 /** Clamp a capture rectangle to the photographable area and to whole pixels. */
 function snap(rect: Rect, width: number, height: number): Rect {
   const r = intersect(rect, [-PAD, -PAD, width + PAD * 2, height + PAD * 2]);
-  const x = Math.floor(r[0]);
-  const y = Math.floor(r[1]);
-  return [x, y, Math.max(1, Math.ceil(r[0] + r[2]) - x), Math.max(1, Math.ceil(r[1] + r[3]) - y)];
+  const x = Math.floor(r[0] / GRID) * GRID;
+  const y = Math.floor(r[1] / GRID) * GRID;
+  return [x, y, Math.max(GRID, Math.ceil((r[0] + r[2]) / GRID) * GRID - x), Math.max(GRID, Math.ceil((r[1] + r[3]) / GRID) * GRID - y)];
 }
 
-function clipOf(el: HTMLElement, layer: Element, origin: DOMRect): Rect | null {
-  let clip: Rect | null = null;
+/** More boxes than this around one element are merged into their overlap. */
+const MAX_CLIPS = 3;
+
+/** The boxes that cut `el` off, nearest first; each belongs to the moving element that carries it. */
+function clipsOf(el: HTMLElement, layer: Element, origin: DOMRect, idOf: (plane: HTMLElement) => string): Clip[] {
+  const clips: Clip[] = [];
   for (let p = el.parentElement; p && p !== layer.parentElement; p = p.parentElement) {
     const s = getComputedStyle(p);
-    if (s.overflowX !== 'visible' || s.overflowY !== 'visible') {
-      const r = relative(p.getBoundingClientRect(), origin);
-      clip = clip ? intersect(clip, r) : r;
-    }
+    if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+    // Content is cut at the inside of the border.
+    const r = p.getBoundingClientRect();
+    const inner: Rect = [r.left - origin.left + p.clientLeft, r.top - origin.top + p.clientTop, p.clientWidth, p.clientHeight];
+    // One direction can be left open.
+    if (s.overflowX === 'visible') { inner[0] = -1e5; inner[2] = 2e5; }
+    if (s.overflowY === 'visible') { inner[1] = -1e5; inner[3] = 2e5; }
+    const radius = (corner: string, border: string) => {
+      const [first = '0'] = corner.split(' ');
+      const value = first.endsWith('%') ? (parseFloat(first) / 100) * Math.min(r.width, r.height) : parseFloat(first) || 0;
+      return Math.max(0, Math.min(value, r.width / 2, r.height / 2) - (parseFloat(border) || 0));
+    };
+    const radii: Clip['radii'] = [
+      radius(s.borderTopLeftRadius, s.borderTopWidth), radius(s.borderTopRightRadius, s.borderTopWidth),
+      radius(s.borderBottomRightRadius, s.borderBottomWidth), radius(s.borderBottomLeftRadius, s.borderBottomWidth),
+    ];
+    const carrier = p.closest<HTMLElement>(PLANE);
+    const plane = carrier && layer.contains(carrier) ? idOf(carrier) : null;
+    const square = (clip: Clip) => clip.radii.every((v) => v === 0);
+    const clip: Clip = { plane, rect: inner, radii };
+    const same = clips.find((c) => c.plane === plane && square(c) && square(clip)) ?? (clips.length === MAX_CLIPS ? clips.find((c) => c.plane === plane) : undefined);
+    if (same) same.rect = intersect(same.rect, inner);
+    else if (clips.length < MAX_CLIPS) clips.push(clip);
   }
-  return clip;
+  return clips;
 }
 
 const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
@@ -264,6 +303,37 @@ export async function validateProps(video: VideoDefinition, given: unknown): Pro
 const needsLive = (el: HTMLElement) =>
   own(el).some((e) => e.tagName === 'CANVAS' || e.tagName === 'VIDEO' || e.getAnimations().length > 0);
 
+/**
+ * Resolves when an image has arrived or failed. Not with `img.decode()`: Chrome finishes that only while the tab draws
+ * frames, and this page may be behind another one, where it would wait for ever.
+ */
+const arrived = (img: HTMLImageElement) => new Promise<void>((done) => {
+  if (img.complete) return done();
+  img.addEventListener('load', () => done(), { once: true });
+  img.addEventListener('error', () => done(), { once: true });
+});
+
+/** Waits for every picture of a page: images, and those that CSS and SVG bring in. */
+async function picturesOf(doc: Document) {
+  const wanted = new Set<string>();
+  for (const el of all(doc, '*')) {
+    for (const part of [undefined, '::before', '::after']) {
+      const style = getComputedStyle(el, part);
+      for (const value of [style.backgroundImage, style.maskImage, style.borderImageSource, style.listStyleImage, ...(part ? [style.content] : [])]) {
+        if (value.includes('url(')) for (const m of value.matchAll(/url\("((?:[^"\\]|\\.)*)"\)/g)) wanted.add(m[1]!);
+      }
+    }
+  }
+  for (const image of all<SVGElement>(doc, 'svg image')) wanted.add((image as SVGImageElement).href.baseVal);
+  const extra = [...wanted].filter((url) => url && !url.startsWith('#')).map((url) => Object.assign(new Image(), { src: new URL(url, doc.baseURI).href }));
+  for (const img of doc.images) {
+    // Drawn together with the rest, never a frame later; and fetched though nobody scrolls to it.
+    img.decoding = 'sync';
+    img.loading = 'eager';
+  }
+  await Promise.all([...doc.images, ...extra].map(arrived));
+}
+
 export async function mount(definition: VideoDefinition) {
   let resolved: Awaited<ReturnType<typeof resolveProps>>;
   try {
@@ -300,12 +370,13 @@ export async function mount(definition: VideoDefinition) {
   for (const doc of documents) {
     await Promise.all([...doc.fonts].map((face) => face.load().catch(() => undefined)));
     await doc.fonts.ready;
-    await Promise.all([...doc.images].map((img) => img.decode().catch(() => undefined)));
+    await picturesOf(doc);
   }
 
   const seekSync = (index: number, t: number): Promise<void>[] => {
     const scene = scenes()[index]!;
-    clock().set(t, index * 1_000_003 + Math.round(t * 1000));
+    // Seeded by the scene's name, not its place in the video, so moving a scene does not change its pictures.
+    clock().set(t, seeds[index]! + Math.round(t * 1000));
     liveClock.time = t;
     flushSync(() => liveClock.listeners.forEach((listener) => listener()));
     for (const seeker of seekers) if (scene.contains(seeker.element)) seeker.seek(t);
@@ -319,6 +390,8 @@ export async function mount(definition: VideoDefinition) {
     clock().tick();
     return all<HTMLVideoElement>(scene, 'video[data-kl-video]').map((v) => seekVideo(v, t));
   };
+
+  const seeds = scenes().map((el) => seedOf(specOf<{ id: string }>(el).id));
 
   /** Moves a scene to local time `t` and waits until footage and the browser have caught up. */
   const seek = async (index: number, t: number) => {
@@ -349,6 +422,29 @@ export async function mount(definition: VideoDefinition) {
     return mutated;
   };
 
+  /**
+   * Everywhere the live parts of some layers go: one pass over the scene's frames (at most 240 moments of it) for all
+   * of them together. Moving layers are entered under the layer, moving elements under themselves.
+   */
+  function travel(index: number, seconds: number, layers: HTMLElement[], origin: DOMRect) {
+    const paths = new Map<HTMLElement, Rect>();
+    const moving = layers.flatMap((layer) => [
+      ...(needsLive(layer) ? [layer] : []),
+      ...all(layer, PLANE).filter((el) => specOf<MotionSpec>(el).live || needsLive(el)),
+    ]);
+    if (!moving.length) return paths;
+    const steps = Math.max(1, Math.min(240, Math.round(seconds * video.fps)));
+    for (let i = 0; i <= steps; i++) {
+      seekSync(index, (seconds * i) / steps);
+      for (const el of moving) {
+        const painted = el.dataset.kl === 'layer' ? own(el).filter(paints).map((e) => relative(e.getBoundingClientRect(), origin)) : [measure(el, origin).rect];
+        for (const rect of painted) paths.set(el, union(paths.get(el) ?? null, rect));
+      }
+    }
+    seekSync(index, 0);
+    return paths;
+  }
+
   function collect(): RawDocument {
     const findings: Finding[] = [];
     const { width, height } = video;
@@ -357,7 +453,10 @@ export async function mount(definition: VideoDefinition) {
     const rawScenes: RawScene[] = scenes().map((sceneEl, index) => {
       const spec = specOf<Omit<RawScene, 'layers' | 'audio'>>(sceneEl);
       seekSync(index, 0);
+      // Elements without an id are numbered within their scene, so a change elsewhere cannot rename them.
+      all(sceneEl, PLANE).forEach((el, n) => { el.dataset.klId ??= `m${n + 1}`; });
       const origin = sceneEl.getBoundingClientRect();
+      const nameOf = (el: HTMLElement) => `${spec.id}/${el.dataset.klId}`;
       const layerEls = all(sceneEl, '[data-kl="layer"],[data-kl="backdrop"],[data-kl="particles"],[data-kl="3d"]')
         .filter((el) => !el.parentElement!.closest('[data-kl="layer"]'));
 
@@ -372,9 +471,12 @@ export async function mount(definition: VideoDefinition) {
         }
       }
 
-      const layers: RawLayer[] = layerEls.map((layerEl) => {
+      const tail = specOf<{ transition: RawScene['transition'] }>(scenes()[index + 1] ?? sceneEl).transition?.duration ?? 0;
+      const paths = travel(index, spec.duration + (index + 1 < scenes().length ? tail : 0), layerEls.filter((el) => el.dataset.kl === 'layer'), origin);
+
+      const layers: RawLayer[] = layerEls.map((layerEl, order) => {
         if (layerEl.dataset.kl !== 'layer') return specOf<RawLayer>(layerEl);
-        const { id, texture } = specOf<{ id: string; texture: boolean }>(layerEl);
+        const { id = `layer${order + 1}`, texture } = specOf<{ id?: string; texture: boolean }>(layerEl);
         const planes: RawPlane[] = [];
         const planeEls = all(layerEl, PLANE);
 
@@ -403,7 +505,7 @@ export async function mount(definition: VideoDefinition) {
           const live = planeEls.length > 0 || needsLive(layerEl);
           elements.set(planeId, { element: layerEl, kind: 'texture' });
           if (live) watch(planeId, layerEl);
-          planes.push({ id: planeId, parent: null, isBase: true, spec: {}, rect: snap(box, width, height), box, clip: null, live, text: null });
+          planes.push({ id: planeId, parent: null, isBase: true, spec: {}, rect: snap(box, width, height), box, clips: [], live, solid: true, text: null });
           return { kind: 'html', id, texture, planes };
         }
 
@@ -412,41 +514,41 @@ export async function mount(definition: VideoDefinition) {
           const planeId = `${spec.id}/${id}:base`;
           let bounds: Rect | null = null;
           for (const el of staticPaint) bounds = union(bounds, relative(el.getBoundingClientRect(), origin));
-          const pad = bleed(staticPaint);
-          const rect = snap([bounds![0] - pad, bounds![1] - pad, bounds![2] + pad * 2, bounds![3] + pad * 2], width, height);
+          const box = bounds!;
           const live = needsLive(layerEl);
+          // A CSS animation can carry it far from where it is at the start.
+          const everywhere = paths.get(layerEl) ? union(box, paths.get(layerEl)!) : box;
+          const pad = bleed(staticPaint);
+          const rect = snap([everywhere[0] - pad, everywhere[1] - pad, everywhere[2] + pad * 2, everywhere[3] + pad * 2], width, height);
           elements.set(planeId, { element: layerEl, kind: 'base' });
           if (live) watch(planeId, layerEl);
-          planes.push({ id: planeId, parent: null, isBase: true, spec: {}, rect, box: bounds!, clip: null, live, text: textInfo(layerEl, origin) });
+          planes.push({ id: planeId, parent: null, isBase: true, spec: {}, rect, box, clips: [], live, solid: staticPaint.some((el) => fills(el)), text: textInfo(layerEl, origin) });
         }
 
         const seen: { el: HTMLElement; rect: Rect }[] = [];
         for (const el of planeEls) {
           const motion = specOf<MotionSpec>(el);
-          const planeId = `${spec.id}/${el.dataset.klId}`;
+          const planeId = nameOf(el);
           const parentEl = el.parentElement!.closest<HTMLElement>(PLANE);
           const live = !!motion.live || needsLive(el);
           let { rect, box } = measure(el, origin);
           if (live) {
             // A live element may move itself, so cover everywhere it goes.
-            for (let t = 0; t <= spec.duration; t += 0.2) {
-              seekSync(index, t);
-              rect = union(rect, measure(el, origin).rect);
-            }
-            seekSync(index, 0);
+            if (paths.get(el)) rect = union(rect, paths.get(el)!);
             watch(planeId, el);
           }
           elements.set(planeId, { element: el, kind: 'plane' });
           seen.push({ el, rect: box });
           planes.push({
             id: planeId,
-            parent: parentEl && layerEl.contains(parentEl) ? `${spec.id}/${parentEl.dataset.klId}` : null,
+            parent: parentEl && layerEl.contains(parentEl) ? nameOf(parentEl) : null,
             isBase: false,
             spec: motion,
             rect: snap(rect, width, height),
             box,
-            clip: clipOf(el, layerEl, origin),
+            clips: clipsOf(el, layerEl, origin, nameOf),
             live,
+            solid: own(el).some((e) => fills(e)),
             text: textInfo(el, origin),
           });
         }
@@ -496,10 +598,15 @@ export async function mount(definition: VideoDefinition) {
     restore();
     set(element, 'visibility', 'visible');
     if (kind !== 'texture') for (const nested of all(element, PLANE)) set(nested, 'visibility', 'hidden');
-    // The compositor applies rectangular clipping itself, so photograph the element whole.
-    for (let p = element.parentElement; p && !p.classList.contains('kl-scene'); p = p.parentElement) {
+    // The compositor cuts it off itself (see clipsOf), so photograph the element whole.
+    if (kind === 'plane') for (let p = element.parentElement; p && !p.classList.contains('kl-scene'); p = p.parentElement) {
       const s = getComputedStyle(p);
-      if (s.overflow !== 'visible' && parseFloat(s.borderTopLeftRadius) === 0) set(p, 'overflow', 'visible');
+      if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+      // `overflow` also decides how a box is laid out; hold that where it was.
+      if (s.display === 'block') set(p, 'display', 'flow-root');
+      if (s.minWidth === 'auto') set(p, 'min-width', '0');
+      if (s.minHeight === 'auto') set(p, 'min-height', '0');
+      set(p, 'overflow', 'visible');
     }
     if (knockOut) {
       for (const el of [element, ...all<HTMLElement>(element, '*')]) {
@@ -526,16 +633,36 @@ export async function mount(definition: VideoDefinition) {
     for (const watcher of watchers.values()) consume(watcher);
   }
 
+  /** The style rules that can touch a scene, so that editing one scene's styles leaves the others' photographs valid. */
+  function stylesFor(scene: Element): string {
+    const above: Element[] = [];
+    for (let el: Element | null = scene; el; el = el.parentElement) above.push(el);
+    const touches = (selector: string) => {
+      // Pseudo-elements never match an element; what carries them does.
+      const bare = selector.replace(/::[\w-]+(\([^)]*\))?|:(before|after|first-line|first-letter)\b/g, '').replace(/(^|,|[\s>+~])(?=\s*(,|$))/g, '$1*');
+      try { return above.some((el) => el.matches(bare)) || !!scene.querySelector(bare); } catch { return true; }
+    };
+    const read = (rules: CSSRuleList): string => [...rules].map((rule) => {
+      if (rule instanceof CSSStyleRule) return touches(rule.selectorText) ? rule.cssText : '';
+      if (rule instanceof CSSGroupingRule) {
+        const inner = read(rule.cssRules);
+        return inner && `${rule.cssText.slice(0, rule.cssText.indexOf('{'))}{${inner}}`;
+      }
+      return rule.cssText;
+    }).join('');
+    // A stylesheet from another origin cannot be read; its address stands in for it.
+    return [...document.styleSheets].map((sheet) => { try { return read(sheet.cssRules); } catch { return sheet.href ?? ''; } }).join('');
+  }
+
   /** Markup and styles of a scene, used to decide whether cached photographs are still valid. */
   function fingerprint(index: number): string {
     seekSync(index, 0);
     const scene = scenes()[index]!;
-    // A stylesheet from another origin cannot be read; its address stands in for it.
-    const css = [...document.styleSheets].map((sheet) => {
-      try { return [...sheet.cssRules].map((r) => r.cssText).join(''); } catch { return sheet.href ?? ''; }
-    }).join('');
     const frames = all<HTMLIFrameElement>(scene, 'iframe').map((f) => f.contentDocument?.documentElement.outerHTML ?? '');
-    return scene.outerHTML + frames.join('') + css;
+    // React numbers its own ids over the whole video; number them within the scene instead.
+    const known = new Map<string, string>();
+    const markup = scene.outerHTML.replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/g, (id) => known.get(id) ?? (known.set(id, `#${known.size}`), known.get(id)!));
+    return markup + frames.join('') + stylesFor(scene);
   }
 
   /** The text of an element as laid out at time `t` (live elements move their text around). */
@@ -554,5 +681,5 @@ export async function mount(definition: VideoDefinition) {
     return changed(ids);
   };
 
-  (window as any).__kl = { collect, seek, prepare, textAt, changed, isolate, restore, fingerprint, size: { width: video.width, height: video.height } };
+  (window as any).__kl = { collect, seek, prepare, textAt, changed, isolate, restore, fingerprint, size: { width: video.width, height: video.height }, props };
 }

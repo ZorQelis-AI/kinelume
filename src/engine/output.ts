@@ -127,7 +127,7 @@ export function rawFormat(plan: OutputPlan, width: number, height: number): RawF
 }
 
 /** FFmpeg's input arguments for raw frames in `format`. */
-export function rawInput(format: RawFormat, width: number, height: number, fps: number): string[] {
+export function rawInput(format: RawFormat, width: number, height: number, fps: number | string): string[] {
   const pixels = format === 'i420' ? ['-pix_fmt', 'yuv420p', ...COLOR_TAGS] : ['-pix_fmt', 'rgba'];
   return ['-f', 'rawvideo', ...pixels, '-s', `${width}x${height}`, '-r', String(fps), '-i', '-'];
 }
@@ -187,11 +187,15 @@ export function segmentEncoder(plan: OutputPlan, available: string, fps: number,
   throw new OutputError(`This FFmpeg has no encoder for ${plan.codec}${plan.codec === 'gif' || plan.codec === 'png' ? ' (needs ffv1)' : ''}. Install a full FFmpeg build.`);
 }
 
-/** Arguments that turn the joined scenes (input 0) and the soundtrack (input 1, if any) into the final file. */
-export function finalArgs(plan: OutputPlan, hasAudio: boolean, output: string): string[] {
-  const audio = hasAudio && plan.audio
-    ? ['-map', '0:v', '-map', '1:a', '-ar', '48000', ...(plan.audio === 'opus' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '192k'])]
-    : [];
+/** How the soundtrack is compressed. */
+export const soundArgs = (codec: 'aac' | 'opus') => ['-ar', '48000', ...(codec === 'opus' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '192k'])];
+
+/**
+ * Arguments that turn the joined scenes (input 0) and the soundtrack (input 1, if any) into the final file. `compressed`
+ * says the soundtrack already is in the plan's codec.
+ */
+export function finalArgs(plan: OutputPlan, hasAudio: boolean, output: string, compressed = false): string[] {
+  const audio = hasAudio && plan.audio ? ['-map', '0:v', '-map', '1:a', ...(compressed ? ['-c:a', 'copy'] : soundArgs(plan.audio))] : [];
   switch (plan.format) {
     case 'gif': {
       const palette = plan.transparent ? 'palettegen=reserve_transparent=1:stats_mode=diff' : 'palettegen=stats_mode=diff';

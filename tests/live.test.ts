@@ -63,10 +63,10 @@ test('live planes drawn in the canvas look like their photographs, also across a
   const entry = video();
   const canvas = await open(entry);
   try {
-    if (canvas.liveMode !== 'canvas') return t.skip(`this Chrome cannot draw elements into a canvas (${canvas.gpu})`);
+    if (await canvas.resolveLive() !== 'canvas') return t.skip(`this Chrome cannot draw elements into a canvas (${canvas.gpu})`);
     const photographed = await open(entry, 'screenshot');
     try {
-      assert.equal(photographed.liveMode, 'screenshot');
+      assert.equal(await photographed.resolveLive(), 'screenshot');
       // In order, out of order and repeated: a drawn frame depends only on its own time.
       for (const frame of [0, 4, 9, 11, 13, 19, 4]) {
         const a = await canvas.png(frame);
@@ -88,7 +88,7 @@ test('a video renders with live planes drawn in the canvas, and changes every fr
   const entry = video();
   const session = await open(entry);
   try {
-    if (session.liveMode !== 'canvas') return t.skip('this Chrome cannot draw elements into a canvas');
+    if (await session.resolveLive() !== 'canvas') return t.skip('this Chrome cannot draw elements into a canvas');
     const out = join(folder, 'drawn.mp4');
     await session.render(out);
     assert.ok(session.stats.liveCaptures >= 20, `${session.stats.liveCaptures} live planes drawn`);
@@ -102,7 +102,7 @@ test('a video renders with live planes drawn in the canvas, and changes every fr
 test('a live element whose layout depends on the window size is photographed instead', { timeout: 240_000 }, async () => {
   const session = await open(video("width: '40vw',"));
   try {
-    assert.equal(session.liveMode, 'screenshot');
+    assert.equal(await session.resolveLive(), 'screenshot');
     assert.ok((await session.png(3)).length > 0);
   } finally {
     await session.close();
@@ -112,7 +112,7 @@ test('a live element whose layout depends on the window size is photographed ins
 test('KINELUME_LIVE=screenshot always photographs', { timeout: 240_000 }, async () => {
   const session = await open(video(), 'screenshot');
   try {
-    assert.equal(session.liveMode, 'screenshot');
+    assert.equal(await session.resolveLive(), 'screenshot');
   } finally {
     await session.close();
   }

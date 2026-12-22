@@ -1,5 +1,5 @@
 // The scene document: plain data that describes a whole video.
-import type { Anim, EaseName } from './anim';
+import type { Anim, Easing } from './anim';
 
 export type Rect = [x: number, y: number, width: number, height: number];
 export type Vec3 = [Anim, Anim, Anim];
@@ -12,7 +12,22 @@ export type Tracks = Partial<Record<Prop, Anim>>;
 export type PresetName =
   | 'none' | 'fade' | 'rise' | 'drop' | 'left' | 'right' | 'scale' | 'pop' | 'blur' | 'reveal' | 'tilt';
 export type Blend = 'normal' | 'add' | 'screen' | 'multiply';
-export type TransitionName = 'fade' | 'dip' | 'wipe' | 'push' | 'zoom' | 'iris';
+export type TransitionName =
+  | 'fade' | 'dip' | 'wipe' | 'push' | 'zoom' | 'iris' | 'slide' | 'blur' | 'whip' | 'dissolve' | 'glitch' | 'ripple' | 'blinds' | 'clock';
+export type Direction = 'left' | 'right' | 'up' | 'down';
+
+export interface TransitionSpec {
+  type: TransitionName | 'glsl';
+  duration: number;
+  /** Which way things move, for `push`, `slide`, `whip`, `wipe` and `blinds`. */
+  direction?: Direction;
+  /** How it runs over its duration (default `inOutCubic`). */
+  ease?: Easing;
+  /** For `glsl`: a shader with `vec4 transition(vec2 uv)`, as published on gl-transitions.com. */
+  glsl?: string;
+  /** For `glsl`: values for its uniforms; the others keep the defaults written in its comments. */
+  params?: Record<string, number | boolean | number[]>;
+}
 
 export interface Effects {
   bloom?: number;
@@ -29,7 +44,7 @@ export interface Theme {
   name: string;
   colors: { bg: string; surface: string; text: string; muted: string; accent: string; accent2: string };
   fonts: { display: string; body: string; mono: string };
-  motion: { duration: number; ease: EaseName; distance: number; stagger: number };
+  motion: { duration: number; ease: Easing; distance: number; stagger: number };
   effects: Effects;
   lighting: LightingName;
   sound: { bpm: number; root: number; tone: 'soft' | 'bright' | 'deep' };
@@ -53,6 +68,10 @@ export interface MotionSpec {
   /** 0 = the focal plane; positive is nearer the camera and moves more with it. */
   depth?: number;
   live?: boolean;
+  /** `video` counts `at` and `until` from the start of the video; the element is left out of scenes it does not touch. */
+  clock?: 'scene' | 'video';
+  /** Part of captions: read at the speed of speech, so it is not judged by how long it stays. */
+  spoken?: 'line' | 'word';
   /** Set by `Stagger`: the offset is worked out from document order once the page has been read. */
   stagger?: { group: string; step?: number };
 }
@@ -74,15 +93,27 @@ export interface Capture {
   scale: number;
 }
 
+/** A box that cuts an element off: the padding box of an ancestor with `overflow`. */
+export interface Clip {
+  /** The moving element that carries the box (the box moves with it), or null when it belongs to the layer itself. */
+  plane: string | null;
+  rect: Rect;
+  /** Corner radii: top left, top right, bottom right, bottom left. */
+  radii: [number, number, number, number];
+}
+
 export interface PlaneDoc {
   id: string;
   parent: string | null;
   isBase: boolean;
   rect: Rect;
   box: Rect;
-  clip: Rect | null;
+  clips: Clip[];
   live: boolean;
+  /** Something other than text is painted in it, so it can hide what is behind its own text. */
+  solid: boolean;
   text: TextInfo | null;
+  spoken?: 'line' | 'word';
   start: number;
   end: number;
   enter: Tracks;
@@ -103,7 +134,7 @@ export type ShapeSpec =
   | { op: 'revolve'; profile: [number, number][]; smooth?: number }
   | { op: 'gear'; teeth: number; module: number; depth: number; bore: number; bevel: number }
   | { op: 'tube'; points: [number, number, number][]; radius: number; sides: number }
-  | { op: 'text'; text: string; size: number; depth: number }
+  | { op: 'text'; text: string; size: number; depth: number; font?: string; spacing?: number; bevel?: number }
   | { op: 'plane'; width: number; height: number; radius: number }
   | { op: 'boolean'; kind: 'union' | 'subtract' | 'intersect'; a: ShapeSpec; b: ShapeSpec }
   | { op: 'transform'; child: ShapeSpec; translate?: number[]; rotate?: number[]; scale?: number[] };
@@ -123,6 +154,19 @@ export interface Transform3D {
   scale: Anim;
 }
 
+/** Moves a named part on top of where its model puts it. */
+export interface PartMotion {
+  position?: Vec3;
+  /** Degrees. */
+  rotation?: Vec3;
+  scale?: Anim;
+  /** The point the part turns and grows about, in its own space (default: its origin). */
+  pivot?: [number, number, number];
+  /** Brightness of a glowing part. */
+  glow?: Anim;
+  visible?: Anim;
+}
+
 export type ObjectSpec =
   | (Transform3D & { type: 'mesh'; geo: ShapeSpec; material: MaterialSpec; mesh?: string })
   | (Transform3D & { type: 'gltf'; src: string; animation?: string })
@@ -130,6 +174,16 @@ export type ObjectSpec =
   | (Transform3D & {
       type: 'instances'; geo: ShapeSpec; material: MaterialSpec; mesh?: string;
       count: number; layout: 'grid' | 'ring' | 'sphere' | 'scatter'; spacing: number; seed: number; wave: number;
+    })
+  | (Transform3D & {
+      type: 'model';
+      /** Project file that default-exports a Kiln model, or a function that makes one from `props`. */
+      src: string;
+      props: unknown;
+      /** Placement and motion of parts, by the names the model gives them ("wheel", "door/handle"). */
+      parts: Record<string, PartMotion>;
+      /** Replaces the finishes of the model's materials, by name. */
+      materials: Record<string, MaterialSpec>;
     })
   | (Transform3D & {
       type: 'world';
@@ -189,9 +243,13 @@ export type LayerDoc =
 
 export interface SceneDoc {
   id: string;
+  /** Seconds from the start of the video. Scenes begin and end exactly on frames. */
   start: number;
   duration: number;
-  transition: { type: TransitionName; duration: number } | null;
+  /** The same in frames: the scene's first frame, and how many it has. */
+  first: number;
+  frames: number;
+  transition: TransitionSpec | null;
   layers: LayerDoc[];
   effects: Effects;
   camera: { x?: Anim; y?: Anim; scale?: Anim; rotate?: Anim };
@@ -210,6 +268,15 @@ export interface AudioSpec {
   /** Seconds from the start of its scene (or of the video), or a cue. */
   at: number | string;
   gain: number;
+  /** For files: where in the file to start, in seconds. */
+  from?: number;
+  /** Seconds to play; the default is all of it. */
+  duration?: number;
+  /** Repeats a file until its duration (or its scene, or the video) is filled. */
+  loop?: boolean;
+  /** Seconds of fading at the ends. Music fades by itself (0.35 in, 1.5 out). */
+  fadeIn?: number;
+  fadeOut?: number;
   scene: string | null;
 }
 
@@ -233,8 +300,9 @@ export interface RawPlane {
   spec: MotionSpec;
   rect: Rect;
   box: Rect;
-  clip: Rect | null;
+  clips: Clip[];
   live: boolean;
+  solid: boolean;
   text: TextInfo | null;
 }
 
@@ -281,7 +349,35 @@ export interface RawDocument {
   findings: Finding[];
 }
 
-/** The live planes of one scene on screen at a frame, with the scene's local time and each plane's drawing scale. */
-export interface LiveShot { scene: number; t: number; planes: { id: string; rect: Rect; scale: number }[] }
+/** The live planes of one scene on screen at a frame, with the scene's local time. */
+export interface LiveShot { scene: number; t: number; planes: string[] }
 /** A frame's live planes; `fresh` draws all of them, otherwise only those that changed since the previous frame. */
 export interface LiveFrame { shots: LiveShot[]; fresh: boolean }
+/** How live elements are drawn: in the compositor with Chrome's HTML-in-canvas, or photographed in stage tabs. */
+export type LiveMode = 'canvas' | 'screenshot';
+
+/** What `kinelume model` and Kiln's `inspect` tell about a part of a model. */
+export interface PartReport {
+  /** Where it is in the model, such as "gear/body". */
+  name: string;
+  triangles: number;
+  /** How many copies there are of it. */
+  copies: number;
+  /** A solid without gaps. */
+  closed: boolean;
+  /** Edges with a face on one side only (gaps), and edges where three or more faces meet or neighbours face opposite ways. */
+  openEdges: number;
+  tangledEdges: number;
+  /** For closed parts. */
+  volume: number | null;
+  size: [number, number, number];
+  finish: string;
+}
+export interface ModelReport {
+  triangles: number;
+  parts: PartReport[];
+  min: [number, number, number];
+  max: [number, number, number];
+  size: [number, number, number];
+  problems: { part: string; message: string; fix: string }[];
+}

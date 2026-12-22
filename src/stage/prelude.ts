@@ -55,6 +55,6 @@ window.cancelAnimationFrame = (id) => {
     callbacks = [];
     for (const c of batch) c.run(nowMs);
   },
-  /** A real animation frame, for waiting until the browser has painted. */
-  paint: () => new Promise<void>((done) => realFrame(() => realFrame(() => done()))),
+  /** A real animation frame, for waiting until the browser has painted; a page behind another one gets none, so not for ever. */
+  paint: () => new Promise<void>((done) => { realFrame(() => realFrame(() => done())); setTimeout(done, 250); }),
 };

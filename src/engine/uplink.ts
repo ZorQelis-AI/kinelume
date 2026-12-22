@@ -1,11 +1,11 @@
-// The uplink: raw frames from the compositor page to FFmpeg over one WebSocket.
+// The uplink: raw frames for FFmpeg, and finished photographs for the cache, from the compositor page over one WebSocket.
 //
 // Why not HTTP: every request a page makes passes through Chrome's request interception, which is what keeps renders
 // off the network. Interception streams a request body through the debugging connection; a 3 MB frame took about
 // 230 ms that way and 20 ms without it. WebSockets are not intercepted. They are kept local by the content policy
 // (connect-src 'self': only this server), and this endpoint takes only the session's token, so nothing new is
-// reachable. Messages are binary: one byte for the length of the segment's name, the name, then the frame. Each is
-// answered with "ok" or an error once the frame is with FFmpeg, which keeps one frame in flight and the order fixed.
+// reachable. Messages are binary: one byte for the length of the label, the label ("raw/<segment>" or "photo/<key>"),
+// then the data. Each is answered, in order, with "ok" or an error once the data has been dealt with.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -14,10 +14,10 @@ const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'; // RFC 6455
 /** The subprotocol that carries the token (a browser cannot set other headers on a WebSocket). */
 export const UPLINK_PROTOCOL = 'kinelume.';
 
-type Receive = (name: string, data: Buffer) => Promise<void>;
+export type Receive = (kind: string, name: string, data: Buffer) => Promise<void>;
 
 /** Accepts the upgrade if it names this server and carries the token; returns false (and closes) otherwise. */
-export function acceptUplink(request: IncomingMessage, socket: Duplex, host: string, token: string, receive: () => Receive | null, limit: number) {
+export function acceptUplink(request: IncomingMessage, socket: Duplex, host: string, token: string, receive: Receive, limit: number) {
   const offered = String(request.headers['sec-websocket-protocol'] ?? '').split(',').map((p) => p.trim());
   const protocol = offered.find((p) => p.startsWith(UPLINK_PROTOCOL)) ?? '';
   const given = Buffer.from(protocol.slice(UPLINK_PROTOCOL.length));
@@ -82,10 +82,9 @@ export function acceptUplink(request: IncomingMessage, socket: Duplex, host: str
       queue = queue.then(async () => {
         try {
           const nameLength = data[0] ?? 0;
-          const name = data.subarray(1, 1 + nameLength).toString('utf8');
-          const sink = receive();
-          if (!sink || !/^[A-Za-z0-9_][\w.-]*$/.test(name)) throw new Error('no encoder is waiting for this frame');
-          await sink(name, data.subarray(1 + nameLength));
+          const label = /^([a-z]+)\/([A-Za-z0-9_][\w.-]*)$/.exec(data.subarray(1, 1 + nameLength).toString('utf8'));
+          if (!label) throw new Error('unreadable label');
+          await receive(label[1]!, label[2]!, data.subarray(1 + nameLength));
           send(0x1, Buffer.from('ok'));
         } catch (error) {
           send(0x1, Buffer.from(`error: ${(error as Error).message}`.slice(0, 120)));

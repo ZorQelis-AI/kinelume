@@ -1,8 +1,12 @@
 {
   "name": "kinelume",
-  "version": "0.3.0",
-  "description": "Code-to-video framework: React/TypeScript structure, HTML/CSS presentation, GPU-composited motion, built-in 3D, sound and a pixel-measuring checker.",
+  "version": "0.4.0",
+  "description": "Video, written as code: React and CSS for the scene, the GPU for motion, Kiln for 3D models, generated sound, and a checker that measures the pixels.",
   "license": "Apache-2.0",
+  "author": "ZorQelis AI (https://zorqelisai.com)",
+  "homepage": "https://github.com/ZorQelis-AI/kinelume#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/ZorQelis-AI/kinelume.git" },
+  "bugs": "https://github.com/ZorQelis-AI/kinelume/issues",
   "type": "module",
   "packageManager": "pnpm@12.4.2",
   "keywords": [
@@ -13,6 +17,8 @@
     "webgl",
     "ffmpeg",
     "rendering",
+    "3d",
+    "modeling",
     "agents"
   ],
   "engines": {
@@ -45,7 +51,6 @@
     "bin",
     "dist",
     "src",
-    "examples",
     "skills",
     "scripts/build.mjs",
     "tsconfig.build.json",
@@ -58,7 +63,6 @@
     "NOTICE",
     "!**/.kinelume",
     "!**/out",
-    "!examples/first-light",
     "!**/*.tmp",
     "!**/*.part"
   ],

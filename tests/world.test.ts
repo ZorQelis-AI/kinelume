@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { runChecks } from '../src/checks/checks';
 import { Session, SessionError } from '../src/engine/session';
 import { curve, evaluate } from '../src/shared/anim';
 
@@ -138,9 +139,8 @@ test('problems with a world are findings that say what to do', { timeout: 240_00
   const problem = async (src: string, worlds: Record<string, string>) => {
     try {
       const session = await Session.open(project(scene(src), worlds).entry);
-      const { findings } = session;
-      await session.close();
-      return findings;
+      // A world is built when its scene is first needed; the checker reports what happens then.
+      try { return await runChecks(session); } finally { await session.close(); }
     } catch (error) {
       assert.ok(error instanceof SessionError, String(error));
       return error.findings;
@@ -184,6 +184,65 @@ test('a world builds a Kiln model in the page, booleans included', { timeout: 24
     const [hole, slab] = [pixel(png, 160, 90), pixel(png, 200, 90)];
     assert.ok(hole[0] > 150 && hole[1] < 80, `red through the hole: ${hole}`);
     assert.ok(slab[0] > 150 && slab[1] > 150 && slab[2] > 150, `white slab: ${slab}`);
+  } finally {
+    await session.close();
+  }
+});
+
+test('an HTML layer on a mesh of a world is the right way up, with ordinary texture coordinates', { timeout: 240_000 }, async () => {
+  const { entry } = project(`
+    export default defineVideo({ ${size}, render: () => <Scene id="one" duration={0.5}>
+      <Layer id="page" texture size={[320, 180]}><div style={{ width: 320, height: 180, background: 'linear-gradient(#ff0000 50%, #0000ff 50%)' }} /></Layer>
+      <Scene3D lighting="none"><World src="worlds/page.ts" /></Scene3D>
+    </Scene> });`, {
+    'page.ts': `import * as THREE from 'three';
+      import { defineWorld } from 'kinelume/world';
+      export default defineWorld((ctx) => {
+        ctx.root.add(new THREE.Mesh(new THREE.PlaneGeometry(16, 9), new THREE.MeshBasicMaterial({ map: ctx.screen('page') })));
+        return { camera: () => ({ position: [0, 0, 14], target: [0, 0, 0] }) };
+      });`,
+  });
+  const session = await Session.open(entry, { cache: false });
+  try {
+    const png = await session.png(1);
+    const [top, foot] = [pixel(png, 160, 60), pixel(png, 160, 120)];
+    assert.ok(top[0] > 150 && top[2] < 60 && foot[2] > 150 && foot[0] < 60, `red above blue, not ${top} above ${foot}`);
+  } finally {
+    await session.close();
+  }
+});
+
+test('a page and a brand colour in 3D come out in their own colours, in a world and on a device screen', { timeout: 240_000 }, async () => {
+  const COLOURS = ['#f3f1ec', '#ff5a2b', '#14171c', '#1f6feb'];
+  const cells = COLOURS.map((c) => `<div style={{ background: '${c}', width: 80, height: 180 }} />`).join('');
+  const layer = (id: string) => `<Layer id="${id}" texture size={[320, 180]}><div style={{ display: 'flex' }}>${cells}</div></Layer>`;
+  const { entry } = project(`
+    import { Mesh, camera, material, shape } from 'kinelume';
+    export default defineVideo({ ${size}, render: () => (<>
+      <Scene id="one" duration={0.5}>${layer('a')}<Scene3D lighting="none"><World src="worlds/page.ts" /></Scene3D></Scene>
+      <Scene id="two" duration={0.5}>${layer('b')}
+        <Scene3D lighting="none" camera={camera.at({ position: [0, 0, 9], target: [0, 0, 0], fov: 53.13 })}><Mesh geo={shape.plane(16, 9, 0)} material={material.screen('b')} /></Scene3D>
+      </Scene>
+    </>) });`, {
+    'page.ts': `import { defineWorld, page, shown } from 'kinelume/world';
+      export default defineWorld((ctx) => {
+        ctx.scene.background = shown(ctx, '#f3f1ec');
+        const sheet = page(ctx, 'a', 12, 6.75);
+        ctx.root.add(sheet);
+        return { camera: () => ({ position: [0, 0, 9], target: [0, 0, 0], fov: 53.13 }) };
+      });`,
+  });
+  const session = await Session.open(entry, { cache: false });
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  // The hue is exact; a colour as strong as this orange may be up to about 5% darker.
+  const near = (got: number[], hex: string, where: string) => {
+    const want = rgb(hex), dim = Math.max(...got) / Math.max(...want);
+    assert.ok(dim > 0.94 && dim < 1.01 && got.every((v, i) => Math.abs(v - want[i]! * dim) <= 3), `${where}: ${got} is not ${want}`);
+  };
+  try {
+    const [world, device] = [await session.png(1), await session.png(6)];
+    near(pixel(world, 8, 90), COLOURS[0]!, 'background');
+    COLOURS.forEach((c, i) => { near(pixel(world, 70 + i * 60, 90), c, `page, ${c}`); near(pixel(device, 40 + i * 80, 90), c, `screen, ${c}`); });
   } finally {
     await session.close();
   }

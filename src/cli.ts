@@ -1,30 +1,33 @@
-import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { basename, dirname, join, resolve } from 'node:path';
-import { parseArgs, promisify } from 'node:util';
+import { cp, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import { runChecks } from './checks/checks';
 import { FRAMEWORK } from './engine/bundle';
+import { viewModel } from './engine/modelview';
 import { packageDir } from './engine/paths';
+import { startPreview } from './engine/preview';
 import { CODECS, FORMATS, OutputError, planOutput, type OutputRequest } from './engine/output';
 import { Session, SessionError, validateProps, type SessionOptions } from './engine/session';
 import type { Props } from './index';
-import { parseCue } from './shared/timeline';
+import { momentOf } from './shared/timeline';
 import type { Finding } from './shared/types';
 
 const HELP = `KineLume
 
   kinelume init <folder>                 start a project (the starter template, with editor types)
   kinelume check <video.tsx> [--json]    find defects
-  kinelume still <video.tsx> --at <s|cue> [-o still.png]
-  kinelume sheet <video.tsx> [--count 12] [-o sheet.png]
+  kinelume still <video.tsx> --at <s|cue> [--draft | --scale 2] [-o still.png]
+  kinelume sheet <video.tsx> [--count 12] [--from <s|cue>] [--to <s|cue>] [-o sheet.png]
+  kinelume model <model.ts> [-o model.png | -o model.glb] [--props '{...}'] [--json]
+                 look at a Kiln model from all sides: its parts, sizes and defects, or write it as GLB
   kinelume info  <video.tsx> [--json]    scenes, cues and what needs the browser
-  kinelume render <video.tsx> [-o out.mp4] [--draft] [--motion-blur 6] [--no-cache] [--force] [--no-check]
+  kinelume render <video.tsx> [-o out.mp4] [--draft | --scale 2] [--motion-blur 6] [--no-cache] [--force] [--no-check]
                  [--format mp4|mov|webm|mkv|gif|png] [--codec h264|h265|vp9|av1|prores] [--transparent]
                  [--crf 18] [--bitrate 8M] [--encoder auto|webcodecs|ffmpeg] [--workers 2] [--timings]
                  [--props '{"name":"Ada"}' | --props props.json] [--batch rows.json -o "out/{name}.mp4"]
-  kinelume preview <video.tsx> [--port 0]
+  kinelume preview <video.tsx> [--port 0] [--props '{...}']
+                 play it with sound in the browser; follows edits, lists problems and cues
   kinelume clean <video.tsx>             delete the cache of a project
   kinelume mcp                           serve info, check, still, render and props validation to an agent (MCP, stdio)
 
@@ -38,6 +41,8 @@ const OPTIONS = {
   out: { type: 'string', short: 'o' },
   at: { type: 'string' },
   count: { type: 'string', default: '12' },
+  from: { type: 'string' },
+  to: { type: 'string' },
   port: { type: 'string', default: '0' },
   'motion-blur': { type: 'string', default: '1' },
   encoder: { type: 'string', default: 'auto' },
@@ -52,6 +57,7 @@ const OPTIONS = {
   batch: { type: 'string' },
   version: { type: 'boolean', default: false },
   draft: { type: 'boolean', default: false },
+  scale: { type: 'string' },
   'no-cache': { type: 'boolean', default: false },
   force: { type: 'boolean', default: false },
   'no-check': { type: 'boolean', default: false },
@@ -177,11 +183,7 @@ async function withSession(options: SessionOptions, work: (session: Session) => 
 
 /** A time in seconds, or a cue such as "title.land+0.5". */
 function when(session: Session, value: string) {
-  if (/^(\d+(\.\d+)?|\.\d+)$/.test(value)) return Number(value);
-  const cue = parseCue(value);
-  const base = cue ? session.doc.cues[cue.name] : undefined;
-  if (base === undefined) throw new UsageError(`Unknown time or cue "${value}". Known cues: ${Object.keys(session.doc.cues).filter((k) => !k.startsWith('beat.')).join(', ')}, beat.<n>`);
-  return base + cue!.offset;
+  try { return momentOf(session.doc, value); } catch (error) { throw new UsageError((error as Error).message); }
 }
 
 const frameOf = (session: Session, t: number) => Math.max(0, Math.min(session.frames - 1, Math.round(t * session.doc.fps)));
@@ -194,6 +196,7 @@ async function init(folder: string) {
   await writeFile(join(destination, 'kinelume-env.d.ts'), [
     '// Lets TypeScript accept the files a KineLume project imports.',
     "declare module '*.css';",
+    ...['srt', 'vtt', 'glsl'].map((x) => `declare module '*.${x}' { const text: string; export default text; }`),
     ...['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'woff', 'woff2', 'mp4', 'webm'].map((x) => `declare module '*.${x}' { const url: string; export default url; }`),
     '',
   ].join('\n'));
@@ -227,43 +230,41 @@ async function init(folder: string) {
   console.log(`Created ${destination}.\nTry:  kinelume render ${join(folder, 'video.tsx')}\nEditor types come from ${FRAMEWORK} (tsconfig.json).`);
 }
 
-async function preview() {
-  const session = await Session.open(target!, { log, scale: 0.5, gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const) });
-  const page = `<!doctype html><meta charset="utf-8"><title>KineLume preview</title>
-<style>body{margin:0;background:#111;color:#ddd;font:14px system-ui;display:grid;gap:12px;padding:16px;justify-items:center}img{max-width:100%;max-height:80vh}input{width:min(900px,90vw)}</style>
-<img id="f"><input id="s" type="range" min="0" max="${session.frames - 1}" value="0"><div><button id="p">Play</button> <span id="t"></span></div>
-<script>
-const s=document.getElementById('s'),f=document.getElementById('f'),t=document.getElementById('t'),p=document.getElementById('p');let busy=false,next=null,playing=false;
-async function show(n){if(busy){next=n;return}busy=true;const r=await fetch('/frame?f='+n);f.src=URL.createObjectURL(await r.blob());t.textContent=(n/${session.doc.fps}).toFixed(2)+'s';busy=false;
- if(next!==null){const m=next;next=null;show(m)}else if(playing){s.value=(+s.value+3)%${session.frames};requestAnimationFrame(()=>show(+s.value))}}
-s.oninput=()=>show(+s.value);p.onclick=()=>{playing=!playing;p.textContent=playing?'Pause':'Play';if(playing)show(+s.value)};show(0);
-</script>`;
-  let queue: Promise<unknown> = Promise.resolve();
-  let waiting = 0;
-  const server = createServer((request, response) => {
-    const address = server.address();
-    // Only answer requests that name this exact address, so a web page elsewhere cannot use it.
-    if (!address || typeof address === 'string' || request.headers.host !== `127.0.0.1:${address.port}`) return void response.writeHead(403).end();
-    const url = new URL(request.url ?? '/', 'http://local');
-    if (url.pathname !== '/frame') return void response.writeHead(200, { 'content-type': 'text/html', 'x-content-type-options': 'nosniff' }).end(page);
-    // While scrubbing, requests pile up faster than frames can be drawn; skip the surplus.
-    if (waiting >= 3) return void response.writeHead(503).end();
-    waiting++;
-    const frame = frameOf(session, Number(url.searchParams.get('f')) / session.doc.fps || 0);
-    queue = queue.then(async () => {
-      try {
-        const png = await session.png(frame);
-        response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' }).end(png);
-      } catch (error) {
-        if (!response.headersSent) response.writeHead(500).end(String(error instanceof Error ? error.message : error));
-        else response.destroy();
-      } finally {
-        waiting--;
-      }
-    });
+const round = (n: number) => String(Number(n.toPrecision(3)));
+
+/** Looks at a Kiln model on its own. */
+async function showModel(path: string) {
+  const file = resolve(path);
+  if (!existsSync(file) || statSync(file).isDirectory()) throw new UsageError(`No such model file: ${file}`);
+  const out = values.out === undefined ? null : resolve(values.out);
+  const kind = out ? extname(out).toLowerCase() : '.png';
+  if (kind !== '.png' && kind !== '.glb') throw new UsageError(`A model can be written as .png (a sheet of views) or .glb, not ${values.out}.`);
+  const made = await viewModel(file, {
+    props: values.props === undefined ? undefined : readProps(values.props), glb: kind === '.glb', sheet: kind === '.png',
+    gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const), log,
   });
-  await new Promise<void>((done) => server.listen(whole('port', values.port, 0, 65535, 0), '127.0.0.1', done));
-  console.log(`Preview: http://127.0.0.1:${(server.address() as { port: number }).port}  (Ctrl+C to stop)`);
+  const target = out ?? resolve(`${basename(file, extname(file))}.png`);
+  const data = kind === '.glb' ? made.glb : made.sheet;
+  if (data) {
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, data);
+  }
+  const { report, findings } = made;
+  if (values.json) console.log(JSON.stringify({ ok: true, out: data ? target : null, ...report, findings }, null, 2));
+  else {
+    console.log(`${report.size.map(round).join(' × ')}, ${report.triangles} triangles`);
+    console.table(report.parts.map((p) => ({ part: p.name, copies: p.copies, triangles: p.triangles, size: p.size.map(round).join(' × '), volume: p.volume === null ? 'open' : round(p.volume), finish: p.finish })));
+    for (const f of findings) console.log(describe(f));
+    if (data) console.log(target);
+  }
+}
+
+async function preview() {
+  const running = await startPreview(target!, {
+    log, port: whole('port', values.port, 0, 65535, 0), gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const),
+    props: values.props === undefined ? undefined : readProps(values.props),
+  });
+  console.log(`Preview: ${running.url}  (follows your edits; Ctrl+C to stop)`);
 }
 
 const printTimings = (session: Session) => {
@@ -340,13 +341,16 @@ async function main() {
   if (values.version) return console.log(JSON.parse(readFileSync(join(FRAMEWORK, 'package.json'), 'utf8')).version);
   if (values.help || !command) return console.log(HELP);
   if (command === 'mcp') return (await import('./mcp')).serveMcp();
-  const commands = ['init', 'preview', 'clean', 'check', 'still', 'sheet', 'info', 'render', 'mcp'];
+  const commands = ['init', 'preview', 'clean', 'check', 'still', 'sheet', 'model', 'info', 'render', 'mcp'];
   if (!commands.includes(command)) throw new UsageError(`Unknown command "${command}". Commands: ${commands.join(', ')}.`);
-  if (!target) throw new UsageError(`kinelume ${command} needs a ${command === 'init' ? 'folder' : 'video file or folder'}.`);
+  if (!target) throw new UsageError(`kinelume ${command} needs a ${command === 'init' ? 'folder' : command === 'model' ? 'model file' : 'video file or folder'}.`);
   if (command === 'init') return init(target);
+  if (command === 'model') return showModel(target);
   target = resolveTarget(target);
 
-  const scale = values.draft ? 0.5 : 1;
+  const scale = values.scale === undefined ? values.draft ? 0.5 : 1 : Number(values.scale);
+  if (!(scale >= 0.1 && scale <= 8)) throw new UsageError(`--scale must be from 0.1 to 8 (2 renders a 1080p video in 4K), not "${values.scale}".`);
+  if (values.draft && values.scale !== undefined) throw new UsageError('--draft is --scale 0.5; give one of the two.');
   const motionBlur = whole('motion-blur', values['motion-blur'], 1, 32, 1);
   const cache = !values['no-cache'];
   const encoder = oneOf('encoder', values.encoder, ['auto', 'webcodecs', 'ffmpeg'] as const);
@@ -381,21 +385,15 @@ async function main() {
     case 'sheet':
       return withSession({ scale: 0.5 }, async (session) => {
         const count = whole('count', values.count, 1, 200, 12);
-        const columns = Math.ceil(Math.sqrt(count * 0.75));
-        const rows = Math.ceil(count / columns);
-        await mkdir(session.work, { recursive: true });
-        const temp = await mkdtemp(join(session.work, 'sheet-'));
-        try {
-          for (let i = 0; i < count; i++) {
-            await writeFile(join(temp, `${String(i).padStart(3, '0')}.png`), await session.png(frameOf(session, ((i + 0.5) / count) * session.doc.duration)));
-          }
-          const out = resolve(values.out ?? 'sheet.png');
-          await mkdir(dirname(out), { recursive: true });
-          await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-i', join(temp, '%03d.png'), '-vf', `scale=640:-2,tile=${columns}x${rows}:padding=8:color=0x202020`, '-frames:v', '1', out]);
-          log(out);
-        } finally {
-          await rm(temp, { recursive: true, force: true });
-        }
+        const { duration } = session.doc;
+        const from = values.from === undefined ? 0 : when(session, values.from), to = values.to === undefined ? duration : when(session, values.to);
+        if (!(from >= 0 && to > from && from < duration)) throw new UsageError(`--from and --to must name a stretch of the video, which is ${duration.toFixed(2)} s long.`);
+        // The middle of each of `count` equal stretches.
+        const frames = Array.from({ length: count }, (_, i) => frameOf(session, from + ((i + 0.5) / count) * (to - from)));
+        const out = resolve(values.out ?? 'sheet.png');
+        await mkdir(dirname(out), { recursive: true });
+        await writeFile(out, await session.sheet(frames));
+        log(out);
       });
     case 'info':
       return withSession({}, async (session) => {

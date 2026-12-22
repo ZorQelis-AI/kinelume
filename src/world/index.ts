@@ -5,10 +5,10 @@
 // frames are drawn in any order and several times each (motion blur, depth of field, soft shadows).
 import type * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { Look3D, Theme } from '../shared/types';
+import type { Look3D, Theme, ToneMapName } from '../shared/types';
 
 export { curve, ease, evaluate, keys, spin, tween } from '../shared/anim';
-export type { Anim, EaseName } from '../shared/anim';
+export type { Anim, EaseName, Easing } from '../shared/anim';
 export * from './kit';
 
 type Triple = [number, number, number];
@@ -49,6 +49,8 @@ export interface WorldContext {
   root: THREE.Group;
   renderer: THREE.WebGLRenderer;
   theme: Theme;
+  /** The curve that turns this scene's light into colours (`look.tonemap`): see `shown`. */
+  tonemap: ToneMapName;
   width: number;
   height: number;
   /** Uniforms KineLume keeps current; share them with your ShaderMaterials. */
@@ -82,6 +84,8 @@ export interface WorldContext {
   soften(light: THREE.Light, radius: number): void;
   /** Asks for `uniforms.uDepth` to be filled before transparent objects are drawn. */
   needsDepth(): void;
+  /** Runs `done` when the scene is over, to free what KineLume cannot find by itself (render targets of your own). */
+  cleanup(done: () => void): void;
 }
 
 export type WorldFactory<P = unknown> = (context: WorldContext, props: P) => World | Promise<World>;

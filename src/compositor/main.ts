@@ -1,16 +1,22 @@
-// The compositor: moves photographed planes, draws shader and 3D layers, applies effects and encodes.
+// The compositor: moves photographed planes, draws shader and 3D layers, applies effects and hands frames to an encoder.
+// Scenes are loaded one at a time (their photographs and 3D) and dropped when they are over, so the memory a video needs
+// depends on its largest scene, not on its length.
 import * as THREE from 'three';
-import { evaluate, ease } from '../shared/anim';
-import { planeState, sceneAt, type PlaneState } from '../shared/timeline';
-import type { Effects, LayerDoc, LiveFrame, LiveShot, Measurement, PlaneDoc, Rect, SceneDoc, VideoDoc } from '../shared/types';
-import * as glsl from './shaders';
+import { ease } from '../shared/anim';
+import { sceneOf, seedOf, TRANSITIONS } from '../shared/timeline';
+import type { Direction, Effects, LayerDoc, LiveFrame, Measurement, Rect, VideoDoc } from '../shared/types';
+import { createEncoding, encoderConfig, probeEncoder } from './encode';
+import { createClerks, createLive } from './live';
 import { createOptics } from './optics';
-import { createScene3D, type Scene3D } from './scene3d';
+import { createPlanes, premultiplied } from './planes';
+import { createScene3D, inspectModel, type Scene3D } from './scene3d';
+import * as glsl from './shaders';
+import { base64, createSheet } from './sheet';
 
 // Worlds (project files written in three.js) must use this copy of three.js: objects of another copy would not draw.
 (window as any).__klThree = THREE;
 
-const TRANSITIONS = ['fade', 'dip', 'wipe', 'push', 'zoom', 'iris'];
+const WAYS: Record<Direction, [number, number]> = { left: [-1, 0], right: [1, 0], up: [0, 1], down: [0, -1] };
 const BACKDROPS = ['gradient', 'aurora', 'grid', 'spotlight'];
 const PARTICLES = ['dust', 'bokeh', 'confetti', 'sparks'];
 const EFFECTS = ['bloom', 'grain', 'vignette', 'aberration', 'exposure', 'contrast', 'saturation', 'temperature'] as const;
@@ -23,35 +29,6 @@ export interface CompositorOptions {
   transparent?: boolean;
   /** Bits per second for the browser's H.264 encoder; null uses 0.22 bits per pixel per frame. */
   bitrate?: number | null;
-}
-
-/** H.264 High profile at the lowest level that allows this many macroblocks per frame and per second. */
-export function avcCodec(width: number, height: number, fps: number) {
-  const frame = Math.ceil(width / 16) * Math.ceil(height / 16);
-  const rate = frame * fps;
-  if (frame <= 8_704 && rate <= 522_240) return 'avc1.64002a'; // 4.2
-  if (frame <= 36_864 && rate <= 983_040) return 'avc1.640033'; // 5.1
-  if (frame <= 36_864 && rate <= 2_073_600) return 'avc1.640034'; // 5.2
-  return 'avc1.64003e'; // 6.2
-}
-
-/** The encoder settings for a video of this size; shared by the early probe and the real encoder. */
-export function encoderConfig(width: number, height: number, fps: number, bitrate: number | null | undefined): VideoEncoderConfig {
-  return {
-    codec: avcCodec(width, height, fps), width, height, framerate: fps,
-    bitrate: bitrate ?? Math.round(width * height * fps * 0.22),
-    latencyMode: 'quality', avc: { format: 'annexb' },
-  };
-}
-
-/** Whether this browser can encode H.264 at this size, and how; runs before the scene is set up, in parallel with it. */
-export async function probeEncoder(config: VideoEncoderConfig): Promise<'hardware' | 'software' | null> {
-  if (typeof VideoEncoder === 'undefined') return null;
-  for (const [name, acceleration] of [['hardware', 'prefer-hardware'], ['software', 'prefer-software']] as const) {
-    const support = await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration: acceleration }).catch(() => ({ supported: false }));
-    if (support.supported) return name;
-  }
-  return null;
 }
 
 const colours = new Map<string, THREE.Vector3>();
@@ -119,10 +96,6 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   quad.frustumCulled = false;
   const quadScene = new THREE.Scene().add(quad);
 
-  const premultiplied = {
-    transparent: true, depthTest: false, depthWrite: false,
-    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-  } as const;
   const material = (fragmentShader: string, uniforms: Record<string, unknown>, blend: object = { depthTest: false, depthWrite: false, blending: THREE.NoBlending }) =>
     new THREE.ShaderMaterial({
       vertexShader: glsl.fullscreen, fragmentShader,
@@ -137,7 +110,9 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   };
 
   const backdrop = material(glsl.backdropFragment, { uTime: 0, uType: 0, uIntensity: 1, uAspect: width / height, uColors: [] }, { depthTest: false, depthWrite: false });
-  const transition = material(glsl.transitionFragment, { uFrom: null, uTo: null, uProgress: 0, uType: 0, uAspect: width / height, uColor: rgb(doc.theme.colors.bg) });
+  const transition = material(glsl.transitionFragment, { uFrom: null, uTo: null, uProgress: 0, uType: 0, uAspect: width / height, uDirection: new THREE.Vector2(), uSeed: 0, uColor: rgb(doc.theme.colors.bg) });
+  /** Shaders that projects bring for their transitions, by source. */
+  const brought = new Map<string, THREE.ShaderMaterial>();
   const bright = material(glsl.brightFragment, { uMap: null });
   const blur = material(glsl.blurFragment, { uMap: null, uStep: new THREE.Vector2() });
   const post = material(glsl.postFragment, {
@@ -154,256 +129,19 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   });
   const over = material(glsl.copyFragment, { uMap: null, uOpacity: 1 }, premultiplied);
 
-  // ---- textures of photographed planes ----
-  const textures = new Map<string, THREE.Texture>();
-  const screenTextures = new Map<string, THREE.Texture>();
-
-  const sizeOf = (texture: THREE.Texture | undefined) => {
-    const image = texture?.image as { width: number; height: number } | undefined;
-    return image ? `${image.width}x${image.height}` : '';
-  };
-
-  // Photographs fetched and decoded ahead of use, so decoding overlaps with encoding the previous frame.
-  const decoded = new Map<string, Promise<ImageBitmap>>();
-  const load = async (url: string) => {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Could not load a photograph (${response.status}): ${url}`);
-    return createImageBitmap(await response.blob(), { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' });
-  };
-  function prefetch(urls: string[]) {
-    for (const url of urls) if (!decoded.has(url)) decoded.set(url, load(url));
+  // Shaders are compiled by the graphics driver, on its own time. Asked for now, they are ready when the first frame is.
+  const kinds = new Set(doc.scenes.flatMap((s) => s.layers.map((l) => l.kind)));
+  for (const m of [copy, post, ...(kinds.has('backdrop') ? [backdrop] : []), ...(doc.scenes.some((s) => s.transition && s.transition.type !== 'glsl') ? [transition] : [])]) {
+    quad.material = m;
+    renderer.compile(quadScene, view);
   }
 
-  /** `mips: false` for photographs that are replaced every frame: they are shown at about their own size. */
-  async function setTexture(id: string, url: string, mips = true) {
-    const pending = decoded.get(url);
-    decoded.delete(url);
-    useImage(id, await (pending ?? load(url)), mips);
-  }
-
-  /**
-   * Puts an image behind a plane: a decoded photograph (premultiplied when decoded) or a canvas the live page was drawn
-   * into (premultiplied inside the canvas, and kept so when uploaded). Either way the texture holds premultiplied colour.
-   */
-  function useImage(id: string, image: ImageBitmap | HTMLCanvasElement, mips: boolean) {
-    const known = textures.get(id);
-    const sameSize = !!known && sizeOf(known) === `${image.width}x${image.height}`;
-    if (known && !sameSize) known.dispose();
-    const previous = known?.image as ImageBitmap | HTMLCanvasElement | undefined;
-    const texture = sameSize ? known : new THREE.Texture();
-    texture.image = image;
-    texture.flipY = false;
-    texture.premultiplyAlpha = image instanceof HTMLCanvasElement;
-    texture.colorSpace = THREE.NoColorSpace;
-    texture.generateMipmaps = mips;
-    texture.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
-    texture.anisotropy = mips ? 8 : 1;
-    texture.needsUpdate = true;
-    textures.set(id, texture);
-    const screen = screenTextures.get(id);
-    if (screen) {
-      if (sizeOf(screen) !== `${image.width}x${image.height}`) screen.dispose();
-      screen.image = image;
-      screen.needsUpdate = true;
-    }
-    // The GPU has its own copy now.
-    if (previous && previous !== image && 'close' in previous) previous.close();
-  }
-
-  // ---- live elements drawn in place ----
-  // Chrome's HTML-in-canvas draws an element of this page into a canvas, with no screenshot, PNG or second browser.
-  // A copy of the stage page sits in a frame inside a drawable canvas; each live plane is isolated there exactly as it
-  // is for a photograph, drawn at the photograph's scale into a canvas of its own, and uploaded from that canvas.
-  let live: { host: HTMLCanvasElement; frame: HTMLIFrameElement; win: any; pad: number } | null = null;
-  const liveImages = new Map<string, HTMLCanvasElement>();
-  const liveDrawn = new Set<string>();
-
-  /** Opens the live page. Returns '' when live planes can be drawn here, otherwise why not. */
-  async function openLive(pad: number, planes: { id: string; rect: Rect }[]): Promise<string> {
-    if (typeof (CanvasRenderingContext2D.prototype as any).drawElementImage !== 'function' || typeof (HTMLCanvasElement.prototype as any).requestPaint !== 'function') {
-      return 'this browser cannot draw elements into a canvas';
-    }
-    const host = document.createElement('canvas');
-    host.setAttribute('layoutsubtree', '');
-    host.setAttribute('content', 'drawable');
-    host.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
-    const frame = document.createElement('iframe');
-    frame.setAttribute('drawable', '');
-    frame.style.cssText = `display:block;width:${doc.width + 2 * pad}px;height:${doc.height + 2 * pad}px;border:0;background:transparent`;
-    host.appendChild(frame);
-    document.body.appendChild(host);
-    const fail = (why: string) => { host.remove(); return why; };
-    const loaded = new Promise((done) => frame.addEventListener('load', done, { once: true }));
-    frame.src = '/stage.html';
-    await loaded;
-    const win = frame.contentWindow as any;
-    for (const end = performance.now() + 60_000; !win.__klReady && !win.__klError && performance.now() < end;) await new Promise((done) => setTimeout(done, 20));
-    if (!win.__klReady) return fail(`the live page did not load (${win.__klError ?? 'timed out'})`);
-    const raw = win.__kl.collect() as { scenes: { layers: { kind: string; planes?: { id: string; rect: Rect }[] }[] }[] };
-    const rects = new Map(raw.scenes.flatMap((s) => s.layers.flatMap((l) => (l.planes ?? []).map((p) => [p.id, p.rect] as const))));
-    // The frame is larger than the stage page's window (vw, vh and media queries see a different size): if that moved
-    // anything, drawing here would not match the photographs.
-    for (const p of planes) {
-      const rect = rects.get(p.id);
-      if (!rect || rect.some((v, i) => Math.abs(v - p.rect[i]!) > 0.5)) return fail(`the layout of ${p.id} depends on the window size`);
-    }
-    live = { host, frame, win, pad };
-    return '';
-  }
-
-  const painted = (host: HTMLCanvasElement) => new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('The live page was not painted within 5 seconds.')), 5000);
-    host.addEventListener('paint', () => { clearTimeout(timer); resolve(); }, { once: true });
-    (host as any).requestPaint();
-  });
-
-  /**
-   * Draws the live planes of one frame. `shots` are the scenes on screen with their local time and live planes;
-   * a plane is drawn again only when it changed since it was last drawn, or always when `fresh`. Returns how many
-   * were drawn.
-   */
-  async function drawLive(shots: LiveShot[], fresh: boolean): Promise<number> {
-    if (!live) throw new Error('Live planes are not drawn in this page.');
-    const { host, frame, win, pad } = live;
-    if (fresh) liveDrawn.clear();
-    let count = 0;
-    for (const shot of shots) {
-      const changed = new Set((await win.__kl.prepare(shot.scene, shot.t, shot.planes.map((p) => p.id))) as string[]);
-      for (const p of shot.planes) {
-        if (liveDrawn.has(p.id) && !changed.has(p.id)) continue;
-        const [x, y, w, h] = p.rect;
-        const width = Math.max(1, Math.round(w * p.scale));
-        const height = Math.max(1, Math.round(h * p.scale));
-        // Resizing the canvas drops what its children last painted, so it comes before the paint that is drawn; it only
-        // grows, so planes of different sizes do not resize it every time.
-        if (host.width < width || host.height < height) {
-          host.width = Math.max(host.width, width);
-          host.height = Math.max(host.height, height);
-        }
-        win.__kl.isolate(p.id, false);
-        await painted(host);
-        const ctx = host.getContext('2d')!;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-        ctx.setTransform(p.scale, 0, 0, p.scale, -(pad + x) * p.scale, -(pad + y) * p.scale);
-        (ctx as any).drawElementImage(frame, 0, 0);
-        let image = liveImages.get(p.id);
-        if (!image) liveImages.set(p.id, (image = document.createElement('canvas')));
-        if (image.width !== width || image.height !== height) { image.width = width; image.height = height; }
-        const copy = image.getContext('2d')!;
-        copy.clearRect(0, 0, width, height);
-        copy.drawImage(host, 0, 0, width, height, 0, 0, width, height);
-        useImage(p.id, image, false);
-        liveDrawn.add(p.id);
-        count++;
-      }
-    }
-    return count;
-  }
-
-  /** The same photograph, tagged as sRGB so 3D lighting treats it correctly. */
-  function screenTexture(id: string): THREE.Texture {
-    let screen = screenTextures.get(id);
-    if (!screen) {
-      // Until the photograph arrives a 1×1 stand-in is used; setTexture swaps it in when it does.
-      const holder = document.createElement('canvas');
-      holder.width = holder.height = 1;
-      screen = new THREE.Texture((textures.get(id)?.image as ImageBitmap | undefined) ?? holder);
-      screen.flipY = false;
-      screen.colorSpace = THREE.SRGBColorSpace;
-      screen.anisotropy = 8;
-      screen.needsUpdate = true;
-      screenTextures.set(id, screen);
-    }
-    return screen;
-  }
-
-  // ---- planes ----
-  const corners = new THREE.BufferGeometry();
-  corners.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3));
-  corners.setIndex([0, 2, 1, 0, 3, 2]);
-  const planeMaterial = new THREE.ShaderMaterial({
-    vertexShader: glsl.planeVertex, fragmentShader: glsl.planeFragment, side: THREE.DoubleSide, ...premultiplied,
-    uniforms: Object.fromEntries(Object.entries({
-      uMap: null, uModel: new THREE.Matrix4(), uRect: new THREE.Vector4(), uSize: new THREE.Vector2(doc.width, doc.height),
-      uDistance: doc.height * 2, uGrow: 0, uOpacity: 1, uBlur: 0, uGlow: 0, uReveal: 1, uHeight: height,
-      uScale: width / doc.width, uClip: new THREE.Vector4(0, 0, -1, -1), uTexel: new THREE.Vector2(), uSpan: new THREE.Vector2(0, 1),
-    }).map(([k, value]) => [k, { value }])),
-  });
-  const planeMesh = new THREE.Mesh(corners, planeMaterial);
-  planeMesh.frustumCulled = false;
-  const planeSceneRoot = new THREE.Scene().add(planeMesh);
+  const planes = createPlanes(renderer, doc, width, height);
+  const live = createLive(doc, planes, width, height, options.scale);
   const flat = new THREE.Camera();
 
-  const BLENDS = {
-    normal: [THREE.OneFactor, THREE.OneMinusSrcAlphaFactor],
-    add: [THREE.OneFactor, THREE.OneFactor],
-    screen: [THREE.OneFactor, THREE.OneMinusSrcColorFactor],
-    multiply: [THREE.DstColorFactor, THREE.OneMinusSrcAlphaFactor],
-  } as const;
-
-  const matrix = {
-    move: (x: number, y: number, z = 0) => new THREE.Matrix4().makeTranslation(x, y, z),
-    scale: (x: number, y: number) => new THREE.Matrix4().makeScale(x, y, 1),
-  };
-
-  function localMatrix(p: PlaneDoc, s: PlaneState): THREE.Matrix4 {
-    const ox = p.box[0] + p.box[2] / 2;
-    const oy = p.box[1] + p.box[3] / 2;
-    const rad = Math.PI / 180;
-    return matrix.move(ox + s.x, oy + s.y, s.z)
-      .multiply(new THREE.Matrix4().makeRotationZ(s.rotate * rad))
-      .multiply(new THREE.Matrix4().makeRotationX(s.rotateX * rad))
-      .multiply(new THREE.Matrix4().makeRotationY(s.rotateY * rad))
-      .multiply(matrix.scale(s.scaleX, s.scaleY))
-      .multiply(matrix.move(-ox, -oy));
-  }
-
-  function cameraMatrix(scene: SceneDoc, t: number, depth: number): THREE.Matrix4 {
-    const c = scene.camera;
-    const parallax = 1 + depth;
-    const zoom = 1 + (evaluate(c.scale, t, 1) - 1) * parallax;
-    return matrix.move(doc.width / 2, doc.height / 2)
-      .multiply(matrix.scale(zoom, zoom))
-      .multiply(new THREE.Matrix4().makeRotationZ((evaluate(c.rotate, t, 0) * Math.PI) / 180))
-      .multiply(matrix.move(-doc.width / 2 - evaluate(c.x, t, 0) * parallax, -doc.height / 2 - evaluate(c.y, t, 0) * parallax));
-  }
-
-  function drawPlanes(scene: SceneDoc, planes: PlaneDoc[], t: number, to: THREE.WebGLRenderTarget, hidden: Set<string>) {
-    const placed = new Map<string, { world: THREE.Matrix4; opacity: number } | null>();
-    const u = planeMaterial.uniforms;
-    for (const p of planes) {
-      const state = planeState(p, t);
-      const parent = p.parent ? placed.get(p.parent) : undefined;
-      if (!state || parent === null) { placed.set(p.id, null); continue; }
-      const world = (parent ? parent.world.clone() : new THREE.Matrix4()).multiply(localMatrix(p, state));
-      const opacity = (parent ? parent.opacity : 1) * state.opacity;
-      placed.set(p.id, { world, opacity });
-      const texture = textures.get(p.id);
-      if (!texture || opacity <= 0.001 || hidden.has(p.id)) continue;
-      const image = texture.image as ImageBitmap;
-      const capture = image.width / p.rect[2];
-      u.uMap!.value = texture;
-      (u.uModel!.value as THREE.Matrix4).copy(cameraMatrix(scene, t, p.depth)).multiply(world);
-      (u.uRect!.value as THREE.Vector4).set(...p.rect);
-      (u.uTexel!.value as THREE.Vector2).set(1 / image.width, 1 / image.height);
-      (u.uSpan!.value as THREE.Vector2).set((p.box[0] - p.rect[0]) / p.rect[2], p.box[2] / p.rect[2] || 1);
-      (u.uClip!.value as THREE.Vector4).set(...(p.clip ?? [0, 0, -1, -1] as Rect));
-      u.uOpacity!.value = opacity;
-      u.uBlur!.value = state.blur * capture;
-      u.uGlow!.value = state.glow * capture;
-      u.uGrow!.value = state.blur + state.glow * 2;
-      u.uReveal!.value = state.reveal;
-      const [source, destination] = BLENDS[p.blend];
-      planeMaterial.blendSrc = source;
-      planeMaterial.blendDst = destination;
-      renderer.setRenderTarget(to);
-      renderer.render(planeSceneRoot, flat);
-    }
-  }
-
   // ---- particles and 3D, built once per layer ----
-  const particleFields = new Map<LayerDoc, { scene: THREE.Scene; material: THREE.ShaderMaterial }>();
+  const particleFields = new Map<LayerDoc, { scene: THREE.Scene; points: THREE.Points; material: THREE.ShaderMaterial }>();
   function particles(layer: Extract<LayerDoc, { kind: 'particles' }>) {
     let field = particleFields.get(layer);
     if (field) return field;
@@ -421,26 +159,48 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     });
     const points = new THREE.Points(geometry, shader);
     points.frustumCulled = false;
-    field = { scene: new THREE.Scene().add(points), material: shader };
+    field = { scene: new THREE.Scene().add(points), points, material: shader };
     particleFields.set(layer, field);
     return field;
   }
 
   const worlds = new Map<LayerDoc, Scene3D>();
-  /** Builds the 3D scenes; returns the project files the worlds of each scene loaded. */
-  async function prepare(): Promise<string[][]> {
-    const files = doc.scenes.map(() => new Set<string>());
-    for (const [index, scene] of doc.scenes.entries()) {
-      for (const layer of scene.layers) {
-        if (layer.kind !== '3d') continue;
-        worlds.set(layer, await createScene3D(layer.spec, {
-          renderer, width, height, theme: doc.theme, floatType,
-          screen: (id) => screenTexture(`${scene.id}/${id}`),
-          optics, used: (path) => files[index]!.add(path),
-        }));
-      }
+  const loaded = new Set<number>();
+
+  /**
+   * Makes a scene ready to draw: its photographs become textures and its 3D is built. Live 3D screens must have been
+   * drawn once before. Returns the project files its worlds loaded.
+   */
+  async function loadScene(index: number, photos: { plane: string; url: string }[]): Promise<string[]> {
+    const scene = doc.scenes[index]!;
+    await Promise.all(photos.filter((p) => !inHand.delete(p.plane)).map((p) => planes.setPhoto(p.plane, p.url)));
+    const files = new Set<string>();
+    for (const layer of scene.layers) {
+      if (layer.kind !== '3d' || worlds.has(layer)) continue;
+      worlds.set(layer, await createScene3D(layer.spec, {
+        renderer, width, height, theme: doc.theme, floatType,
+        screen: (id) => planes.screen(`${scene.id}/${id}`),
+        shared: planes.owns, optics, used: (path) => files.add(path),
+      }));
     }
-    return files.map((set) => [...set].sort());
+    loaded.add(index);
+    return [...files].sort();
+  }
+
+  /** Frees everything a scene holds on the GPU. */
+  function unloadScene(index: number) {
+    const ids: string[] = [];
+    for (const layer of doc.scenes[index]!.layers) {
+      if (layer.kind === 'html') ids.push(...layer.planes.map((p) => p.id));
+      worlds.get(layer)?.dispose();
+      worlds.delete(layer);
+      const field = particleFields.get(layer);
+      if (field) { field.points.geometry.dispose(); field.material.dispose(); particleFields.delete(layer); }
+    }
+    planes.drop(ids);
+    live.drop(ids);
+    for (const id of ids) inHand.delete(id);
+    loaded.delete(index);
   }
 
   /** The frame being drawn. Its 3D images are kept, so that motion blur of the 2D layers does not draw them again. */
@@ -512,7 +272,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
         renderer.setRenderTarget(to);
         renderer.render(field.scene, flat);
       } else if (layer.kind === 'html') {
-        if (!layer.texture) drawPlanes(scene, layer.planes, t, to, hidden);
+        if (!layer.texture) planes.draw(scene, layer.planes, t, to, hidden);
       } else {
         if (t < layer.spec.at) continue;
         over.uniforms.uMap!.value = exposeWorld(layer, worlds.get(layer)!, t - offset).texture;
@@ -522,11 +282,13 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     }
   }
 
-  /** Composite of the video at time `t`, `offset` seconds from its frame's own time, before effects; returns the effects to apply. */
-  function composite(t: number, to: THREE.WebGLRenderTarget, hidden: Set<string>, offset: number): Effects {
-    const index = sceneAt(doc, t);
+  /**
+   * Composite of a scene at local time `local`, `offset` seconds from its frame's own time, before effects; returns the
+   * effects to apply. Time before a scene's start belongs to the scene before it.
+   */
+  function composite(index: number, local: number, to: THREE.WebGLRenderTarget, hidden: Set<string>, offset: number): Effects {
+    if (local < 0 && index > 0) return composite(index - 1, doc.scenes[index - 1]!.duration + local, to, hidden, offset);
     const scene = doc.scenes[index]!;
-    const local = t - scene.start;
     renderScene(index, local, current, hidden, offset);
     const move = scene.transition;
     if (!move || index === 0 || local >= move.duration) {
@@ -536,12 +298,24 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     }
     const before = doc.scenes[index - 1]!;
     renderScene(index - 1, before.duration + local, previous, hidden, offset);
-    const progress = ease('inOutCubic', local / move.duration);
-    transition.uniforms.uFrom!.value = previous.texture;
-    transition.uniforms.uTo!.value = current.texture;
-    transition.uniforms.uProgress!.value = progress;
-    transition.uniforms.uType!.value = TRANSITIONS.indexOf(move.type);
-    draw(transition, to);
+    const progress = ease(move.ease ?? 'inOutCubic', local / move.duration);
+    if (move.type === 'glsl') {
+      let shader = brought.get(move.glsl!);
+      if (!shader) brought.set(move.glsl!, (shader = material(glsl.broughtTransition(move.glsl!), glsl.uniformsOf(move.glsl!))));
+      const u = shader.uniforms;
+      for (const [name, value] of Object.entries({ ...glsl.uniformsOf(move.glsl!), ...move.params })) (u[name] ??= { value: 0 }).value = value;
+      Object.assign(u, { uFrom: { value: previous.texture }, uTo: { value: current.texture }, progress: { value: progress }, ratio: { value: width / height } });
+      draw(shader, to);
+    } else {
+      const u = transition.uniforms;
+      u.uFrom!.value = previous.texture;
+      u.uTo!.value = current.texture;
+      u.uProgress!.value = progress;
+      u.uType!.value = TRANSITIONS.indexOf(move.type);
+      u.uSeed!.value = Math.floor(local * 14); // glitches jump, they do not glide
+      u.uDirection!.value.set(...WAYS[move.direction ?? (move.type === 'wipe' ? 'right' : 'left')]);
+      draw(transition, to);
+    }
     return Object.fromEntries(EFFECTS.map((k) => [k, (before.effects[k] ?? 0) * (1 - progress) + (scene.effects[k] ?? 0) * progress]));
   }
 
@@ -551,7 +325,11 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   /** Draws frame `frame` into `final` (effects applied); nothing is shown on the canvas. */
   function renderFinal(frame: number, hide: string[] = []) {
     const hidden = new Set(hide);
-    const t = frame / doc.fps;
+    // Counted from the scene's own first frame, so the same scene gives the same pictures wherever it stands in the video.
+    const index = sceneOf(doc, frame);
+    const scene = doc.scenes[index]!;
+    const local = frame - scene.first;
+    const t = local / doc.fps;
     let effects: Effects;
     let source = composed;
     shot.spare.push(...shot.images.values());
@@ -562,18 +340,17 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
       renderer.setClearColor(0x000000, 0);
       renderer.clear();
       // A shutter never stays open across a cut: the first frame of a scene shows nothing of the scene before it.
-      const scene = doc.scenes[sceneAt(doc, t)]!;
-      const earliest = scene.transition ? -t : scene.start - t;
+      const earliest = scene.transition ? -Infinity : -t;
       for (let i = 0; i < options.motionBlur; i++) {
         const offset = Math.max(earliest, ((i + 0.5) / options.motionBlur - 0.5) * SHUTTER / doc.fps);
-        const sample = composite(t + offset, composed, hidden, offset);
+        const sample = composite(index, t + offset, composed, hidden, offset);
         if (i === Math.floor(options.motionBlur / 2)) effects = sample; // grade and bloom follow the frame's own time
         add.uniforms.uMap!.value = composed.texture;
         add.uniforms.uOpacity!.value = 1 / options.motionBlur;
         draw(add, accumulated);
       }
       source = accumulated;
-    } else effects = composite(t, composed, hidden, 0);
+    } else effects = composite(index, t, composed, hidden, 0);
 
     const amount = effects!.bloom ?? 0;
     if (amount > 0) {
@@ -595,7 +372,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     u.uBloom1!.value = bloom[0]![0].texture;
     u.uBloom2!.value = bloom[1]![0].texture;
     u.uBloom3!.value = bloom[2]![0].texture;
-    u.uSeed!.value = ((frame * 0.6180339887) % 1) * 100; // never repeats within a video
+    u.uSeed!.value = ((local * 0.6180339887 + (seedOf(scene.id) % 9973) / 9973) % 1) * 100; // never repeats within a scene
     for (const k of EFFECTS) u[`u${k[0]!.toUpperCase()}${k.slice(1)}`]!.value = effects![k] ?? 0;
     draw(post, final);
   }
@@ -608,189 +385,71 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     draw(copy, null);
   }
 
-  // ---- encoding ----
-  const config = encoderConfig(width, height, doc.fps, options.bitrate);
-  let chunks: Uint8Array[] = [];
-  let pending = 0;
-  let part = 0;
-  let uploads: Promise<void> = Promise.resolve();
-  let colorSpace: VideoColorSpaceInit | null = null;
-  let failure: Error | null = null;
-
-  const encoderSupport = () => probeEncoder(config);
-
-  // Frames reach the encoder as I420 that the GPU has already converted to BT.709 limited range, so every encoder,
-  // hardware or software, on every platform, writes the same, correctly tagged colours (see shaders.yuvFragment).
-  const yuvColumns = Math.ceil(width / 4);
-  const yuvTarget = new THREE.WebGLRenderTarget(yuvColumns, height * 2, {
-    type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
-  });
-  const yuv = material(glsl.yuvFragment, { uMap: null, uSize: new THREE.Vector2(width, height) });
-  const yuvBytes = new Uint8Array(yuvColumns * 4 * height * 2);
-  const stride = yuvColumns * 4;
-  const yuvLayout: PlaneLayout[] = [
-    { offset: 0, stride },
-    { offset: height * stride, stride },
-    { offset: height * 1.5 * stride, stride },
-  ];
-  /** The finished frame as I420 in `yuvBytes` (rows padded to `stride`), converted on the GPU. */
-  function readI420() {
-    yuv.uniforms.uMap!.value = final.texture;
-    draw(yuv, yuvTarget);
-    renderer.readRenderTargetPixels(yuvTarget, 0, 0, yuvColumns, height * 2, yuvBytes);
-  }
-  /** The same, packed without padding as FFmpeg's yuv420p expects: Y, then U, then V. */
-  const packed = new Uint8Array(width * height * 1.5);
-  function packedI420() {
-    readI420();
-    const half = width / 2;
-    if (stride === width) packed.set(yuvBytes.subarray(0, width * height), 0);
-    else for (let y = 0; y < height; y++) packed.set(yuvBytes.subarray(y * stride, y * stride + width), y * width);
-    for (const [plane, from] of [[0, height * stride], [1, height * 1.5 * stride]] as const) {
-      const to = width * height + plane * half * (height / 2);
-      for (let y = 0; y < height / 2; y++) packed.set(yuvBytes.subarray(from + y * stride, from + y * stride + half), to + y * half);
-    }
-    return packed;
-  }
-  const BT709: VideoColorSpaceInit = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false };
-
-  function i420Frame(timestamp: number, duration: number) {
-    readI420();
-    return new VideoFrame(yuvBytes, { format: 'I420', codedWidth: width, codedHeight: height, timestamp, duration, layout: yuvLayout, colorSpace: BT709 });
-  }
-
-  /** Encodes frames [from, to) with the GPU and uploads the H.264 stream. */
-  let encoder: VideoEncoder | null = null;
-  let count = 0;
-  /** Sends what has been encoded so far; the server appends, so memory stays small however long the scene. */
-  function upload(name: string, last: boolean) {
-    const body = new Blob(chunks as BlobPart[]);
-    chunks = [];
-    pending = 0;
-    const index = part++;
-    uploads = uploads.then(async () => {
-      const response = await fetch(`/segment/${name}?part=${index}&last=${last ? 1 : 0}`, { method: 'POST', body, headers: { 'x-kl-token': options.token } });
-      if (!response.ok) throw new Error(`Saving the video failed (${response.status}).`);
-    });
-    return uploads;
-  }
-
-  let segmentName = '';
-  async function startSegment(mode: 'hardware' | 'software', name: string, bitrate: number | null = null) {
-    chunks = [];
-    pending = 0;
-    part = 0;
-    uploads = Promise.resolve();
-    failure = null;
-    segmentName = name;
-    count = 0;
-    encoder = new VideoEncoder({
-      output: (chunk, meta) => {
-        const data = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(data);
-        chunks.push(data);
-        pending += data.length;
-        if (pending >= 4 * 1024 * 1024) void upload(segmentName, false).catch((error) => { failure = error; });
-        if (meta?.decoderConfig?.colorSpace) colorSpace = meta.decoderConfig.colorSpace;
-      },
-      error: (error) => { failure = error; },
-    });
-    encoder.configure({ ...encoderConfig(width, height, doc.fps, bitrate ?? options.bitrate), hardwareAcceleration: mode === 'hardware' ? 'prefer-hardware' : 'prefer-software' });
-  }
-
-  async function encodeFrame(frame: number) {
-    renderFinal(frame);
-    const image = i420Frame(Math.round((count * 1e6) / doc.fps), Math.round(1e6 / doc.fps));
-    encoder!.encode(image, { keyFrame: count % Math.round(doc.fps * 2) === 0 });
-    image.close();
-    count++;
-    while (encoder!.encodeQueueSize > 4) await new Promise((done) => encoder!.addEventListener('dequeue', done, { once: true }));
-    if (failure) throw failure;
-  }
-
-  async function finishSegment() {
-    await encoder!.flush();
-    encoder!.close();
-    await uploads;
-    if (failure) throw failure;
-    await upload(segmentName, true);
-    return colorSpace;
-  }
-
-  /** Stops a segment that failed part-way, so the next one starts from a clean encoder. */
-  function abortSegment() {
-    try { if (encoder && encoder.state !== 'closed') encoder.close(); } catch { /* already closed */ }
-    chunks = [];
-    pending = 0;
-  }
+  const encoding = createEncoding({ renderer, doc, width, height, token: options.token, bitrate: options.bitrate, final, pass: draw, material }, renderFinal);
 
   const setLive = (items: { plane: string; url: string }[]) =>
-    Promise.all(items.map((i) => setTexture(i.plane, i.url, false))).then(() => undefined);
+    Promise.all(items.map((i) => planes.setPhoto(i.plane, i.url, false))).then(() => undefined);
 
-  /** Takes this frame's live photographs or draws its live planes, then encodes it: one call from the engine. */
-  async function encodeWith(items: { plane: string; url: string }[], frame: number, shots?: LiveFrame) {
-    const drawn = shots ? await drawLive(shots.shots, shots.fresh) : 0;
-    await setLive(items);
-    await encodeFrame(frame);
+  /** Takes a frame's live photographs, or draws its live elements; returns how many were drawn. */
+  async function setMoment(items: { plane: string; url: string }[], shots?: LiveFrame) {
+    const drawn = shots ? await live.draw(shots) : 0;
+    if (items.length) await setLive(items);
     return drawn;
   }
 
-  async function encodeRange(from: number, to: number) {
-    for (let f = from; f < to; f++) await encodeFrame(f);
+  /** Encodes frames [from, to) with the browser's encoder. `shots` holds each frame's live elements, `items` its photographs. */
+  async function encodeRange(from: number, to: number, items: { plane: string; url: string }[][] = [], shots: LiveFrame[] = []) {
+    let drawn = 0;
+    for (let f = from; f < to; f++) {
+      drawn += await setMoment(items[f - from] ?? [], shots[f - from]);
+      await encoding.encodeFrame(f);
+    }
+    return drawn;
   }
 
-  /** When FFmpeg encodes: send raw RGBA (bottom row first; straight alpha when transparent). */
-  const pixels = new Uint8Array(width * height * 4);
-  let sending: Promise<unknown> = Promise.resolve();
-  // Frames go over a WebSocket to this page's own server (see engine/uplink.ts); HTTP is the fallback.
-  let uplink: Promise<WebSocket | null> | null = null;
-  const replies: ((text: string) => void)[] = [];
-  const openUplink = () => (uplink ??= new Promise<WebSocket | null>((resolve) => {
-    let socket: WebSocket;
-    try { socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/uplink`, [`kinelume.${options.token}`]); } catch { resolve(null); return; }
-    socket.binaryType = 'arraybuffer';
-    socket.onopen = () => resolve(socket);
-    socket.onerror = () => resolve(null);
-    socket.onclose = () => { uplink = null; for (const reply of replies.splice(0)) reply('error: the uplink closed'); };
-    socket.onmessage = (event) => replies.shift()?.(String(event.data));
-  }));
-  async function postRaw(name: string, body: Blob) {
-    const socket = await openUplink();
-    if (socket && socket.readyState === WebSocket.OPEN) {
-      const label = new TextEncoder().encode(name);
-      const reply = new Promise<string>((done) => replies.push(done));
-      socket.send(new Blob([new Uint8Array([label.length]), label, body]));
-      const text = await reply;
-      if (text !== 'ok') throw new Error(`Sending a frame to FFmpeg failed (${text}).`);
-      return;
+  /** The same, sending raw frames to FFmpeg. */
+  async function sendRange(segment: string, format: 'rgba' | 'i420', from: number, to: number, items: { plane: string; url: string }[][] = [], shots: LiveFrame[] = []) {
+    let drawn = 0;
+    for (let f = from; f < to; f++) {
+      drawn += await setMoment(items[f - from] ?? [], shots[f - from]);
+      await encoding.sendRaw(segment, f, format);
     }
-    const response = await fetch(`/raw/${name}`, { method: 'POST', body, headers: { 'x-kl-token': options.token } });
-    if (!response.ok) throw new Error(`Sending a frame to FFmpeg failed (${response.status}).`);
+    return drawn;
   }
+
+  const take = createClerks();
+  /** Photographs on their way to the cache, and those a scene that is loaded next need not fetch. */
+  const saving = new Set<Promise<void>>();
+  const inHand = new Set<string>();
   /**
-   * Returns once the frame is on its way, so the next one is drawn while this one travels. One frame travels at a
-   * time, which keeps them in order; a failure is thrown by the next frame or by flushRaw.
+   * Photographs still elements of a scene here instead of through a screenshot. They are ready to draw when this
+   * returns; their files reach the engine's cache a little later (see `saved`).
    */
-  async function sendRaw(name: string, frame: number, items: { plane: string; url: string }[] = [], shots?: LiveFrame, format: 'rgba' | 'i420' = 'rgba') {
-    const drawn = shots ? await drawLive(shots.shots, shots.fresh) : 0;
-    await setLive(items);
-    renderFinal(frame);
-    let body: Blob;
-    if (format === 'i420') body = new Blob([packedI420()]);
-    else {
-      renderer.readRenderTargetPixels(final, 0, 0, width, height, pixels);
-      body = new Blob([pixels]);
+  async function photograph(sceneIndex: number, items: { plane: string; key: string }[]) {
+    const ready: Promise<void>[] = [];
+    const files: Promise<void>[] = [];
+    for (const { plane, key } of items) {
+      const { shown, saved } = take(await live.photograph(plane, sceneIndex, 0, false));
+      const file = saved.then((png) => encoding.post('photo', key, png));
+      file.catch(() => { /* reported by `saved` */ });
+      files.push(file);
+      saving.add(file);
+      void file.then(() => saving.delete(file), () => {});
+      const show = shown.then((image) => { planes.show(plane, image, planes.rects.get(plane)!, true); inHand.add(plane); });
+      show.catch(() => { /* thrown below */ });
+      ready.push(show);
+      // A few pictures ahead of the threads is enough; more would only fill memory.
+      if (files.length >= 12) await files[files.length - 12];
     }
-    await sending;
-    sending = postRaw(name, body);
-    sending.catch(() => { /* thrown where it is awaited */ });
-    return drawn;
+    await Promise.all(ready);
   }
-  /** Waits for the last frame to arrive, and leaves the line clear for the next segment even after a failure. */
-  async function flushRaw() {
-    const last = sending;
-    sending = Promise.resolve();
-    await last;
+  /** Resolves once every photograph taken so far is in the cache. */
+  const saved = () => Promise.all(saving).then(() => undefined);
+
+  /** Shows an element without its letters until `putBack` (see `Session.drawWithoutText`). */
+  let putBack: (() => void) | null = null;
+  async function knockOut(plane: string, sceneIndex: number, t: number) {
+    putBack = planes.lend(plane, await live.photograph(plane, sceneIndex, t, true));
   }
 
   /** Mean and spread of luminance in a rectangle of the composition, for checks. */
@@ -835,16 +494,27 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     return { mean, deviation: Math.sqrt(Math.max(0, squares / n - mean * mean)), p10: percentile(0.1), p90: percentile(0.9) };
   }
 
+  const sheet = createSheet(canvas);
   const gl = renderer.getContext();
   const info = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
 
   return {
-    width, height, gpu, transparent, setTexture, prefetch, encodeWith, prepare, renderFrame, measure, encoderSupport,
+    width, height, gpu, transparent, renderFrame, measure, loadScene, unloadScene, encodeRange, sendRange, photograph, knockOut,
+    saved, putBack: () => { putBack?.(); putBack = null; },
+    setPhotos: (items: { plane: string; url: string }[]) => Promise.all(items.map((i) => planes.setPhoto(i.plane, i.url))).then(() => undefined),
+    prefetch: planes.prefetch, openLive: live.open, drawLive: live.draw,
+    startSegment: encoding.startSegment, finishSegment: encoding.finishSegment, abortSegment: encoding.abortSegment, flushRaw: encoding.flushRaw,
     /** GPU problems since the last call. */
     errors: () => errors.splice(0),
-    startSegment, encodeFrame, encodeRange, finishSegment, abortSegment, sendRaw, flushRaw, openLive, drawLive,
-    png: () => canvas.toDataURL('image/png'),
+    tile: sheet.tile, sheet: sheet.picture,
+    models: (index: number) => doc.scenes[index]!.layers.flatMap((layer) => worlds.get(layer)?.models() ?? []),
+    /** The canvas as an image file, in base64. */
+    picture: async (type: 'image/png' | 'image/jpeg' | 'image/webp' = 'image/png', quality = 0.9) => {
+      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, type, quality));
+      if (!blob) throw new Error('The frame could not be saved as an image.');
+      return base64(blob);
+    },
   };
 }
 
@@ -852,6 +522,11 @@ export type Compositor = Awaited<ReturnType<typeof setup>>;
 
 (window as any).__setup = async (doc: VideoDoc, options: CompositorOptions) => {
   (window as any).__comp = await setup(doc, options);
+};
+/** Builds a model on its own: what it is made of, and its GLB file when asked for. */
+(window as any).__inspectModel = async (src: string, props: unknown, glb: boolean) => {
+  const { report, file } = await inspectModel(src, props);
+  return { report, glb: glb ? await base64(file()) : null };
 };
 // The browser's first encoder query takes about a second (the media stack starts up); later ones are instant. Start it
 // as soon as this page loads, while the stage page is still laying the video out.

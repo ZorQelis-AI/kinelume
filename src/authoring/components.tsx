@@ -3,7 +3,7 @@ import {
   Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore,
   type CSSProperties, type ElementType, type ReactNode, type Ref,
 } from 'react';
-import type { AudioSpec, Effects, MotionSpec, MusicStyle, PresetName, SceneDoc, SfxName, TransitionName } from '../shared/types';
+import type { AudioSpec, Effects, MotionSpec, MusicStyle, PresetName, SceneDoc, SfxName, TransitionName, TransitionSpec } from '../shared/types';
 import { SceneContext, StaggerContext, liveClock, seekers, useVideo } from './context';
 
 const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
@@ -18,12 +18,12 @@ export const asset = (path: string) => {
 export function Scene({ id, duration, transition, effects, camera, children }: {
   id: string;
   duration: number;
-  transition?: TransitionName | { type: TransitionName; duration: number };
+  transition?: TransitionName | (Omit<TransitionSpec, 'duration'> & { duration?: number });
   effects?: Effects;
   camera?: SceneDoc['camera'];
   children?: ReactNode;
 }) {
-  const move = typeof transition === 'string' ? { type: transition, duration: 0.6 } : transition ?? null;
+  const move = typeof transition === 'string' ? { type: transition, duration: 0.6 } : transition ? { duration: 0.6, ...transition } : null;
   const spec = { id, duration, transition: move, effects: effects ?? {}, camera: camera ?? {} };
   return (
     <SceneContext.Provider value={{ id, duration }}>
@@ -42,14 +42,13 @@ export function Layer({ id, texture, size, className, style, children }: {
   style?: CSSProperties;
   children?: ReactNode;
 }) {
-  const auto = useId();
   const box = texture && size ? { width: size[0], height: size[1], ...style } : style;
   return (
     <div
       className={cls('kl-layer', texture && 'kl-texture', className)}
       style={box}
       data-kl="layer"
-      data-kl-spec={JSON.stringify({ id: id ?? auto, texture: !!texture })}
+      data-kl-spec={JSON.stringify({ id, texture: !!texture })}
     >
       {children}
     </div>
@@ -70,9 +69,8 @@ function useStagger() {
   return group ? { at: group.at, stagger: { group: group.id, step: group.step } } : null;
 }
 
-/** An element that moves as one piece. It is photographed once and animated on the GPU. */
+/** An element that moves as one piece. It is photographed once and animated on the GPU. The stage names it if you do not. */
 export function Motion({ as: Tag = 'div', className, style, children, elementRef, ...spec }: MotionProps) {
-  const auto = useId();
   const stagger = useStagger();
   const merged: MotionSpec = stagger
     ? { ...spec, at: spec.at ?? stagger.at, stagger: spec.stagger ?? stagger.stagger }
@@ -83,7 +81,7 @@ export function Motion({ as: Tag = 'div', className, style, children, elementRef
       className={className}
       style={style}
       data-kl="plane"
-      data-kl-id={spec.id ?? auto}
+      data-kl-id={spec.id}
       data-kl-spec={JSON.stringify(merged)}
     >
       {/* Children of a staggered element do not take their own stagger slots. */}
@@ -198,14 +196,18 @@ export function HtmlClip({ src, timelineAt = 0, style, ...motion }: MotionProps 
 }
 
 /** Footage. It is seeked to the exact time of every frame, so playback is frame-accurate. */
-export function Video({ src, from = 0, loop = false, timelineAt = 0, style, className, ...motion }: MotionProps & {
+export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, style, className, ...motion }: MotionProps & {
   src: string;
   /** Where in the file to start, in seconds. */
   from?: number;
   loop?: boolean;
   /** When it starts playing, in seconds from the start of the scene. */
   timelineAt?: number;
+  /** Plays the file's own sound: its gain, or `true` for 1. It is heard until the scene, or the element's `until`, is over. */
+  sound?: number | boolean;
 }) {
+  const scene = useContext(SceneContext);
+  const end = Math.min(scene?.duration ?? Infinity, motion.until ?? Infinity);
   return (
     <Motion {...motion} live style={style} className={className}>
       <video
@@ -213,6 +215,7 @@ export function Video({ src, from = 0, loop = false, timelineAt = 0, style, clas
         data-kl-from={from} data-kl-at={timelineAt} data-kl-loop={loop ? '1' : '0'}
         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       />
+      {sound ? <AudioMarker type="sfx" src={src} at={timelineAt} from={from} loop={loop} gain={Number(sound)} fadeIn={0.02} fadeOut={0.05} duration={Number.isFinite(end) ? Math.max(0, end - timelineAt) : undefined} /> : null}
     </Motion>
   );
 }
@@ -249,17 +252,29 @@ function AudioMarker(spec: Omit<AudioSpec, 'scene'>) {
   return <span hidden data-kl="audio" data-kl-spec={JSON.stringify({ ...spec, scene: scene?.id ?? null })} />;
 }
 
-export const Sfx = ({ sound, src, at = 0, gain = 1 }: { sound?: SfxName; src?: string; at?: number | string; gain?: number }) =>
-  <AudioMarker type="sfx" sound={sound} src={src} at={at} gain={gain} />;
+interface FileSound {
+  src?: string;
+  /** For files: where in the file to start, in seconds. */
+  from?: number;
+  /** Seconds to play. */
+  duration?: number;
+  /** Repeats the file until its duration, its scene or the video is over. */
+  loop?: boolean;
+  /** Seconds of fading at the start and at the end. */
+  fadeIn?: number;
+  fadeOut?: number;
+  at?: number | string;
+  gain?: number;
+}
 
-export const Music = ({ style = 'ambient', arc, src, at = 0, gain = 0.5 }: {
+export const Sfx = ({ at = 0, gain = 1, ...sound }: { sound?: SfxName } & FileSound) => <AudioMarker type="sfx" at={at} gain={gain} {...sound} />;
+
+/** Generated music in a `style`, or your own file. It ends with its scene (or the video) and fades by itself. */
+export const Music = ({ style = 'ambient', arc, src, at = 0, gain = 0.5, ...file }: {
   style?: MusicStyle;
   /** How intense the music is over its length, as [position 0–1, energy 0–1] pairs (for `cinematic`). */
   arc?: [number, number][];
-  src?: string;
-  at?: number | string;
-  gain?: number;
-}) => <AudioMarker type="music" style={src ? undefined : style} arc={src ? undefined : arc} src={src} at={at} gain={gain} />;
+} & FileSound) => <AudioMarker type="music" style={src ? undefined : style} arc={src ? undefined : arc} src={src} at={at} gain={gain} {...file} />;
 
-export const Voice = ({ src, at = 0, gain = 1 }: { src: string; at?: number | string; gain?: number }) =>
-  <AudioMarker type="voice" src={src} at={at} gain={gain} />;
+/** A recording of someone speaking. Music plays quieter under it. */
+export const Voice = ({ at = 0, gain = 1, ...file }: FileSound & { src: string }) => <AudioMarker type="voice" at={at} gain={gain} {...file} />;

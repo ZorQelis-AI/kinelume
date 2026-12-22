@@ -3,8 +3,11 @@
 // build, runs the TypeScript sources instead, so a developer never runs stale code. An installed package always
 // runs dist/: installers do not keep file times in order.
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import * as nodeModule from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+nodeModule.enableCompileCache?.(); // Node keeps the compiled code: the next start is shorter
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const built = join(root, 'dist', 'cli.mjs');

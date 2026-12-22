@@ -87,8 +87,9 @@ test('a damaged cache file is photographed again instead of trusted', { timeout:
   for (const f of files) truncateSync(join(planes, f), 20);
   const s = await Session.open(entry);
   try {
+    const again = await s.png(5);
     assert.ok(s.stats.bakedPlanes > 0, 'truncated photographs must be rebuilt');
-    assert.ok(first.equals(await s.png(5)));
+    assert.ok(first.equals(again));
   } finally {
     await s.close();
   }
