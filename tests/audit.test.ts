@@ -1,12 +1,13 @@
 // Regression tests for the defects found in the audit. These need no browser.
 import type { RawDocument } from '../src/shared/types';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { defineTheme, themes } from '../src/authoring/theme';
+import { publish } from '../src/engine/fsutil';
 import { contained, inside, serve } from '../src/engine/server';
 import { parseCue, resolveDocument, ValidationError } from '../src/shared/timeline';
 
@@ -98,3 +99,16 @@ test('path containment refuses escapes, including through links', async () => {
   } catch { /* links need extra rights on some systems */ }
 });
 
+test('a finished cache file is not replaced by the same bytes, which another program may be opening; other bytes replace it', async () => {
+  const final = join(folder, 'mix.m4a'), ours = `${final}.part`;
+  const bytes = Buffer.alloc(3_000_000, 'kinelume');
+  const damaged = Buffer.from(bytes);
+  damaged[damaged.length - 1]! ^= 1;
+  const publishing = async (data: Buffer) => { writeFileSync(ours, data); await publish(ours, final); assert.ok(!existsSync(ours), 'nothing is left behind'); return statSync(final, { bigint: true }).ino; };
+  const first = await publishing(damaged);
+  const repaired = await publishing(bytes);
+  assert.notEqual(repaired, first, 'a file of the same length with one other byte is replaced');
+  assert.ok(readFileSync(final).equals(bytes));
+  assert.equal(await publishing(bytes), repaired, 'the same bytes leave the file alone');
+  assert.notEqual(await publishing(bytes.subarray(1)), repaired, 'a file of another length is replaced');
+});

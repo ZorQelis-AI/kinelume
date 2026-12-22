@@ -76,6 +76,7 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - **`look.ink`** draws a pen line round solid things and along their edges; it swells and thins, and blurs with the lens. **`look.paint`** lays a 3D scene down in brush strokes that follow its shapes. **`look.wash`** lets the painting arrive on the paper. All three can be animated, and a world can return them from `look(t)`.
 - **`films/last-letter`**, a 55-second animated short made with them: a character who walks on listed footfalls, reaches, mends himself and sits down; meadows, trees and four seasons.
 - Four sound effects: `step`, `creak`, `chirp` and `grass`.
+- Two renders of one project at the same time could fail on Windows with "Permission denied": the second replaced a finished cache file with the same bytes while the first was opening it. It is left alone now.
 - An SVG filter that makes its own picture (`feTurbulence`, `feFlood`, `feImage`) showed up in the photographs of elements in other scenes and layers.
 
 ### Files from anywhere
