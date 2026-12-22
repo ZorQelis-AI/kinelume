@@ -26,8 +26,9 @@ export class Filter {
     this.k = 1 / q;
     this.a = 1 / (1 + this.g * (this.g + this.k));
   }
-  run(x: number) {
-    const rest = x - this.two, v1 = this.a * (this.one + this.g * rest), v2 = this.two + this.g * v1;
+  run(input: number) {
+    // Never quite zero: numbers that fade away for ever become so small that a processor takes a hundred times as long.
+    const x = input + 1e-18, rest = x - this.two, v1 = this.a * (this.one + this.g * rest), v2 = this.two + this.g * v1;
     this.one = 2 * v1 - this.one; this.two = 2 * v2 - this.two;
     this.low = v2; this.band = v1 * this.k; this.high = x - this.k * v1 - v2;
     return v2;

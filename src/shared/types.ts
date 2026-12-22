@@ -41,6 +41,9 @@ export interface Effects {
   contrast?: number;
   saturation?: number;
   temperature?: number;
+  /** A colour look from a .cube file of the project (a "LUT"), and how much of it (default 1). */
+  lut?: string;
+  lutAmount?: number;
 }
 
 export interface Theme {
@@ -172,7 +175,12 @@ export interface PartMotion {
 
 export type ObjectSpec =
   | (Transform3D & { type: 'mesh'; geo: ShapeSpec; material: MaterialSpec; mesh?: string })
-  | (Transform3D & { type: 'gltf'; src: string; animation?: string })
+  | (Transform3D & {
+      type: 'gltf'; src: string; animation?: string;
+      /** Its longest side in scene units, and which point of it stands at its position. */
+      fit?: number; anchor?: 'floor' | 'center';
+      parts?: Record<string, PartMotion>; materials?: Record<string, MaterialSpec>;
+    })
   | (Transform3D & { type: 'group'; children: ObjectSpec[] })
   | (Transform3D & {
       type: 'instances'; geo: ShapeSpec; material: MaterialSpec; mesh?: string;
@@ -226,9 +234,21 @@ export interface CameraSpec {
   aperture: number;
 }
 
+/** A panorama that lights a scene and is mirrored in it. */
+export interface EnvironmentSpec {
+  /** A .hdr, .exr or ordinary picture of the project, twice as wide as high. */
+  src: string;
+  intensity?: number;
+  /** Turns it, in degrees. */
+  rotate?: number;
+  /** Shows it behind the scene too; a number blurs it (0 to 1). */
+  show?: boolean | number;
+}
+
 export interface Scene3DSpec {
   camera: CameraSpec;
   lighting: LightingName;
+  environment?: EnvironmentSpec | null;
   ground: number | null;
   samples: number;
   at: number;

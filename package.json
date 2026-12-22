@@ -75,7 +75,7 @@
     "prepack": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:unit": "node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/skill.test.ts"
+    "test:unit": "node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/skill.test.ts tests/kiln.test.ts tests/sound.test.ts"
   },
   "peerDependencies": {
     "gsap": "^3.12.0"

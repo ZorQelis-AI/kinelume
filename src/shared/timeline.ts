@@ -385,6 +385,9 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
   const audio = [...raw.audio, ...raw.scenes.flatMap((s) => s.audio)].map((a) => ({
     ...a,
     gain: Number.isFinite(a.gain) ? Math.max(0, Math.min(4, a.gain)) : 1,
+    ...(a.pan === undefined ? {} : { pan: Number.isFinite(a.pan) ? Math.max(-1, Math.min(1, a.pan)) : 0 }),
+    ...(a.pitch === undefined ? {} : { pitch: Number.isFinite(a.pitch) ? Math.max(-48, Math.min(48, a.pitch)) : 0 }),
+    ...(a.volume === undefined ? {} : { volume: a.volume.filter((p) => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1])) }),
   }));
   return {
     doc: { width: raw.width, height: raw.height, fps, duration: total, theme, scenes, audio, cues },

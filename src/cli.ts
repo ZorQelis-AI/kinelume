@@ -2,12 +2,13 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { cp, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { runChecks } from './checks/checks';
+import { checksBeforeRender, runChecks } from './checks/checks';
 import { FRAMEWORK } from './engine/bundle';
 import { viewModel } from './engine/modelview';
 import { packageDir } from './engine/paths';
 import { startPreview } from './engine/preview';
 import { CODECS, FORMATS, OutputError, planOutput, type OutputRequest } from './engine/output';
+import { addAsset, type Added } from './engine/assets';
 import { Session, SessionError, validateProps, type SessionOptions } from './engine/session';
 import type { Props } from './index';
 import { momentOf } from './shared/timeline';
@@ -28,6 +29,8 @@ const HELP = `KineLume
                  [--props '{"name":"Ada"}' | --props props.json] [--batch rows.json -o "out/{name}.mp4"]
   kinelume preview <video.tsx> [--port 0] [--props '{...}']
                  play it with sound in the browser; follows edits, lists problems and cues
+  kinelume add <video.tsx> <file...>     copy sounds, footage, pictures, 3D models, fonts and looks into a project,
+                 with what they are and the line that uses them
   kinelume clean <video.tsx>             delete the cache of a project
   kinelume mcp                           serve info, check, still, render and props validation to an agent (MCP, stdio)
 
@@ -197,7 +200,7 @@ async function init(folder: string) {
     '// Lets TypeScript accept the files a KineLume project imports.',
     "declare module '*.css';",
     ...['srt', 'vtt', 'glsl'].map((x) => `declare module '*.${x}' { const text: string; export default text; }`),
-    ...['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'woff', 'woff2', 'mp4', 'webm'].map((x) => `declare module '*.${x}' { const url: string; export default url; }`),
+    ...['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'avif', 'woff', 'woff2', 'ttf', 'otf', 'mp4', 'm4v', 'mov', 'webm', 'mkv', 'wav', 'mp3', 'ogg', 'opus', 'flac', 'm4a', 'aac', 'aif', 'aiff', 'glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'usdz', 'hdr', 'exr', 'cube'].map((x) => `declare module '*.${x}' { const url: string; export default url; }`),
     '',
   ].join('\n'));
   // The project's root for imports (see projectRoot), and its scripts.
@@ -309,7 +312,7 @@ async function batch(file: string, request: OutputRequest, options: SessionOptio
         if (session) await session.reload(sets[i]);
         else session = await Session.open(target!, { ...options, log, gl, props: sets[i], transparent: request.transparent });
         loaded = true;
-        const blocking = values['no-check'] ? session.findings.filter((f) => f.level === 'error') : (await runChecks(session)).filter((f) => f.level === 'error');
+        const blocking = values['no-check'] ? session.findings.filter((f) => f.level === 'error') : (await checksBeforeRender(session)).filter((f) => f.level === 'error');
         if (blocking.length && !values.force) throw new SessionError(blocking, 'Fix these errors, or pass --force to render anyway.');
         await session.render(outs[i]!, request);
         results.push({ index: i + 1, out: outs[i]!, ok: true, seconds: (performance.now() - started) / 1000 });
@@ -335,6 +338,19 @@ function finishBatch(results: RowResult[]) {
   if (failed) process.exitCode = 1;
 }
 
+/** Copies files into the project and prints what they are and how to use them. */
+async function add(entry: string, files: string[]) {
+  if (!files.length) throw new UsageError('kinelume add needs the files to bring in: kinelume add <video.tsx> <file...>.');
+  const added: Added[] = [], failed: string[] = [];
+  for (const file of files) try {
+    const one = await addAsset(dirname(entry), /^[a-z]{2,}:\/\//i.test(file) ? file : resolve(file));
+    added.push(one);
+    log(`${one.path}\n  ${one.kind}: ${one.about}\n  ${one.use}`);
+  } catch (error) { failed.push((error as Error).message); if (!values.json) console.error((error as Error).message); }
+  if (values.json) console.log(JSON.stringify({ ok: !failed.length, added, failed }, null, 2));
+  if (failed.length) process.exitCode = 1;
+}
+
 async function main() {
   const parsed = parse();
   values = parsed.values;
@@ -342,12 +358,13 @@ async function main() {
   if (values.version) return console.log(JSON.parse(readFileSync(join(FRAMEWORK, 'package.json'), 'utf8')).version);
   if (values.help || !command) return console.log(HELP);
   if (command === 'mcp') return (await import('./mcp')).serveMcp();
-  const commands = ['init', 'preview', 'clean', 'check', 'still', 'sheet', 'model', 'info', 'render', 'mcp'];
+  const commands = ['init', 'preview', 'clean', 'check', 'still', 'sheet', 'model', 'info', 'render', 'add', 'mcp'];
   if (!commands.includes(command)) throw new UsageError(`Unknown command "${command}". Commands: ${commands.join(', ')}.`);
   if (!target) throw new UsageError(`kinelume ${command} needs a ${command === 'init' ? 'folder' : command === 'model' ? 'model file' : 'video file or folder'}.`);
   if (command === 'init') return init(target);
   if (command === 'model') return showModel(target);
   target = resolveTarget(target);
+  if (command === 'add') return add(target, parsed.positionals.slice(2));
 
   const scale = values.scale === undefined ? values.draft ? 0.5 : 1 : Number(values.scale);
   if (!(scale >= 0.1 && scale <= 8)) throw new UsageError(`--scale must be from 0.1 to 8 (2 renders a 1080p video in 4K), not "${values.scale}".`);
@@ -422,7 +439,7 @@ async function main() {
         const started = performance.now();
         // Errors from the document and from the rendered frames (contrast, clipping) stop a render.
         // `--no-check` skips the (slower) rendered checks, for when `check` has just been run; load-time errors still stop it.
-        const blocking = values['no-check'] ? session.findings.filter((f) => f.level === 'error') : (await runChecks(session)).filter((f) => f.level === 'error');
+        const blocking = values['no-check'] ? session.findings.filter((f) => f.level === 'error') : (await checksBeforeRender(session)).filter((f) => f.level === 'error');
         if (blocking.length && !values.force) throw new SessionError(blocking, 'Fix these errors, or pass --force to render anyway.');
         // A progress line on a terminal; nothing in JSON mode or when output is piped.
         const progress = !values.json && process.stderr.isTTY;

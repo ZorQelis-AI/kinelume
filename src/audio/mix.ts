@@ -13,7 +13,7 @@ import { EFFECTS, type EffectInfo } from '../score/effects';
 import { compose } from '../score/styles';
 import { RATE, type Stereo } from './dsp';
 import { effect } from './effects';
-import { perform, resampled } from './perform';
+import { perform, resampled, type Helpers } from './perform';
 
 const run = promisify(execFile);
 
@@ -32,13 +32,19 @@ export function audioStart(doc: VideoDoc, spec: AudioSpec): number | null {
 /** Media that may be read as sound. A playlist or concat list is refused: it could point FFmpeg anywhere. */
 const SOUND_FILES = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|aif|aiff|caf|mp4|m4v|mov|webm|mkv)$/i;
 
-/** Reads a sound file as 48 kHz stereo: `seconds` of it, starting `from` seconds in. */
-async function decode(roots: SoundRoots, source: string, from: number, seconds: number): Promise<Stereo> {
+/** Where a sound file is on disk, if it may be read. */
+async function located(roots: SoundRoots, source: string): Promise<string> {
   const { root, path: relativePath } = mediaFile(source);
   if (!SOUND_FILES.test(relativePath)) throw new Error(`Sound file "${source}" is not a supported audio or video file (wav, mp3, ogg, opus, flac, m4a, aac, aiff, mp4, mov, webm, mkv).`);
   // Follows links too, so a symlink inside the project cannot lead to a file elsewhere.
   const folder = roots[root], path = folder ? await contained(folder, relativePath) : null;
   if (!path) throw new Error(`Sound file "${source}" was not found inside the project folder.`);
+  return path;
+}
+
+/** Reads a sound file as 48 kHz stereo: `seconds` of it, starting `from` seconds in. */
+async function decode(roots: SoundRoots, source: string, from: number, seconds: number): Promise<Stereo> {
+  const path = await located(roots, source);
   // Only what can be heard is decoded: an hour-long recording costs a 30-second video 30 seconds.
   const wanted = Math.ceil(seconds * RATE);
   const left = new Float32Array(wanted);
@@ -170,10 +176,10 @@ export async function normalise(input: string, output: string): Promise<{ before
 const seedOf = ({ name, colors, sound }: VideoDoc['theme']) => createHash('sha256').update(JSON.stringify([name, colors, sound])).digest().readUInt16LE(0);
 
 /** Music takes seconds to make, so it is kept on disk under a hash of everything that shapes it. */
-async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, load: (src: string) => Promise<Stereo>, cache?: string): Promise<Stereo> {
+async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, load: (src: string) => Promise<Stereo>, cache?: string, helpers?: Helpers): Promise<Stereo> {
   const { bpm, root, tone } = doc.theme.sound;
   const score = spec.score ?? compose({ style: spec.style ?? 'ambient', seconds, tempo: bpm, key: root, tone, seed: spec.seed ?? seedOf(doc.theme), arc: spec.arc });
-  const make = () => perform(score, seconds, load);
+  const make = () => perform(score, seconds, load, helpers);
   // Recordings can change under the same name, so a score with some is always played anew.
   if (!cache || score.tracks.some((t) => t.sample)) return make();
   const key = createHash('sha256').update(JSON.stringify(['music3', score, seconds.toFixed(3)])).digest('hex').slice(0, 24);
@@ -193,13 +199,15 @@ async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, load
 }
 
 /** Mixes everything to a WAV file (or, with `out` null, only measures it). `peak` is before the limiter; 1 is full scale. */
-export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | null, cache?: string) {
+export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | null, cache?: string, helpers?: Helpers) {
   const length = Math.ceil(doc.duration * RATE);
   if (length * 4 > 0xfffffff0 - 44) throw new Error('The soundtrack is too long for a WAV file (over about 6 hours).');
   const bus = (): Stereo => [new Float32Array(length), new Float32Array(length)];
   const bed = bus();
   const voice = bus();
   const effects = bus();
+  // Files that cannot be used are reported at once, not after the music has been worked out.
+  for (const src of new Set(doc.audio.flatMap((a) => [...(a.src ? [a.src] : []), ...(a.score?.tracks.flatMap((t) => (t.sample ? [t.sample.src] : [])) ?? [])]))) await located(roots, src);
   // The same effect or file is often used many times over.
   const made = new Map<string, Promise<Stereo> | Stereo>();
   const once = (key: string, make: () => Promise<Stereo> | Stereo) => made.get(key) ?? (made.set(key, make()), made.get(key)!);
@@ -223,7 +231,7 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
       const file = await once(`${spec.src}|${from}|${wanted}`, () => decode(roots, spec.src!, from, wanted));
       clip = ratio === 1 ? [file[0].slice(), file[1].slice()] : resampled(file, ratio);
       if (spec.loop) clip = repeated(clip, Math.round(seconds * RATE));
-    } else if (spec.type === 'music') clip = await cachedMusic(spec, seconds, doc, sample, cache);
+    } else if (spec.type === 'music') clip = await cachedMusic(spec, seconds, doc, sample, cache, helpers);
     else {
       const name = spec.sound ?? 'click', info: EffectInfo = EFFECTS[name], take = spec.seed ?? takes.get(name) ?? 0;
       if (spec.seed === undefined) takes.set(name, (take + 1) % 6);

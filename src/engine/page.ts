@@ -43,6 +43,7 @@ export async function openPage(browser: Browser, url: string, { note, log }: Pag
     if (refused) note({ level: 'error', code: 'network', message: `Blocked a network request to ${refused[1]!.slice(0, 120)}`, fix: 'Put the file in the project folder; renders never use the network.' });
     else log(`browser: ${text}`);
   });
-  await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
+  // Not until everything is loaded: footage that is being converted would hold that up. Callers wait for what they need.
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   return page;
 }

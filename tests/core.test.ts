@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sfx, music } from '../src/audio/synth';
 import { audioStart } from '../src/audio/mix';
 import { buildMesh } from '../src/engine/model';
 import { shape } from '../src/authoring/three';
@@ -77,17 +76,6 @@ test('shapes from Kiln: plates with holes and bevels, gears, smooth profiles and
   assert.ok(vase.volume > 0.5 && vase.volume < 2, `vase ${vase.volume}`);
   const axle = await buildMesh(shape.gear(24, { bore: 0.2 }).union(shape.cylinder(0.1, 1).rotate(90, 0, 0)).spec);
   assert.ok(axle.volume > gear.volume, 'a boolean with a gear');
-});
-
-test('generated sound is audible and repeatable', () => {
-  for (const name of ['whoosh', 'impact', 'click', 'pop', 'riser', 'shimmer', 'tick'] as const) {
-    const a = sfx(name, 'soft');
-    assert.ok(a.some((v) => Math.abs(v) > 0.05), name);
-    assert.ok(a.every((v) => Math.abs(v) <= 1.2), name);
-    assert.deepEqual(a, sfx(name, 'soft'));
-  }
-  const [left] = music('drive', 2, themes.aurora.sound);
-  assert.ok(left.some((v) => Math.abs(v) > 0.1));
 });
 
 test('animations that cannot be evaluated are reported and replaced, wherever they are', () => {

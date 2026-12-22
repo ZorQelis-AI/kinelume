@@ -72,7 +72,7 @@ const piano: Voice = ({ hz, pitch, seconds, velocity, rng, set }) => {
 
 const BODY: [hz: number, level: number, q: number][] = [[104, 0.9, 5], [205, 1, 7], [285, 0.5, 9], [410, 0.6, 9], [620, 0.35, 8]];
 const string: Voice = ({ hz, seconds, velocity, rng, set }) => {
-  const damp = set('damp'), long = set('decay') * Math.min(2.2, (220 / hz) ** 0.45), out = silence(room(Math.min(seconds + damp * 5, long * 1.6)));
+  const damp = set('damp'), long = set('decay') * Math.min(2.2, (220 / hz) ** 0.45), out = silence(room(Math.min(seconds + damp * 5, long * 1.05)));
   const soft = 0.12 + 0.55 * (1 - set('bright')) * (1.15 - 0.5 * velocity);
   for (const side of [0, 1] as const) {
     const channel = out[side], period = RATE / (hz * (side ? 1.0004 : 0.9996)), whole = Math.max(2, Math.floor(period - soft - 0.1)), part = period - soft - whole, all = (1 - part) / (1 + part);
@@ -123,7 +123,7 @@ const PARTIALS: Partial<Record<InstrumentName, { list: [number, number, number][
 };
 const struck: Voice = ({ hz, pitch, seconds, velocity, rng, set, settings }) => {
   const { list, knock, beat = 0, knee = 0 } = PARTIALS[settings.is as InstrumentName]!;
-  const hard = set('hard'), long = set('decay') * 2 ** (-(pitch - 72) / 26), damp = set('damp'), out = silence(room(Math.min(damp ? seconds + damp * 6 : 14, long * 7 * Math.max(...list.map((p) => p[2])))));
+  const hard = set('hard'), long = set('decay') * 2 ** (-(pitch - 72) / 26), damp = set('damp'), out = silence(room(Math.min(damp ? seconds + damp * 6 : 12, long * 6 * Math.max(...list.map((p) => p[2])))));
   list.forEach(([ratio, level, share], k) => {
     const f = ratio * hz, tilt = k ? (0.35 + 0.9 * hard) * (0.4 + 0.8 * velocity) : 1, fall = long * share;
     for (const side of [0, 1] as const) {
@@ -288,15 +288,15 @@ const synth: Voice = ({ hz, seconds, velocity, rng, set, settings, from }) => {
 };
 
 const fm: Voice = ({ hz, seconds, velocity, set }) => {
-  const release = set('release'), long = set('decay') * 2 ** (-(Math.log2(hz / 261) * 0.35)), out = silence(room(Math.min(seconds + release * 5, long * 7))), tine = set('tine');
+  const release = set('release'), long = set('decay') * 2 ** (-(Math.log2(hz / 261) * 0.35)), out = silence(room(Math.min(seconds + release * 4, long * 5.5))), tine = set('tine');
   const depth = set('index') * (0.25 + 1.1 * velocity), fade = set('fade'), ratio = set('ratio');
   for (const side of [0, 1] as const) {
     const off = side ? 1.0006 : 0.9994, channel = out[side];
-    let a = 0, b = 0;
+    const stepA = (TAU * hz * off) / RATE, stepB = stepA * ratio, dim = Math.exp(-1 / (fade * RATE)), fall = Math.exp(-1 / (long * RATE)), rise = 0.0015 * RATE;
+    let index = depth, level = 0.5;
     for (let i = 0; i < channel.length; i++) {
-      const t = i / RATE, index = depth * Math.exp(-t / fade);
-      a += (hz * off) / RATE; b += (hz * ratio * off) / RATE;
-      channel[i] = Math.sin(TAU * a + index * Math.sin(TAU * b)) * Math.exp(-t / long) * Math.min(1, t / 0.0015) * 0.5;
+      channel[i] = Math.sin(stepA * i + index * Math.sin(stepB * i)) * level * (i < rise ? i / rise : 1);
+      index *= dim; level *= fall;
     }
     if (tine) ring(channel, hz * 14.1 > TOP ? hz * 7.05 : hz * 14.1, 0.06 * tine * (0.3 + velocity), 0.12);
   }
@@ -319,12 +319,13 @@ const both = (out: Stereo, make: (channel: Float32Array, side: 0 | 1) => void) =
 /** Six metal plates that do not agree: cymbals and hats. */
 const METAL = [205.3, 304.4, 369.6, 522.7, 540, 800];
 function metal(channel: Float32Array, rng: () => number, tune: number, level: number, decay: number, cutoff: number, noise: number) {
-  const phases = METAL.map(() => rng()), high = new Filter(cutoff, 0.8), band = new Filter(cutoff * 1.25, 1.1);
+  const phases = Float64Array.from(METAL, () => rng()), steps = Float64Array.from(METAL, (hz) => (hz * 1.9 * tune) / RATE), high = new Filter(cutoff, 0.8), band = new Filter(cutoff * 1.25, 1.1), fall = Math.exp(-1 / (RATE * decay));
+  let loud = level;
   for (let i = 0; i < channel.length; i++) {
     let v = 0;
-    for (let k = 0; k < 6; k++) { phases[k]! += (METAL[k]! * 1.9 * tune) / RATE; v += phases[k]! % 1 < 0.5 ? 1 : -1; }
+    for (let k = 0; k < 6; k++) { let p = phases[k]! + steps[k]!; if (p >= 1) p -= 1; phases[k] = p; v += p < 0.5 ? 1 : -1; }
     band.run(v / 6 + (rng() * 2 - 1) * noise); high.run(band.band);
-    channel[i]! += high.high * level * Math.exp(-i / (RATE * decay));
+    channel[i]! += high.high * loud; loud *= fall;
   }
 }
 const DRUMS: Partial<Record<InstrumentName, [seconds: number, make: Drum]>> = {
@@ -334,9 +335,9 @@ const DRUMS: Partial<Record<InstrumentName, [seconds: number, make: Drum]>> = {
   clap: [0.6, ({ out, rng, tune, long }) => both(out, (c) => { for (const [at, level] of [[0, 0.6], [0.011, 0.5], [0.021, 0.7], [0.031, 1]] as const) burst(c, rng, 0.85 * level, at === 0.031 ? 0.075 * long : 0.006, { kind: 'band', cutoff: 1250 * tune, q: 1.3, at: Math.round((at + rng() * 0.002) * RATE) }); })],
   snap: [0.4, ({ out, rng, tune, long }) => both(out, (c) => { burst(c, rng, 0.2, 0.004, { kind: 'high', cutoff: 3000 }); burst(c, rng, 1.3, 0.022 * long, { kind: 'band', cutoff: 2100 * tune, q: 3.2, at: Math.round(0.006 * RATE) }); ring(c, 1700 * tune, 0.14, 0.014, { at: Math.round(0.006 * RATE) }); })],
   rim: [0.3, ({ out, rng, tune, long }) => both(out, (c) => { ring(c, 1720 * tune, 0.34, 0.016 * long); ring(c, 540 * tune, 0.3, 0.022 * long); burst(c, rng, 0.2, 0.003, { cutoff: 5000 }); })],
-  hat: [1.4, ({ out, rng, tune, long, hard }) => both(out, (c) => metal(c, rng, tune, 0.55, 0.026 * long, 6600 + 1800 * hard, 0.9))],
-  ride: [3.2, ({ out, rng, tune, long }) => both(out, (c, s) => { metal(c, rng, tune * (s ? 1.01 : 1), 0.18, 0.55 * long, 5200, 0.4); ring(c, 3150 * tune, 0.06, 0.4 * long); ring(c, 4870 * tune, 0.04, 0.3 * long); burst(c, rng, 0.1, 0.004, { cutoff: 7000 }); })],
-  crash: [4.5, ({ out, rng, tune, long }) => both(out, (c, s) => { metal(c, rng, tune * (s ? 1.013 : 1), 0.34, 0.85 * long, 3300, 1.4); burst(c, rng, 0.3, 0.7 * long, { kind: 'high', cutoff: 4200, attack: 0.004 }); })],
+  hat: [0.24, ({ out, rng, tune, long, hard }) => both(out, (c) => metal(c, rng, tune, 0.55, 0.026 * long, 6600 + 1800 * hard, 0.9))],
+  ride: [2.8, ({ out, rng, tune, long }) => both(out, (c, s) => { metal(c, rng, tune * (s ? 1.01 : 1), 0.18, 0.55 * long, 5200, 0.4); ring(c, 3150 * tune, 0.06, 0.4 * long); ring(c, 4870 * tune, 0.04, 0.3 * long); burst(c, rng, 0.1, 0.004, { cutoff: 7000 }); })],
+  crash: [4, ({ out, rng, tune, long }) => both(out, (c, s) => { metal(c, rng, tune * (s ? 1.013 : 1), 0.34, 0.85 * long, 3300, 1.4); burst(c, rng, 0.3, 0.7 * long, { kind: 'high', cutoff: 4200, attack: 0.004 }); })],
   shaker: [0.35, ({ out, rng, tune, long, hard }) => both(out, (c) => burst(c, rng, 0.5, 0.028 * long, { kind: 'band', cutoff: 6400 * tune, q: 0.9 + hard, attack: 0.018 }))],
   tambourine: [0.6, ({ out, rng, tune, long }) => both(out, (c) => { for (const f of [4120, 5630, 7040, 8860]) ring(c, f * tune * (1 + rng() * 0.01), 0.1, 0.07 * long, { phase: rng() * 6 }); burst(c, rng, 0.3, 0.05 * long, { kind: 'high', cutoff: 6000 }); })],
   tom: [1.2, ({ out, rng, velocity, tune, long, hz }) => { skin(out, hz * 0.62 * tune, hz * 0.42 * tune, 0.05, 0.8, 0.2 * long, 0.1); both(out, (c) => burst(c, rng, 0.2 * (0.4 + velocity), 0.012, { cutoff: 2600 })); }],

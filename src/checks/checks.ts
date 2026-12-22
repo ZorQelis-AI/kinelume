@@ -210,6 +210,19 @@ export async function audioChecks(session: Session): Promise<Finding[]> {
 
 export async function runChecks(session: Session): Promise<Finding[]> {
   const [sound, rendered] = await Promise.all([audioChecks(session), renderedChecks(session)]);
+  return sorted(session, sound, rendered);
+}
+
+/**
+ * The checks before a render. The soundtrack is being mixed meanwhile, and nobody waits for it: the pictures can be drawn
+ * while it is finished. What is wrong with it (a file that is missing) is mostly known by now all the same.
+ */
+export async function checksBeforeRender(session: Session): Promise<Finding[]> {
+  const sound = audioChecks(session), rendered = await renderedChecks(session);
+  return sorted(session, await Promise.race([sound, Promise.resolve([])]), rendered);
+}
+
+function sorted(session: Session, sound: Finding[], rendered: Finding[]): Finding[] {
   const findings = [...session.findings, ...documentChecks(session.doc), ...sound, ...rendered];
   const unique = new Map(findings.map((f) => [`${f.code}|${f.scene}|${f.element}|${f.message}`, f]));
   const order = { error: 0, warning: 1, info: 2 };

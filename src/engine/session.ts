@@ -5,7 +5,7 @@
 // render of an unchanged video loads none.
 import type { ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { cpus, freemem, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -27,6 +27,8 @@ import { openPage, until } from './page';
 import { OutputError, planOutput, segmentEncoder, type OutputPlan, type OutputRequest } from './output';
 import { FRAMEWORK_MODULES } from './paths';
 import { contained, inside, serve } from './server';
+import { NUMBERED, converting, numberedKey } from './footage';
+import { mediaFile } from '../shared/media';
 import { ffmpegEncoders, openSink, segmentName, type Sink } from './sinks';
 
 export { SessionError } from './errors';
@@ -287,7 +289,7 @@ export class Session {
     await bundlePages(build);
     this.server = await serve({
       project: this.project, build, cache: this.shared('cache'), segments: this.shared('segments'), modules: [join(this.project, 'node_modules'), ...FRAMEWORK_MODULES],
-    });
+    }, log);
     this.compPage = later(this.openCompositor(this.browser));
     log('Bundling');
     this.sourceFindings = await bundleStage(this.entry, build, { allowPaths: this.options.allowPaths });
@@ -478,7 +480,10 @@ export class Session {
 
   private async openStage() {
     const page = await this.open(`${this.server.url}/stage.html`, await this.stageBrowser);
-    await until(page, 'window.__klReady || window.__klError', 120_000);
+    for (;;) {
+      try { await until(page, 'window.__klReady || window.__klError', 120_000); break; } catch (error) { if (!converting()) throw error; } // a long clip takes its time, once
+    }
+    for (const [path, why] of this.server.footageProblems()) this.note({ level: 'error', code: 'missing-asset', message: `The footage ${path} cannot be used: ${why}`, fix: 'Check the file and its path.' });
     const failure = await page.evaluate('window.__klError');
     if (failure) {
       const issues = (await page.evaluate('window.__klPropsIssues').catch(() => null)) as PropsIssue[] | null;
@@ -513,18 +518,20 @@ export class Session {
     this.worldFiles = this.doc.scenes.map(() => []);
     await Promise.all(this.doc.scenes.map(async (scene, index) => {
       const found: Promise<string | null>[] = [];
+      const file = (src: string, what: string) => found.push(this.mediaPath(src).then((path) => {
+        if (path) return this.modelHash(path);
+        fail('missing-asset', scene.id, `${what} not found: ${src}`);
+        return null;
+      }, (error: Error) => { fail('missing-asset', scene.id, error.message); return null; }));
+      if (scene.effects.lut) file(scene.effects.lut, 'Colour look');
       for (const layer of scene.layers) {
         if (layer.kind !== '3d') continue;
         const objects = [...layer.spec.objects];
+        if (layer.spec.environment) file(layer.spec.environment.src, 'Panorama');
         for (const object of objects) {
           if (object.type === 'group') objects.push(...object.children);
-          else if (object.type === 'gltf') {
-            found.push(contained(this.project, object.src.replace(/^\.?[\\/]/, '')).then((file) => {
-              if (file && existsSync(file)) return this.modelHash(file);
-              fail('missing-asset', scene.id, `3D model not found: ${object.src}`);
-              return null;
-            }));
-          } else if (object.type === 'world' || object.type === 'model') {
+          else if (object.type === 'gltf') file(object.src, '3D model');
+          else if (object.type === 'world' || object.type === 'model') {
             this.worldFiles[index] = null;
             const name = `${object.type}:${object.src}`;
             if (!worlds.has(name)) worlds.set(name, this.addWorld(object, scene.id, fail));
@@ -565,9 +572,22 @@ export class Session {
     return file && existsSync(file) ? `${path}:${this.modelHash(file)}` : path;
   }
 
-  /** A glTF file and the buffers and images it points at, so editing any of them invalidates the cache. */
+  /** Where a file named in the video is on disk; null when it is not in the project. */
+  private async mediaPath(src: string): Promise<string | null> {
+    const { root, path } = mediaFile(src), file = await contained(root === 'build' ? this.runDir('build') : this.project, path);
+    return file && existsSync(file) ? file : null;
+  }
+
+  /** A 3D file and the buffers and images it points at, so editing any of them invalidates the cache. */
   private modelHash(file: string): string {
     const parts: (string | Buffer)[] = [readFileSync(file)];
+    // These name their pictures and materials in ways of their own: all that lie beside them count.
+    if (/\.(fbx|obj)$/i.test(file)) {
+      for (const name of readdirSync(dirname(file)).filter((f) => /\.(mtl|png|jpe?g|webp|tga|bmp)$/i.test(f)).sort().slice(0, 200)) {
+        const { size, mtimeMs } = statSync(join(dirname(file), name));
+        parts.push(`${name}:${size}@${mtimeMs}`);
+      }
+    }
     if (file.toLowerCase().endsWith('.gltf')) {
       try {
         const json = JSON.parse(readFileSync(file, 'utf8')) as { buffers?: { uri?: string }[]; images?: { uri?: string }[] };
@@ -590,10 +610,13 @@ export class Session {
   }
 
   /** Hashes of project files a piece of markup refers to, so edited images are photographed again. */
-  private assetHashes(markup: string) {
+  private async assetHashes(markup: string) {
     const names = new Set([...markup.matchAll(/\/project\/([^"'()\s?#<>]+)/g)].map((m) => safeDecode(m[1]!)));
+    const pictures = new Map<string, string>();
+    for (const name of names) if (NUMBERED.test(name)) { const file = inside(this.project, name); if (file) pictures.set(file, await numberedKey(file)); }
     return [...names].sort().map((name) => {
       const file = inside(this.project, name);
+      if (file && NUMBERED.test(name)) return `${name}:${pictures.get(file) ?? ''}`;
       if (!file || !existsSync(file)) return name;
       // Footage can be gigabytes: its size and time stand in for its contents.
       const { size, mtimeMs } = statSync(file);
@@ -606,7 +629,7 @@ export class Session {
     const stage = this.stages[0]!;
     for (const [i, scene] of this.doc.scenes.entries()) {
       const markup = (await stage.evaluate((index) => (window as any).__kl.fingerprint(index), i)) as string;
-      const sceneKey = hash(ENGINE, markup, this.assetHashes(markup));
+      const sceneKey = hash(ENGINE, markup, await this.assetHashes(markup));
       this.sceneKeys.push(sceneKey);
       for (const layer of scene.layers) {
         if (layer.kind !== 'html') continue;

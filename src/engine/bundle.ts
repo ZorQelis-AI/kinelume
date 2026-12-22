@@ -20,7 +20,7 @@ const shared: esbuild.BuildOptions = {
   platform: 'browser',
   jsx: 'automatic',
   nodePaths: FRAMEWORK_MODULES,
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': 'document.baseURI' },
   logLevel: 'silent',
 };
 

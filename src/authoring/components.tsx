@@ -195,9 +195,28 @@ export function HtmlClip({ src, timelineAt = 0, style, ...motion }: MotionProps 
   );
 }
 
-/** Footage. It is seeked to the exact time of every frame, so playback is frame-accurate. */
-export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, style, className, ...motion }: MotionProps & {
+/** Takes a colour out of footage, as with a green screen. */
+export interface KeySpec {
+  /** Left out, it is read from the corners of the picture. */
+  color?: string;
+  /** How far from the colour still counts as it (default 0.14), and how soft the edge is (0.08). */
+  similarity?: number;
+  blend?: number;
+}
+
+/**
+ * Footage: a video of any kind FFmpeg reads (with transparency, if it has some), a GIF, or numbered pictures
+ * ("smoke/%04d.png"). It is seeked to the exact time of every frame, so playback is frame-accurate. `blend="screen"` lays
+ * fire, smoke or light leaks filmed on black over what is below.
+ */
+export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, chromaKey, fps, fit = 'cover', style, className, ...motion }: MotionProps & {
   src: string;
+  /** Makes a green or blue screen transparent: `true` finds its colour by itself. */
+  chromaKey?: boolean | string | KeySpec;
+  /** Pictures a second, for numbered pictures (default 30). */
+  fps?: number;
+  /** How the picture fills its box. */
+  fit?: 'cover' | 'contain' | 'fill';
   /** Where in the file to start, in seconds. */
   from?: number;
   loop?: boolean;
@@ -208,16 +227,45 @@ export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, 
 }) {
   const scene = useContext(SceneContext);
   const end = Math.min(scene?.duration ?? Infinity, motion.until ?? Infinity);
+  const key: KeySpec | null = !chromaKey ? null : chromaKey === true ? {} : typeof chromaKey === 'string' ? { color: chromaKey } : chromaKey;
+  const query = new URLSearchParams({ footage: '1', ...(key ? { key: key.color ?? 'auto', ...(key.similarity === undefined ? {} : { similarity: String(key.similarity) }), ...(key.blend === undefined ? {} : { blend: String(key.blend) }) } : {}), ...(fps ? { fps: String(fps) } : {}) });
   return (
     <Motion {...motion} live style={style} className={className}>
       <video
-        src={asset(src)} muted playsInline preload="auto" data-kl-video=""
+        src={`${asset(src)}?${query}`} muted playsInline preload="auto" data-kl-video=""
         data-kl-from={from} data-kl-at={timelineAt} data-kl-loop={loop ? '1' : '0'}
-        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        style={{ width: '100%', height: '100%', objectFit: fit, display: 'block' }}
       />
       {sound ? <AudioMarker type="sfx" src={src} at={timelineAt} from={from} loop={loop} gain={Number(sound)} fadeIn={0.02} fadeOut={0.05} duration={Number.isFinite(end) ? Math.max(0, end - timelineAt) : undefined} /> : null}
     </Motion>
   );
+}
+
+interface LottiePlayer { loadAnimation(options: Record<string, unknown>): { goToAndStop(time: number, frames?: boolean): void; destroy(): void } }
+/**
+ * An animation exported from After Effects as Lottie JSON. The player is yours to install: `import lottie from
+ * 'lottie-web'`, then `<Lottie player={lottie} data={logo} />`.
+ */
+export function Lottie({ player, data, src, from = 0, speed = 1, timelineAt = 0, style, ...motion }: MotionProps & {
+  player: LottiePlayer;
+  /** The animation itself (`import logo from './logo.json'`), or `src`, its file. */
+  data?: unknown;
+  src?: string;
+  /** Seconds into the animation. */
+  from?: number;
+  speed?: number;
+  timelineAt?: number;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current!;
+    const animation = player.loadAnimation({ container: element, renderer: 'svg', loop: false, autoplay: false, ...(data ? { animationData: structuredClone(data) } : { path: asset(src!) }) });
+    const seeker = { element, seek: (t: number) => animation.goToAndStop((from + Math.max(0, t - timelineAt) * speed) * 1000) };
+    seekers.add(seeker);
+    seeker.seek(0);
+    return () => { seekers.delete(seeker); animation.destroy(); };
+  }, []);
+  return <Motion {...motion} style={style} live elementRef={ref} />;
 }
 
 export function Backdrop({ id = 'backdrop', type = 'aurora', colors, speed = 1, intensity = 1 }: {

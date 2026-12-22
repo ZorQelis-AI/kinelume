@@ -6,6 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
+import * as scoreApi from '../src/score';
+import { EFFECTS } from '../src/score/effects';
+import { INSTRUMENTS, STYLES } from '../src/score/instruments';
+import { SCALE_NAMES } from '../src/score/theory';
 import * as api from '../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -98,6 +102,11 @@ test('the API reference covers every export of the package', () => {
   assert.deepEqual(missing, [], 'exports missing from references/api.md');
 });
 
+test('the sound reference covers every export of kinelume/score', () => {
+  const missing = Object.keys(scoreApi).filter((name) => !has(read('references', 'sound.md'), name));
+  assert.deepEqual(missing, [], 'exports missing from references/sound.md');
+});
+
 test('every preset, transition, backdrop, particle, ease, effect, lighting, sound and music name is documented', () => {
   const timeline = source('src/shared/timeline.ts');
   const types = source('src/shared/types.ts');
@@ -108,14 +117,16 @@ test('every preset, transition, backdrop, particle, ease, effect, lighting, soun
     particles: literals(/const PARTICLES = \[([^\]]*)\]/.exec(timeline)![1]!),
     eases: literals(/export type EaseName =([^;]*);/.exec(source('src/shared/anim.ts'))![1]!),
     lighting: literals(/export type LightingName = ([^;]*);/.exec(types)![1]!),
-    sounds: literals(/export type SfxName = ([^;]*);/.exec(types)![1]!),
-    music: literals(/export type MusicStyle = ([^;]*);/.exec(types)![1]!),
+    sounds: Object.keys(EFFECTS),
+    instruments: Object.keys(INSTRUMENTS),
+    music: [...STYLES],
+    scales: SCALE_NAMES,
     effects: [...(/export interface Effects \{([^}]*)\}/.exec(types)![1]!).matchAll(/(\w+)\?:/g)].map((m) => m[1]!),
     props: literals(/export type Prop =([^;]*);/.exec(types)![1]!),
   };
   for (const [kind, names] of Object.entries(lists)) {
     assert.ok(names.length > 0, `parsed ${kind}`);
-    const where = kind === 'sounds' ? read('references', 'sound.md') : corpus;
+    const where = ['sounds', 'instruments', 'music', 'scales'].includes(kind) ? read('references', 'sound.md') : corpus;
     const missing = names.filter((n) => n !== 'none' && !has(where, n));
     assert.deepEqual(missing, [], `${kind} missing from the documentation`);
   }

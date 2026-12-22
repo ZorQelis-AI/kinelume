@@ -120,7 +120,7 @@ export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }
   const executablePath = findBrowser();
   void sweepProfiles();
   const profile = await mkdtemp(join(tmpdir(), `${PROFILE}${process.pid}-`));
-  const browser = await puppeteer.launch({
+  const start = () => puppeteer.launch({
     executablePath,
     userDataDir: profile,
     headless: true,
@@ -142,7 +142,9 @@ export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }
           ? ['--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])]
           : ['--disable-gpu']),
     ],
-  }).catch(async (error: Error) => { await removeProfile(profile); throw error; });
+  });
+  // On a busy machine Chrome sometimes ends while it starts; the second time it does not.
+  const browser = await start().catch(async () => { await wait(1500); return start(); }).catch(async (error: Error) => { await removeProfile(profile); throw error; });
   profiles.set(browser, profile);
   return browser;
 }

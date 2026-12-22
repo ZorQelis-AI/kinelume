@@ -46,7 +46,7 @@ function trackSound(track: ScoreTrack, seed: number, length: number, hits: Map<s
     const from = Number(track.settings.glide) > 0 && before && before.pitch !== pitch && at - before.end < 0.12 ? before.pitch : undefined;
     before = { pitch, end: at + seconds };
     let sound: Stereo;
-    const tone = Math.round(hard * 14) / 14, long = Math.max(0.02, Math.round(seconds * 50) / 50), turn = n % 3, key = `${pitch}|${drum ? 0 : long}|${tone}|${turn}|${from ?? ''}`;
+    const tone = Math.max(1, Math.round(hard * 8)) / 8, long = Math.max(0.02, Math.round(seconds * 25) / 25), turn = drum ? n % 3 : n % 2, key = `${pitch}|${drum ? 0 : long}|${tone}|${turn}|${from ?? ''}`;
     if (made.has(key)) sound = made.get(key)!;
     else {
       sound = sample
@@ -96,15 +96,36 @@ function trackSound(track: ScoreTrack, seed: number, length: number, hits: Map<s
   return out;
 }
 
-/** The sound of a score, `seconds` long. `load` reads the recordings it uses. */
-export async function perform(score: Score, seconds: number, load: (src: string) => Promise<Stereo>): Promise<Stereo> {
-  const length = Math.max(0, Math.round(seconds * RATE)), out = silence(length), send = silence(length);
-  if (!length) return out;
-  const hits = new Map(score.tracks.map((t) => [t.name, [...new Set(t.notes.map((n) => n[0]))]]));
-  for (const [n, track] of score.tracks.entries()) {
-    const sound = trackSound(track, score.seed * 131 + n * 7 + 1, length, hits, track.sample ? await load(track.sample.src) : null);
+/** Some tracks of a score, by their numbers, added up: as they are, and as the room hears them. */
+export async function play(score: Score, tracks: number[], length: number, load: (src: string) => Promise<Stereo>): Promise<[dry: Stereo, sent: Stereo]> {
+  const out = silence(length), send = silence(length), hits = new Map(score.tracks.map((t) => [t.name, [...new Set(t.notes.map((n) => n[0]))]]));
+  for (const n of tracks) {
+    const track = score.tracks[n]!, sound = trackSound(track, score.seed * 131 + n * 7 + 1, length, hits, track.sample ? await load(track.sample.src) : null);
     for (const c of [0, 1] as const) for (let i = 0; i < length; i++) { const v = sound[c][i]!; out[c][i]! += v; send[c][i]! += v * track.room; }
   }
+  return [out, send];
+}
+
+/** Whoever else can play: takes a share of the tracks (none with recordings) and hands back what `play` does. */
+export type Helpers = { count: number; play: (score: Score, tracks: number[], length: number) => Promise<[Stereo, Stereo]> };
+
+/** Deals tracks out so that everybody has about as much to do: long tones and many notes are work. */
+function dealt(score: Score, hands: number): number[][] {
+  const work = score.tracks.map((t, n) => ({ n, own: !!t.sample, cost: 40 + t.notes.reduce((sum, [, seconds]) => sum + 1 + seconds, 0) * (/^(strings|choir|brass|horn|piano|pad|organ|accordion)$/.test(t.instrument) ? 6 : 2) })).sort((a, b) => Number(b.own) - Number(a.own) || b.cost - a.cost);
+  const shares = Array.from({ length: hands }, () => ({ tracks: [] as number[], cost: 0 }));
+  // Recordings are read here, so their tracks stay in the first share.
+  for (const { n, own, cost } of work) { const to = own ? shares[0]! : shares.reduce((a, b) => (b.cost < a.cost ? b : a)); to.tracks.push(n); to.cost += cost; }
+  return shares.map((s) => s.tracks);
+}
+
+/** The sound of a score, `seconds` long. `load` reads the recordings it uses. */
+export async function perform(score: Score, seconds: number, load: (src: string) => Promise<Stereo>, helpers?: Helpers): Promise<Stereo> {
+  const length = Math.max(0, Math.round(seconds * RATE));
+  if (!length) return silence(0);
+  const [mine, ...theirs] = dealt(score, 1 + (score.tracks.length > 2 ? helpers?.count ?? 0 : 0));
+  const others = theirs.filter((t) => t.length).map((tracks) => helpers!.play(score, tracks, length));
+  const [out, send] = await play(score, mine!, length, load);
+  for (const [dry, sent] of await Promise.all(others)) for (const c of [0, 1] as const) for (let i = 0; i < length; i++) { out[c][i]! += dry[c][i]!; send[c][i]! += sent[c][i]!; }
   for (const channel of send) filtered(channel, 'high', 170);
   const wet = reverb(send, score.room);
   for (const c of [0, 1] as const) for (let i = 0; i < length; i++) out[c][i]! += wet[c][i]! * 1.1;

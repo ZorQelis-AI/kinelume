@@ -11,11 +11,11 @@ const lines = [];
 for (const [name, { family }] of Object.entries(INSTRUMENTS)) {
   const drum = family === 'drum', pitch = NOTE[name] ?? 60;
   let loud = 0, peak = 0;
-  // Three notes, as the ear judges an instrument by more than one.
-  for (const [k, p] of [pitch - 5, pitch, pitch + 7].entries()) {
+  // Three notes, as the ear judges an instrument by more than one; eight strokes, as no two are alike.
+  for (const [k, p] of (drum ? [pitch, pitch, pitch, pitch, pitch, pitch, pitch, pitch] : [pitch - 5, pitch, pitch + 7]).entries()) {
     const sound = voice(name, { pitch: drum && name !== 'tom' ? 60 : p, seconds: 0.9, velocity: 0.7, settings: {}, seed: k });
     const head = sound.map((c) => { const x = new Float32Array(Math.round(RATE * (drum ? 0.4 : 1))); x.set(c.subarray(0, x.length)); return x; });
-    loud += loudnessOf(head) / 3;
+    loud += loudnessOf(head) / (drum ? 8 : 3);
     for (const c of sound) for (const v of c) peak = Math.max(peak, Math.abs(v));
     if (!Number.isFinite(peak) || Number.isNaN(loud)) throw new Error(`${name} makes a sound that is not a number.`);
   }

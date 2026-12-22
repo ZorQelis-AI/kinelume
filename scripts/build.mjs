@@ -38,7 +38,7 @@ await build({ ...node, packages: 'external', entryPoints: [join(root, 'src/audio
 // The same settings as `shared` in src/engine/bundle.ts.
 for (const [name, source] of [['compositor', 'src/compositor/main.ts'], ['prelude', 'src/stage/prelude.ts'], ['preview', 'src/preview/client.ts']]) {
   await build({
-    bundle: true, format: 'iife', platform: 'browser', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, entryPoints: [join(root, source)], outfile: join(dist, 'pages', `${name}.js`),
+    bundle: true, format: 'iife', platform: 'browser', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': 'document.baseURI' }, entryPoints: [join(root, source)], outfile: join(dist, 'pages', `${name}.js`),
   });
 }
 await build({

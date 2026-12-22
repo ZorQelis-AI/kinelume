@@ -7,6 +7,8 @@ import { sceneOf, seedOf, TRANSITIONS } from '../shared/timeline';
 import type { Direction, Effects, LayerDoc, LiveFrame, Measurement, Rect, VideoDoc } from '../shared/types';
 import { createEncoding, encoderConfig, probeEncoder } from './encode';
 import { createClerks, createLive } from './live';
+import { mediaUrl } from '../shared/media';
+import { colourLook } from './models';
 import { createOptics } from './optics';
 import { createPlanes, premultiplied } from './planes';
 import { createScene3D, inspectModel, type Scene3D } from './scene3d';
@@ -118,8 +120,11 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   const post = material(glsl.postFragment, {
     uMap: null, uBloom1: null, uBloom2: null, uBloom3: null, uSeed: 0, uAspect: width / height,
     uBloom: 0, uGrain: 0, uVignette: 0, uAberration: 0, uExposure: 0, uContrast: 0, uSaturation: 0, uTemperature: 0, uTransparent: transparent ? 1 : 0,
+    uLut: null, uLutAmount: 0, uLutSize: 2,
   });
   const copy = material(glsl.copyFragment, { uMap: null, uOpacity: 1 });
+  /** Colour looks (.cube files), by path. */
+  const looks = new Map<string, THREE.Data3DTexture>();
   const add = material(glsl.copyFragment, { uMap: null, uOpacity: 1 }, {
     transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
   });
@@ -183,6 +188,8 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
         shared: planes.owns, optics, used: (path) => files.add(path),
       }));
     }
+    const { lut } = scene.effects;
+    if (lut && !looks.has(lut)) looks.set(lut, await colourLook(mediaUrl(lut), lut));
     loaded.add(index);
     return [...files].sort();
   }
@@ -316,7 +323,9 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
       u.uDirection!.value.set(...WAYS[move.direction ?? (move.type === 'wipe' ? 'right' : 'left')]);
       draw(transition, to);
     }
-    return Object.fromEntries(EFFECTS.map((k) => [k, (before.effects[k] ?? 0) * (1 - progress) + (scene.effects[k] ?? 0) * progress]));
+    // One look at a time: it fades out with its scene, and the other one in.
+    const look = (progress < 0.5 ? before : scene).effects.lut ?? before.effects.lut ?? scene.effects.lut, share = (e: Effects) => (look && e.lut === look ? e.lutAmount ?? 1 : 0);
+    return { ...Object.fromEntries(EFFECTS.map((k) => [k, (before.effects[k] ?? 0) * (1 - progress) + (scene.effects[k] ?? 0) * progress])), lut: look, lutAmount: share(before.effects) * (1 - progress) + share(scene.effects) * progress };
   }
 
   // The finished frame, 8-bit like the canvas: the encoder, the read-back paths and the canvas all start from it.
@@ -374,6 +383,10 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     u.uBloom3!.value = bloom[2]![0].texture;
     u.uSeed!.value = ((local * 0.6180339887 + (seedOf(scene.id) % 9973) / 9973) % 1) * 100; // never repeats within a scene
     for (const k of EFFECTS) u[`u${k[0]!.toUpperCase()}${k.slice(1)}`]!.value = effects![k] ?? 0;
+    const look = effects!.lut ? looks.get(effects!.lut) : undefined;
+    u.uLut!.value = look ?? null;
+    u.uLutAmount!.value = look ? effects!.lutAmount ?? 1 : 0;
+    u.uLutSize!.value = look?.image.width ?? 2;
     draw(post, final);
   }
 
