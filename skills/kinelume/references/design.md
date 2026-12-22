@@ -43,18 +43,18 @@ Each is a `theme.ts` and a `style.css` in `templates/directions/<name>/`, sharin
 | Direction | Palette | Type and structure | Use for |
 |---|---|---|---|
 | `print` | paper `#efebe2`, ink `#0f0f0d`, vermilion `#e5380c` | grotesque display, mono captions with a square marker, 2 px rules, a disc as the one graphic | launches, manifestos, developer tools, editorial brands |
-| `mono-night` | `#0b0c0d`, off-white `#ecebe6`, acid lime `#c8ff3e` | tight grotesque, mono labels with `//`, 1 px hairlines and a faint column grid | technical products, APIs, security, data tooling |
+| `mono-night` | `#0b0c0d`, off-white `#ecebe6`, ice blue `#7fd4ff` | tight grotesque, mono labels with `//`, 1 px hairlines and a faint column grid | technical products, APIs, security, data tooling |
 | `poster` | cobalt `#1f3cff`, off-white `#f6f1e6`, yellow `#ffd400`, black `#0d0d0d` | huge type with hard shadows, thick black outlines, offset block shadows | consumer, events, music, anything loud and friendly |
 | `soft-studio` | warm gray `#e9e6e1`, navy `#1c2330`, blue `#2a5cf0`, white cards | soft shadows, round corners, pill labels, three cards across | product tours, apps, calm brand films |
 
-The film in `examples/film` is the `print` direction taken further (a sheet caption line on every scene, 3D product shots, a full-bleed colour turn at the end).
+Two finished films in KineLume's own folder show how far one idea can carry: `examples/showcase` (a pipeline told as an optical bench, daylight, one accent that always means light) and `examples/lighthouse` (one model built call by call at dusk). Read their `STORYBOARD.md` and `video.tsx` for the method, not to copy the look.
 
 Each direction's sound and 3D stance, so picture and sound agree:
 
 | Direction | Music | 3D materials and light | Transitions |
 |---|---|---|---|
 | `print` | 120 bpm, `soft`, cinematic arc | matte, `soft` lighting, paper-white pedestal, ink and accent objects | `wipe`, `push` |
-| `mono-night` | 112 bpm, `deep`, steady drive | matte dark objects, one lime accent object, `studio` lighting | hard cuts and short `wipe` |
+| `mono-night` | 112 bpm, `deep`, steady drive | matte dark objects, one blue accent object, `studio` lighting | hard cuts and short `wipe` |
 | `poster` | 124 bpm, `bright`, energetic | flat-colour matte blocks, strong shadows | `push`, `zoom` once |
 | `soft-studio` | 100 bpm, `soft`, ambient or gentle cinematic | pastel matte (clay) objects, soft shadows, a little depth of field | `fade`, `push` |
 
@@ -90,17 +90,19 @@ Video is read at a glance, on a phone as often as a monitor: bigger and fewer th
 
 ## 6. Layout and density
 
-- Margins at least 96 px on 1920 (the checker warns inside 3.5%: 67 px at the sides, 38 px at the top and bottom). Vertical 1080x1920: at least 90 px at the sides, and keep key content out of the top 250 and bottom 350 px where apps cover it.
+- Margins at least 96 px on 1920 (the checker warns inside 3.5%: 67 px at the sides, 38 px at the top and bottom). Vertical 1080x1920: apps cover the top, the bottom and the right edge (see "Two shapes" below).
 - One focal point per scene; let it land before the next thing moves. Two columns (copy left, evidence right) or one big statement beat any grid of equal cards.
 - Align to a few shared edges. Use whitespace deliberately; an empty third of the frame is fine when the rest is sharp.
+- **Two shapes from one film.** Asked for 16:9 and 9:16, write one `video.tsx` with a `vertical` prop: `calculate: ({ vertical }) => (vertical ? { width: 1080, height: 1920 } : {})`, a `@media (max-aspect-ratio: 1/1)` block in the CSS for the type, and `vertical` passed on to worlds and cameras. Then `render --props '{"vertical":true}'`. Reframe, do not crop: in the tall cut the words go above, the subject below and nearer, side-by-side things are stacked, and long lines break earlier. Keep words inside x 120 to 888 and y 288 to 1248 of 1080x1920: the area that TikTok, Reels and Shorts all leave free. Check and look at both cuts.
 - Real density: a scene of three well-sized elements reads better than ten small ones. Fewer, larger, closer to the edge of what fits.
 - Position with flex, grid or absolute coordinates. Remember static content in a Layer draws under Motion elements.
+- Words over a 3D scene or footage: keep a calm part of the picture free for them (put it into the camera's framing, section 8 of three-d.md), and check it at the start and the end of the camera move. Where that is not possible, give the words a solid ground of their own (a block in the theme's colours), not a shadow or a dark gradient.
 - Text must not collide: the checker reports `text-overlap`, `text-clipped`, `text-offscreen`. Collisions between text and a 3D object are not detected: look at the stills.
 
 ## 7. Colour
 
 - Text under 36 px needs contrast 4.5:1 against what is behind it; 36 px and larger needs 3:1. The checker measures the rendered frame (against the element's own fill) and reports `contrast`; below 2:1 is an error.
-- Accent colour as large text needs checking: vermilion `#f23f12` on paper is about 2.9 to 3.0:1 (borderline, the checker warns), `#e5380c` is about 3.6:1 (passes). Put dark text on a bright accent fill (`#0d0d0d` on vermilion, yellow or lime) and white on a deep blue.
+- Accent colour as large text needs checking: vermilion `#f23f12` on paper is about 2.9 to 3.0:1 (borderline, the checker warns), `#e5380c` is about 3.6:1 (passes). Put dark text on a bright accent fill (`#0d0d0d` on vermilion, yellow or ice blue) and white on a deep blue.
 - Compute before choosing: relative luminance L = 0.2126 R + 0.7152 G + 0.0722 B on linearised sRGB; ratio = (L1 + 0.05) / (L2 + 0.05) with L1 the lighter.
 - Muted text still needs 4.5:1: `#3b3a34` on paper, `#a3a39b` on near-black.
 - Avoid pure `#000` and `#fff` as flat grounds; warm paper and soft black photograph better. Keep the accent for the thing that matters.

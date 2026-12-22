@@ -1,0 +1,10 @@
+.copy { padding: 0 96px; display: flex; flex-direction: column; justify-content: center; }
+.head { width: fit-content; font: 700 116px/1.02 var(--kl-display); letter-spacing: -0.045em; color: var(--kl-text); }
+.line { margin-top: 30px; width: 620px; font: 400 38px/1.42 var(--kl-body); color: var(--kl-muted); }
+
+/* Tall: the words above, inside the area that apps leave free. */
+@media (max-aspect-ratio: 1/1) {
+  .copy { justify-content: flex-start; padding: 300px 110px 0; }
+  .head { font-size: 104px; }
+  .line { width: 740px; font-size: 42px; }
+}

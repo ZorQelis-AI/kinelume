@@ -16,6 +16,8 @@ const skillDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const wantJson = process.argv.includes('--json');
 const wantSmoke = process.argv.includes('--smoke');
 const checks = [];
+/** The KineLume version these instructions were written for. */
+const DOCUMENTED = '0.4';
 const add = (name, level, detail, fix) => checks.push({ name, level, detail, ...(fix ? { fix } : {}) });
 
 const run = (command, args, options = {}) => {
@@ -37,12 +39,16 @@ const isHome = (dir) => {
     return false;
   }
 };
+/** A folder and every folder above it. */
+const above = (dir) => (dirname(dir) === dir ? [dir] : [dir, ...above(dirname(dir))]);
 function findHome() {
   const remembered = existsSync(join(skillDir, '.kinelume-home')) ? readFileSync(join(skillDir, '.kinelume-home'), 'utf8').trim() : '';
   const candidates = [
     ['KINELUME_HOME', process.env.KINELUME_HOME],
     ['.kinelume-home', remembered],
     ['next to the skill', resolve(skillDir, '..', '..')],
+    // A project that has KineLume as a dependency: its node_modules, from the current folder upwards.
+    ...above(process.cwd()).map((dir) => ['node_modules', join(dir, 'node_modules', 'kinelume')]),
   ];
   for (const [how, dir] of candidates) if (isHome(dir)) return { dir: resolve(dir), how };
   return null;
@@ -51,7 +57,9 @@ const home = findHome();
 let command = null;
 if (home) {
   command = `node "${join(home.dir, 'bin', 'kinelume.mjs')}"`;
-  add('kinelume', 'ok', `${home.dir} (found via ${home.how})`);
+  const { version } = JSON.parse(readFileSync(join(home.dir, 'package.json'), 'utf8'));
+  add('kinelume', 'ok', `${version}, ${home.dir} (found via ${home.how})`);
+  if (!version.startsWith(`${DOCUMENTED}.`)) add('version', 'warn', `this skill describes KineLume ${DOCUMENTED}, and ${version} is installed`, 'Some commands or components may differ; use the skill that came with the installed version (its skills/kinelume folder).');
   // Dependencies may sit in KineLume's own node_modules or, when npm hoisted them, in any folder above it.
   const installed = (name) => {
     for (let dir = home.dir; ; dir = dirname(dir)) {
@@ -59,7 +67,7 @@ if (home) {
       if (dirname(dir) === dir) return false;
     }
   };
-  const missing = ['esbuild', 'puppeteer-core', 'three', 'react', 'manifold-3d'].filter((name) => !installed(name));
+  const missing = ['esbuild', 'puppeteer-core', 'three', 'react', 'manifold-3d', 'opentype.js'].filter((name) => !installed(name));
   missing.length
     ? add('dependencies', 'error', `not installed: ${missing.join(', ')}`, `Run "pnpm install" (or "npm install") in ${home.dir}.`)
     : add('dependencies', 'ok', 'installed');
@@ -83,9 +91,14 @@ const browsers = [
   env['PROGRAMFILES(X86)'] && `${env['PROGRAMFILES(X86)']}\\Microsoft\\Edge\\Application\\msedge.exe`,
   env.PROGRAMFILES && `${env.PROGRAMFILES}\\Microsoft\\Edge\\Application\\msedge.exe`,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
   '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
+  '/snap/bin/chromium',
+  '/usr/bin/microsoft-edge',
 ];
 const browser = browsers.find((path) => path && existsSync(path));
 browser
@@ -100,15 +113,15 @@ if (!ffmpeg.ok) {
   add('ffmpeg', 'ok', ffmpeg.stdout.split(/\r?\n/)[0]);
   const probe = run('ffprobe', ['-hide_banner', '-version']);
   probe.ok ? add('ffprobe', 'ok', probe.stdout.split(/\r?\n/)[0]) : add('ffprobe', 'error', 'ffprobe is not on the PATH', 'It ships with FFmpeg; put the same bin folder on the PATH.');
-  // Rendering tags the video with h264_metadata and matches loudness with loudnorm; a build without them fails late.
+  // Rendering tags the video with h264_metadata and matches loudness with ebur128 and alimiter; a build without them fails late.
   const bsfs = run('ffmpeg', ['-hide_banner', '-bsfs']).stdout;
   /\bh264_metadata\b/.test(bsfs)
     ? add('ffmpeg: h264_metadata', 'ok', 'present')
     : add('ffmpeg: h264_metadata', 'error', 'this FFmpeg build lacks the h264_metadata filter', 'Install a full FFmpeg build (not a minimal one).');
   const filters = run('ffmpeg', ['-hide_banner', '-filters']).stdout;
-  /\bloudnorm\b/.test(filters)
-    ? add('ffmpeg: loudnorm', 'ok', 'present')
-    : add('ffmpeg: loudnorm', 'warn', 'this FFmpeg build lacks loudnorm, so soundtracks will not be level-matched', 'Install a full FFmpeg build.');
+  /\bebur128\b/.test(filters) && /\balimiter\b/.test(filters)
+    ? add('ffmpeg: loudness filters', 'ok', 'present')
+    : add('ffmpeg: loudness filters', 'warn', 'this FFmpeg build lacks ebur128 or alimiter, so soundtracks will not be level-matched', 'Install a full FFmpeg build.');
   const encoders = run('ffmpeg', ['-hide_banner', '-encoders']).stdout;
   const software = /\blibx264\b/.test(encoders);
   add('ffmpeg: H.264 encoder', software ? 'ok' : 'warn', software ? 'libx264 available (used by --encoder ffmpeg and for share copies)' : 'no libx264; share copies and --encoder ffmpeg may fail', software ? undefined : 'Install an FFmpeg build with libx264.');

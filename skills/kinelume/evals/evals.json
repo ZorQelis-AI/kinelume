@@ -20,7 +20,16 @@
       "name": "edit-existing-video",
       "prompt": "Here is my video.tsx. Make the second scene two bars longer, switch the accent colour to teal, and add a click sound when each of the three cards appears. Do not change anything else.",
       "expected_output": "Only the requested changes: scene duration increased by two bars of the video's tempo, the accent colour changed in the theme and CSS with contrast re-checked, three Sfx on the cards' enter cues, ids and copy untouched; check 0 errors; the changed scene stills viewed; unchanged scenes served from the cache; a short report of what changed.",
-      "files": ["video.tsx"]
+      "files": [
+        "video.tsx"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "kiln-object-two-shapes",
+      "prompt": "We make a small desk lamp called Ember: round weighted base, a thin bent arm, a dome shade, all matte black with a warm light inside. I have no 3D files. Make a 12 second product film of it, one version for YouTube and one for Reels, with the line \"Ember. Light, close by.\"",
+      "expected_output": "The lamp modelled as a Kiln file (lathed base and shade, swept or tubed arm, a glowing bulb) with no model-defect findings from `kinelume model`; one video.tsx that renders both 1920x1080 and 1080x1920 through a prop, reframed rather than cropped; the line verbatim; a light that is switched on at a moment the sound marks; background and text colours that match; check 0 errors in both shapes; both files verified for size and duration; a report that says the shape of the lamp was drafted from the description.",
+      "files": []
     }
   ]
 }

@@ -1,4 +1,4 @@
-/* Direction: mono night. Near-black, off-white, one acid lime, hairlines, mono captions. No gradients, glass or glow. */
+/* Direction: mono night. Near-black, off-white, one ice blue, hairlines, mono captions. No gradients, glass or glow. */
 .page { position: absolute; inset: 0; padding: 120px; display: flex; flex-direction: column; justify-content: center; gap: 30px;
   background-image: repeating-linear-gradient(90deg, rgba(236, 235, 230, 0.05) 0 1px, transparent 1px 120px); }
 .page-title { justify-content: flex-end; padding-bottom: 150px; }

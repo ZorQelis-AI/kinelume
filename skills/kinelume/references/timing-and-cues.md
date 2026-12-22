@@ -49,7 +49,20 @@ A slow camera push (`camera={{ scale: tween(1, 1.04, { duration: sceneLength, ea
 
 ## 5. Transitions
 
-`fade` (cross-dissolve), `dip` (through the background colour), `wipe`, `push`, `zoom`, `iris`. Default 0.6 s; 0.6 to 0.9 reads well.
+`transition="wipe"`, or `transition={{ type: 'push', duration: 0.6, direction: 'up', ease: 'inOutQuart' }}`:
+
+| Type | Looks like |
+|---|---|
+| `fade` `dip` | a dissolve; through the theme's background colour |
+| `wipe` `blinds` `clock` `iris` | an edge crosses: slanted, in slats, like a clock's hand, a growing circle |
+| `push` `slide` `whip` | the new scene pushes the old one out, slides over it, or a fast pan with its own blur |
+| `zoom` `blur` | the camera goes through; out of focus and back |
+| `dissolve` `ripple` `glitch` | eaten away in patches; a ring in water; rows jump and colours come apart |
+| `glsl` | your own: `{ type: 'glsl', glsl: melt, params: { size: 0.3 } }` with `import melt from './melt.glsl'`, a shader with `vec4 transition(vec2 uv)` that uses `getFromColor(uv)`, `getToColor(uv)`, `progress` and `ratio`: the form published on gl-transitions.com (mind each one's licence) |
+
+`direction` (`left right up down`) is the way things move, for `push`, `slide`, `whip`, `wipe` and `blinds`.
+
+The default is 0.6 s with `inOutCubic`; 0.6 to 0.9 s reads well, 0.35 to 0.5 for `whip` and `glitch`. One or two kinds in a film are enough.
 
 - Editorial and print looks: `wipe` and `push`, hard and fast; or hard cuts (a transition of 0.3 s or none).
 - Chapter changes: `dip`.
