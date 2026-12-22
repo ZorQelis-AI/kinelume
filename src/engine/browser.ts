@@ -69,14 +69,18 @@ export const within = async (ms: number, ...things: Promise<unknown>[]) => {
 
 /**
  * Deletes a browser's profile, giving a virus scanner or a slow exit a moment to let go of its files. What cannot be
- * deleted now is left for the next run: retrying inside a recursive delete multiplies, and has kept finished commands
- * from ending for minutes.
+ * deleted now is tried again for as long as this process lives anyway, without keeping it alive, and after that is left
+ * for the next run: retrying inside a recursive delete multiplies, and has kept finished commands from ending for minutes.
  */
 async function removeProfile(folder: string) {
-  for (const pause of [0, 100, 400, 1500]) {
+  const gone = () => rm(folder, { recursive: true, force: true, maxRetries: 0 }).then(() => true, () => false);
+  for (const pause of [0, 100, 400]) {
     if (pause) await wait(pause);
-    if (await rm(folder, { recursive: true, force: true, maxRetries: 0 }).then(() => true, () => false)) return;
+    if (await gone()) return;
   }
+  let tries = 30;
+  const again = () => setTimeout(async () => { if (!(await gone()) && --tries) again(); }, 1000).unref();
+  again();
 }
 
 let swept = false;

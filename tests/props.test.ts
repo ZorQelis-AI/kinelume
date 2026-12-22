@@ -1,7 +1,7 @@
 // Props, schemas, calculated formats, batch rendering and the Node API. Needs Chrome and FFmpeg.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,4 +131,14 @@ test('a batch whose names collide, or name a missing field, is refused before re
   assert.match(missing.stderr, /no value for \{title\}/);
   mkdirSync(join(folder, 'x'), { recursive: true });
   assert.equal(readdirSync(join(folder, 'x')).length, 0);
+});
+
+test('a program given to node on its command line can render a video with sound', { timeout: 120_000 }, () => {
+  const dir = mkdtempSync(join(folder, 'inline-'));
+  writeFileSync(join(dir, 'video.tsx'), `import { Backdrop, Live, Layer, Scene, Sfx, defineVideo, ease } from 'kinelume';
+    export default defineVideo({ width: 160, height: 90, fps: 10, render: () => <Scene id="a" duration={0.5}><Backdrop type="gradient" /><Layer><Live>{({ progress }) => <b style={{ opacity: ease('outCubic', progress) }}>hi</b>}</Live></Layer><Sfx sound="click" at={0.1} /></Scene> });`);
+  const program = `import { renderVideo } from 'kinelume/node'; await renderVideo(${JSON.stringify(join(dir, 'video.tsx'))}, ${JSON.stringify(join(dir, 'a.mp4'))}, { log: () => {} });`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', program], { cwd: root, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(statSync(join(dir, 'a.mp4')).size > 1000);
 });

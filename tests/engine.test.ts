@@ -259,9 +259,11 @@ test('a finished process ends at once and leaves no browser profile behind', { t
   const session = await Session.open(entry);
   await session.png(0);
   await session.close();
-  const mine = readdirSync(tmpdir()).filter((name) => name.startsWith(`kinelume-chrome-${process.pid}-`));
-  assert.deepEqual(mine, [], 'profiles are removed when the session closes');
   assert.ok(performance.now() - started < 60_000);
+  // Windows may hold a closed browser's files for some seconds on a busy machine; the folders go as soon as it lets go.
+  const mine = () => readdirSync(tmpdir()).filter((name) => name.startsWith(`kinelume-chrome-${process.pid}-`));
+  for (let i = 0; i < 40 && mine().length; i++) await new Promise((done) => { setTimeout(done, 500); });
+  assert.deepEqual(mine(), [], 'profiles are removed when the session closes');
 });
 
 test('a photograph drawn at once and one read back from its file are the same picture', { timeout: 120_000 }, async () => {
