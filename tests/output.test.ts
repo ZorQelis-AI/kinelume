@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { finalArgs, OutputError, planOutput, segmentEncoder } from '../src/engine/output';
+import { finalArgs, OutputError, planOutput, segmentEncoder, soundArgs } from '../src/engine/output';
 
 const ALL = 'libx264 libx265 libvpx-vp9 libsvtav1 libaom-av1 prores_ks ffv1 png gif';
 
@@ -84,6 +84,8 @@ test('a missing encoder is named, and fallbacks are used when they exist', () =>
 test('the final step: audio codec per container, GIF palette, PNG numbering', () => {
   assert.ok(finalArgs(planOutput('a.webm'), true, 'o').join(' ').includes('libopus'));
   assert.ok(finalArgs(planOutput('a.mp4'), true, 'o').join(' ').includes('aac'));
+  // With its noise shaping FFmpeg's encoder let one peak of films/race out 4 dB over the mix.
+  assert.match(soundArgs('aac').join(' '), /-aac_tns 0/);
   assert.ok(!finalArgs(planOutput('a.mp4'), false, 'o').includes('1:a'));
   assert.match(finalArgs(planOutput('a.gif'), true, 'o').join(' '), /palettegen.*paletteuse/);
   assert.ok(!finalArgs(planOutput('a.gif'), true, 'o').includes('aac'), 'GIF has no sound');

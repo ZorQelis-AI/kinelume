@@ -85,7 +85,8 @@ export async function soundtrack(doc: VideoDoc, roots: SoundRoots, cache: string
 
 /** The soundtrack compressed for a format, made once; it can run while the pictures are rendered. */
 export async function compressed({ file }: Soundtrack, codec: 'aac' | 'opus'): Promise<string> {
-  const out = `${file}.${codec === 'aac' ? 'm4a' : 'webm'}`;
+  // Named by its settings too, so that a change of them is not hidden by an older file.
+  const out = `${file}.${createHash('sha256').update(soundArgs(codec).join(' ')).digest('hex').slice(0, 6)}.${codec === 'aac' ? 'm4a' : 'webm'}`;
   if (existsSync(out)) return out;
   const partial = unfinished(out);
   try {
