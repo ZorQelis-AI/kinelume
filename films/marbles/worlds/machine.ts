@@ -2,7 +2,7 @@
 // One take: `from` is the film's second at which a scene begins.
 import * as THREE from 'three';
 import { finish, form, model, outline, part } from 'kinelume/kiln';
-import { defineWorld, shown, shownGLSL, studio } from 'kinelume/world';
+import { defineWorld, shown, studio } from 'kinelume/world';
 import { colours } from '../../../brand/mark';
 import { clamp, mix, smooth, workshop } from '../../../examples/showcase/worlds/kit';
 import { BEAT, FIRST, LANES, RADIUS, THICK, marble, second, type Lane } from '../tune';
@@ -137,8 +137,8 @@ function view(B: number) {
   const near = follow(high, B), back = smooth(13.6, 17.6, B);
   // Dark: in again, down with the last two marbles, between the lanes.
   const a = follow(high, B - 32), b = follow(low, B - 32), again = smooth(35, 39.5, B);
-  let x = mix(near[0] + 0.15, 0.1, back), y = mix(near[1] + 0.7, 0.35, back), r = mix(12.6 - 0.1 * B, 33.4 - 0.1 * (B - 16), back);
-  x = mix(x, (a[0] + b[0]) / 2, again); y = mix(y, (a[1] + b[1]) / 2 + 0.5, again); r = mix(r, 19.5, again);
+  let x = mix(near[0] + 0.15, 0.1, back), y = mix(near[1] + 0.7, 0.35, back), r = mix(12.6 - 0.1 * B, 36.2 - 0.06 * (B - 16), back);
+  x = mix(x, (a[0] + b[0]) / 2, again); y = mix(y, (a[1] + b[1]) / 2 + 1.6, again); r = mix(r, 26, again);
   const turn = ((mix(24, -9, back) + mix(0, 16, again) + Math.sin(B * 0.22) * 3) * Math.PI) / 180;
   return { target: [x, y, 0.3] as [number, number, number], position: [x + Math.sin(turn) * r, y + mix(1.1, -0.6, back), 0.3 + Math.cos(turn) * r] as [number, number, number], fov: 33, aperture: mix(0.05, 0.03, back) };
 }

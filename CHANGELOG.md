@@ -31,6 +31,9 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - **A scene's cache belongs to the scene.** Making an earlier scene longer used to re-render everything after it. Scenes longer than 15 s are kept in pieces, so a stopped render resumes.
 - The sound is mixed on a thread of its own while the pictures are drawn, and kept; so are the checks' verdicts, scene by scene, and the encoder's probe. Joining the finished file takes 0.13 s instead of 1.36 s.
 - **A quicker start.** KineLume's own page loads while the project is bundled; imports are checked after bundling instead of one by one; photographs are drawn at once and saved on other threads; the program itself starts in 0.15 s instead of 0.34 s. A 10-second clip takes 3.8 s from command to file instead of 4.5 s.
+- `ease` and `evaluate` are exported from `kinelume` too, for `Live` elements.
+- Rendering from `node --input-type=module -e ...` works: the sound mixer's thread took over flags it cannot have.
+- A closed browser's folder that Windows still holds is deleted as soon as it lets go, instead of being left for the next run.
 - Rebuilding KineLume while it runs is safe: new files are moved in one by one instead of emptying `dist/` first.
 - Closing no longer hangs under load: each browser has its own profile folder and is asked to quit (the old way could retry for minutes on Windows).
 
@@ -43,6 +46,8 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - `repeat` stores and draws a part once for many places. Finishes take pictures (`maps`, with `uv`), wear, and two sides. `inspect(model)` gives the report in code.
 - `Text3D` takes a `font` file, `spacing` and a `bevel`. Letters a font does not have are an error instead of empty boxes.
 - **A bevel may be wider than a detail.** Fine teeth, thin strokes and thin walls broke the mesh open (432 open edges on a small knob); they are taken away at the edge now, and the solid stays closed.
+- **Limbs without seams.** `sdf.limb`, `blend` and `union` jumped where parts met inside one another, which left rings on creatures as soon as they were blended or roughened.
+- `form.warp` also takes a returned point; a function that returned one used to change nothing, silently.
 - `standardMaterial(finish)` returned one shared material, so changing it for one part changed every part of that finish. It returns a new one; parts still share by default.
 - `cells` takes one number, `form.polygon` takes flat points, and points that are not numbers, or a part without forms, are named instead of failing deep inside.
 
@@ -78,7 +83,7 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - **A real camera**: `samples` now cover the lens, the shutter, soft light and sub-pixel edges at once. Motion blur and depth of field average light before tone mapping, so a moving spark is a bright streak, and `--motion-blur` costs nothing extra once `samples` is higher.
 - **`look`** on `Scene3D`: tone mapping (`neutral`, `agx`, `aces`), exposure, glow, flares, streaks and contact shading.
 - `lighting="none"`, and `curve(...)` for smooth paths through points.
-- Two films made with all of this: `examples/showcase` and `examples/lighthouse`. The earlier examples are gone.
+- Eight films made with all of this: four examples (`examples/`: showcase, and First Light, Descent and Astra made anew) and four for social media (`films/`).
 
 ### Kiln, the modeler
 

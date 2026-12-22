@@ -7,7 +7,7 @@ KineLume turns a TypeScript file into a finished video. This release makes its p
 - **Faster.** A 52-second film as a draft: 12.5 s instead of 23.4 s from an empty cache, 1.5 s instead of 10.8 s when nothing changed (RTX 5060 Ti, Windows 11).
 - **Captions, eight transitions and your own in GLSL, 4K output, broadcast frame rates**, and a preview that plays with sound and follows your edits.
 - **A better agent skill**, with a Kiln template that renders in 16:9 and 9:16.
-- **Two films** with their full source: `examples/showcase` and `examples/lighthouse`.
+- **Eight films** with their full source: four examples (Showcase, First Light, Descent, Astra) and four short ones for social media in `films/`.
 
 Before 1.0, a minor version may break things. What changed and how to migrate: [CHANGELOG.md](../CHANGELOG.md).
 

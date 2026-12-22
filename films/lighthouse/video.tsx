@@ -1,6 +1,6 @@
 // A lighthouse, from a text file: what Kiln, KineLume's modeler, does. 34 seconds, in both shapes from this one file:
-//   kinelume render examples/lighthouse --motion-blur 4
-//   kinelume render examples/lighthouse --motion-blur 4 --props '{"vertical":true}' -o examples/lighthouse/out/lighthouse-9x16.mp4
+//   kinelume render films/lighthouse --motion-blur 4
+//   kinelume render films/lighthouse --motion-blur 4 --props '{"vertical":true}' -o films/lighthouse/out/lighthouse-9x16.mp4
 // models/lighthouse.ts is the whole model; the code on screen is the call that makes each part, shortened to fit.
 import { Layer, Motion, Music, Scene, Scene3D, Sfx, World, defineVideo } from 'kinelume';
 import theme from './theme';

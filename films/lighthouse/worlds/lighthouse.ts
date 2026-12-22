@@ -9,7 +9,6 @@ const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const settle = (a: number, b: number, x: number) => 1 - (1 - clamp((x - a) / (b - a))) ** 3;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-const TAU = Math.PI * 2;
 
 /** When each step of the building begins; the film's scenes begin at the same seconds. */
 export const STEP = { land: 4, tower: 6, windows: 8, railing: 10, lens: 12, gulls: 14, path: 16, whole: 18, light: 22 } as const;

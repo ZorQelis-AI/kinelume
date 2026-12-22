@@ -1,0 +1,6 @@
+.line { position: absolute; left: 96px; top: 92px; font: 600 84px/1.06 var(--kl-display); letter-spacing: -0.035em; color: #f6efe4; width: fit-content; padding-right: 10px; }
+.line.low { top: auto; bottom: 88px; }
+.beats { position: absolute; left: 96px; top: 92px; }
+.beats > div { font: 600 96px/1.1 var(--kl-display); letter-spacing: -0.04em; color: #f6efe4; width: fit-content; padding-right: 10px; }
+.name { position: absolute; left: 0; width: 1920px; top: 300px; text-align: center; font: 600 170px/1 var(--kl-display); letter-spacing: 0.1em; padding-left: 0.1em; box-sizing: border-box; color: #fff6e8; }
+.by { position: absolute; left: 0; width: 1920px; top: 510px; text-align: center; font: 500 34px/1 var(--kl-body); color: #d8cfc1; }

@@ -34,7 +34,7 @@ Contracts and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Reasons: 
 
 <p align="center"><img src="brand/images/cover-lighthouse-wide.jpg" alt="A lighthouse at dusk: this lighthouse is a text file" width="100%"></p>
 
-This lighthouse is [one TypeScript file](examples/lighthouse/models/lighthouse.ts): 38 parts, 200,000 triangles, no 3D software. Kiln has outlines, lettering and SVG logos, plates with rounded edges, turned and swept forms, gears that mesh, terrain, soft shapes that melt together, true booleans, shells and fillets. It names what is wrong with a model before you film it.
+This lighthouse is [one TypeScript file](films/lighthouse/models/lighthouse.ts): 38 parts, 200,000 triangles, no 3D software. Kiln has outlines, lettering and SVG logos, plates with rounded edges, turned and swept forms, gears that mesh, terrain, soft shapes that melt together, true booleans, shells and fillets. It names what is wrong with a model before you film it.
 
 ```ts
 const wall = form.lathe(profile, { closed: true }).subtract(door, ...windows);
@@ -45,7 +45,7 @@ export default defineModel(() => model({ wall: part(wall, white), railing: part(
 ```
 
 ```powershell
-node bin/kinelume.mjs model examples/lighthouse/models/lighthouse.ts
+node bin/kinelume.mjs model films/lighthouse/models/lighthouse.ts
 ```
 
 ## Start
@@ -76,12 +76,18 @@ node bin/kinelume.mjs render my-video
 
 ## Examples
 
+<p align="center"><img src="brand/images/films.jpg" alt="Four frames: a wolf before the rising sun, a jellyfish in the deep, a film projector, and a workbench where a video is made" width="100%"></p>
+
+Whole films with their source. The objects are Kiln models, the water, fur and skies are shaders, and nothing was filmed or downloaded.
+
 | | |
 |---|---|
-| [examples/showcase](examples/showcase) | 48 s. KineLume's architecture as an optical bench: the page comes apart into photographs, a kiln fires a teapot, a lens lines it all up |
-| [examples/lighthouse](examples/lighthouse) | 34 s. A lighthouse built one Kiln call per beat, then lit |
+| [showcase](examples/showcase) | 48 s. How KineLume works, as an optical bench. In 16:9 and 9:16 from one file |
+| [first-light](examples/first-light) | 40 s. A spark lights a lamp, the lamp a picture, and the picture becomes a world |
+| [descent](examples/descent) | 40 s. A drop of rain falls 2,400 metres to the floor of the sea |
+| [astra](examples/astra) | 36 s, 9:16. A wolf pack runs from first light to the stars, with real gaits and fur |
 
-Each renders in 16:9 and, with `--props '{"vertical":true}'`, in 9:16 from the same file.
+[films/](films) has four shorter ones made for social media: a lighthouse that is a text file, one file that becomes 100 videos, an instrument played by marbles, and a film that shows its own rendering.
 
 ## Commands
 
@@ -177,7 +183,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-168 tests: unit tests; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+171 tests: unit tests; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 

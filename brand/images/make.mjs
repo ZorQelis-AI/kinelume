@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { Session } from 'kinelume/node';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const examples = join(here, '../../examples');
+const examples = join(here, '../../examples'), films = join(here, '../../films');
 const [assets, out] = [join(here, 'assets'), join(here, 'out')];
 mkdirSync(assets, { recursive: true });
 mkdirSync(out, { recursive: true });
@@ -40,11 +40,25 @@ if (!wanted.length || wanted.includes('assets')) {
   ]);
   await frames(join(examples, 'showcase/clip/video.tsx'), [[{ shape: 'wide', evening: false }, 84, (png) => jpeg(png, join(assets, 'morning.jpg'))]]);
 }
-const SIZES = ['hero', 'architecture', 'social', 'cover-showcase-wide', 'cover-showcase-tall', 'cover-lighthouse-wide', 'cover-lighthouse-tall', 'card-announce', 'card-kiln', 'card-code', 'card-speed', 'avatar', 'avatar-light'];
-const names = wanted.filter((n) => n !== 'assets');
-await frames(join(here, 'video.tsx'), (names.length ? names : wanted.length ? [] : SIZES).map((name) => [{ name }, 0, (png) => writeFileSync(join(out, `${name}.png`), png)]));
+if (!wanted.length || wanted.includes('films')) {
+  const second = (t, name) => [{}, Math.round(t * 30), (png) => jpeg(png, join(assets, `film-${name}.jpg`))];
+  await frames(join(examples, 'astra/video.tsx'), [second(5.6, 'astra')]);
+  await frames(join(examples, 'descent/video.tsx'), [second(20.6, 'descent')]);
+  await frames(join(examples, 'first-light/video.tsx'), [second(15.4, 'first-light')]);
+  await frames(join(examples, 'showcase/stills.tsx'), [[{ second: 21, width: 1920, height: 1080 }, 0, (png) => jpeg(png, join(assets, 'film-showcase.jpg'))]]);
+}
+// The covers of the other films are moments of theirs, words and all.
+if (!wanted.length || wanted.includes('covers')) {
+  const cover = (name, props, t) => [props, Math.round(t * 30), (png) => writeFileSync(join(out, `cover-${name}.png`), png)];
+  await frames(join(films, 'hundred/video.tsx'), [cover('hundred-wide', { vertical: false }, 14.5), cover('hundred-tall', { vertical: true }, 14.5)]);
+  await frames(join(films, 'marbles/video.tsx'), [cover('marbles-tall', {}, 3.1)]);
+  await frames(join(films, 'race/video.tsx'), [cover('race-tall', {}, 7.9)]);
+}
+const SIZES = ['hero', 'architecture', 'films', 'social', 'cover-showcase-wide', 'cover-showcase-tall', 'cover-lighthouse-wide', 'cover-lighthouse-tall', 'card-announce', 'card-kiln', 'card-code', 'card-speed', 'avatar', 'avatar-light'];
+const names = wanted.filter((n) => SIZES.includes(n)), needs = wanted.length && !names.length;
+await frames(join(here, 'video.tsx'), (names.length ? names : needs ? [] : SIZES).map((name) => [{ name }, 0, (png) => writeFileSync(join(out, `${name}.png`), png)]));
 // The README's own copies are kept with the sources.
-for (const name of ['hero', 'architecture', 'cover-lighthouse-wide']) {
-  if (!names.length || names.includes(name)) await jpeg(readFileSync(join(out, `${name}.png`)), join(here, `${name}.jpg`));
+for (const name of ['hero', 'architecture', 'films', 'cover-lighthouse-wide']) {
+  if (names.length ? names.includes(name) : !needs) await jpeg(readFileSync(join(out, `${name}.png`)), join(here, `${name}.jpg`));
 }
 console.log(`Pictures in ${out}`);

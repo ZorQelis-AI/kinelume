@@ -209,7 +209,7 @@ const PLACES: Record<Place, (ctx: WorldContext) => Promise<{ update(t: number): 
         sea.follow(view(t).position);
       },
       camera: view,
-      look: (t) => ({ exposure: -1.6 * smooth(5.9, 7.4, t) }),
+      look: (t) => ({ exposure: -6 * smooth(5.5, 6.9, t) }),
     };
   },
 

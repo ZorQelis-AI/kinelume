@@ -1,5 +1,8 @@
 .copy { padding: 300px 110px 0; color: #fbf4ea; }
-.line { font: 600 96px/1.05 var(--kl-display); letter-spacing: -0.04em; width: fit-content; padding-right: 10px; }
+/* Against the bright sky of the morning the words are the wolves' colour. */
+.day { color: #2a1722; }
+.line { font: 600 96px/1.05 var(--kl-display); letter-spacing: -0.04em; width: fit-content; padding-right: 10px; text-shadow: 0 0 34px rgb(8 18 38 / 0.5); }
+.day .line { text-shadow: none; }
 .title { color: #fbf4ea; }
 .name { position: absolute; left: 0; width: 1080px; top: 1290px; text-align: center; font: 600 190px/1 var(--kl-display); letter-spacing: 0.16em; padding-left: 0.16em; box-sizing: border-box; }
 .by { position: absolute; left: 0; width: 1080px; top: 1510px; text-align: center; font: 500 38px/1 var(--kl-body); color: #c9d3e6; }

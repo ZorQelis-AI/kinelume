@@ -75,7 +75,7 @@ function Film({ vertical }: { vertical: boolean }) {
         <Layer className="time">
           <Motion id="time-a" className="head" enter="rise" at={0.2}>All of them, in</Motion>
           <Motion id="time-b" className="number" enter="rise" at={0.45} distance={120} duration={0.9}>{SECONDS}<span>s</span></Motion>
-          <Motion id="time-c" className="proof" enter="fade" at={0.9}>100 videos of 4 seconds, 1080 × 1920, on one PC with an RTX 5060 Ti</Motion>
+          <Motion id="time-c" className="proof" enter="fade" at={0.9}>1080p, 4 s each, one PC, RTX 5060 Ti</Motion>
         </Layer>
         <Sfx sound="impact" at={0.5} gain={0.55} />
       </Scene>

@@ -1,6 +1,6 @@
 # 3D: modelling, camera, light, screens
 
-Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code
+Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code · 12 Hard things, and where they are done
 
 ## 1. How it works
 
@@ -95,7 +95,7 @@ Keep the 3D on one side and the copy on the other. Push the 3D sideways by movin
 
 ## 10. Worlds: your own three.js
 
-For film-style 3D (sparks, smoke, light shafts, water, planets, machines, title reveals) write the scene in three.js and let KineLume be the camera: it adds depth of field, motion blur, soft shadows, glow, tone mapping, caching and encoding. A small one to start from is `templates/kiln/`; two whole films are in KineLume's own folder (`examples/showcase`, `examples/lighthouse`).
+For film-style 3D (sparks, smoke, light shafts, water, planets, machines, title reveals) write the scene in three.js and let KineLume be the camera: it adds depth of field, motion blur, soft shadows, glow, tone mapping, caching and encoding. A small one to start from is `templates/kiln/`; whole films are in KineLume's own folder (`examples/`, `films/`; section 12 says what to find where).
 
 ```tsx
 <Scene3D lighting="none" samples={48} look={{ tonemap: 'agx', glow: 0.1 }}><World src="worlds/lamp.ts" props={{ warm: true }} /></Scene3D>
@@ -159,7 +159,7 @@ Three.js comes from KineLume (do not install another copy for rendering); add `@
 
 ## 11. Kiln: models written in code
 
-Kiln (`kinelume/kiln`) is KineLume's modeler. A model is a TypeScript file: outlines become plates, profiles are turned, wires follow paths, soft shapes melt together, terrain rises from a height function, and named parts get finishes. It is built in the render page, so there is no other program, no export step and no model file. Use it for anything section 4 cannot make: machines with holes and bevels, gears that mesh, cases and cups, logos in relief, buildings, terrain, trees, creatures, cables. Do not reach for Blender or another tool: the lighthouse of `examples/lighthouse/models/lighthouse.ts` (38 parts, 200 000 triangles: terrain, tower, cottage, gulls) and the kiln, lens and teapot of `examples/showcase/models` are Kiln files of 60 to 250 lines. `templates/kiln/` has a small one to start from.
+Kiln (`kinelume/kiln`) is KineLume's modeler. A model is a TypeScript file: outlines become plates, profiles are turned, wires follow paths, soft shapes melt together, terrain rises from a height function, and named parts get finishes. It is built in the render page, so there is no other program, no export step and no model file. Use it for anything section 4 cannot make: machines with holes and bevels, gears that mesh, cases and cups, logos in relief, buildings, terrain, trees, creatures, cables. Do not reach for Blender or another tool: the lighthouse of `films/lighthouse/models/lighthouse.ts` (38 parts, 200 000 triangles: terrain, tower, cottage, gulls) and the kiln, lens and teapot of `examples/showcase/models` are Kiln files of 60 to 250 lines. `templates/kiln/` has a small one to start from.
 
 ```ts
 // models/clock.ts
@@ -244,3 +244,21 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 | `noise(x, y, z)`, `fbm(x, y, z, octaves)`, `random(seed)` (`.range`, `.int`, `.pick`), `normals(geometry, crease)`, `KilnError`, `Outline`, `Form`, `Field`, `Part`, `Model`, `Repeat` | the same on every machine and run |
 
 Costs and habits: a model is rebuilt each time its scene is loaded, so keep it to about a second (the lighthouse, 200 000 triangles, takes about half a second). Take randomness from `random(seed)` and `noise`, never `Math.random`. In Node, `await ready()` once before booleans, lettering or `sdf` (`node --import tsx make.ts`); worlds and models have it done.
+
+## 12. Hard things, and where they are done
+
+Paths are in KineLume's own folder. Read the file before writing your own.
+
+| You need | Look at | What makes it work |
+|---|---|---|
+| An animal that runs | `examples/astra/models/wolf.ts`, `worlds/wolf.ts` | One closed `sdf` body, never separate parts. Bones as segments of the resting body; each point belongs to the bones it is near (never to the leg of the other side). A pose is a function of the stride's phase: first where each paw is (still on the ground while it pushes), then two-bone reach for the leg above. Speed over the ground = stride length x strides per second, or the paws slide |
+| Fur, grass, moss | `wolf()` in `examples/astra/worlds/wolf.ts` | 15 to 20 copies of the skin, each a little further out, cut into strands by `kHash` of the resting position; darker near the skin; light from behind |
+| Water from inside and above | `examples/descent/worlds/water.ts`, `films/lighthouse/worlds/lighthouse.ts` | One colour for up, side and down; fog; shafts on planes one behind the other; `web()` for dancing light. From below, the surface is a mirror outside a cone of 97 degrees |
+| A drop, a lens | `leaf` in `examples/descent/worlds/deep.ts` | A shader that looks up the background upside down, plus a bright rim and two highlights; real transmission of a dark room is invisible |
+| Things that swim or fly together | `kelp` in the same file | One path, each with its own lag and offset; the tail beats in the vertex shader |
+| Glowing, see-through bodies | `jelly` in the same file | Additive shaders: strong at the edges, weak in the middle; the beat runs along the body with a delay |
+| Particles that write a word | `title` in the same file | Points chosen inside `typeface().outline(...)`, handed over as a texture read with `gl_InstanceID` |
+| Many screens that play | `films/hundred/worlds/wall.ts` | Frames laid out in one picture, a cell chosen in the shader (`flat` varyings for its number); `kShown` for true colours |
+| Something that bounces in time with sound | `films/marbles/tune.ts` | The arc between two hits is worked out from their times, and the sound is made from the same list |
+| A cut into a picture | `examples/first-light/worlds/projector.ts`, `make.mjs` | The picture in the scene is the next scene's first frame, and the camera stops where it fills the view |
+| Snow on trees and rocks | `examples/astra/worlds/winter.ts` | Laid in the shader by which way a surface faces, after the normal is known |

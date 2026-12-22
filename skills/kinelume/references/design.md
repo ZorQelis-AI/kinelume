@@ -47,7 +47,7 @@ Each is a `theme.ts` and a `style.css` in `templates/directions/<name>/`, sharin
 | `poster` | cobalt `#1f3cff`, off-white `#f6f1e6`, yellow `#ffd400`, black `#0d0d0d` | huge type with hard shadows, thick black outlines, offset block shadows | consumer, events, music, anything loud and friendly |
 | `soft-studio` | warm gray `#e9e6e1`, navy `#1c2330`, blue `#2a5cf0`, white cards | soft shadows, round corners, pill labels, three cards across | product tours, apps, calm brand films |
 
-Two finished films in KineLume's own folder show how far one idea can carry: `examples/showcase` (a pipeline told as an optical bench, daylight, one accent that always means light) and `examples/lighthouse` (one model built call by call at dusk). Read their `STORYBOARD.md` and `video.tsx` for the method, not to copy the look.
+Finished films in KineLume's own folder show how far one idea can carry. `examples/`: `showcase` (a pipeline told as an optical bench), `first-light` (each light leads to the next), `descent` (one fall, one sentence, one number that counts), `astra` (large shapes for a tall screen). `films/`: `lighthouse` (one model built call by call), `hundred` (a template and the 100 films it really made), `marbles` (picture and sound from one list of notes), `race` (a film that shows its own render). Read a `STORYBOARD.md` and its `video.tsx` for the method, not to copy the look. What they share: one idea that fits in a sentence, copy that reads as one sentence across the scenes, one source of light in each shot, and numbers on screen that were measured.
 
 Each direction's sound and 3D stance, so picture and sound agree:
 

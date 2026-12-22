@@ -1,7 +1,7 @@
 // Astra's five shots. Each is its own place in the same winter; the wolves are the same six.
 import * as THREE from 'three';
 import { fbm, form, normals, random } from 'kinelume/kiln';
-import { defineWorld, noiseGLSL, particles } from 'kinelume/world';
+import { defineWorld, particles } from 'kinelume/world';
 import { HOURS, ground, winter, type V3 } from './winter';
 import { gallop, skin, stand, wolf } from './wolf';
 
@@ -107,7 +107,8 @@ export default defineWorld<{ shot: Shot }>(async (ctx, { shot }) => {
       mesh.castShadow = mesh.receiveShadow = true;
       root.add(mesh);
     }
-    const SLOW = SPEED * 0.33, pack = [0, 1, 2].map((i) => { const w = wolf(geometry, FURS(i, { fur: 0.036, shells: 16 })); root.add(w.group); return { w, start: 0.1 + i * 1.12, z: [0, -0.7, 0.45][i]!, size: PACK[i]![3] }; });
+    // The first is already in the air at the cut; one follows on every fifth beat.
+    const SLOW = SPEED * 0.25, pack = [0, 1, 2, 3, 4].map((i) => { const w = wolf(geometry, FURS(i, { fur: 0.036, shells: 16 })); root.add(w.group); return { w, start: -1.05 + i * 1.25, z: [0, -0.7, 0.45, -0.3, 0.2][i]!, size: PACK[i]![3] }; });
     return {
       update(t) {
         for (const { w, start, z, size } of pack) {
@@ -118,21 +119,27 @@ export default defineWorld<{ shot: Shot }>(async (ctx, { shot }) => {
           w.pose(gallop(phase));
           w.group.scale.setScalar(size);
           w.group.position.set(x, 1.15 * air, z);
-          w.group.rotation.z = u > 0 && u < 1 ? mix(0.2, -0.22, u) : 0;
+          w.group.rotation.z = u > 0 && u < 1 ? 0.17 * Math.sin(u * Math.PI * 2) : 0;
           w.group.visible = Math.abs(x) < 9;
         }
         place.follow(0, 0, [0, 0, 8]);
       },
-      camera: (t) => ({ position: [mix(-0.5, 0.5, t / 5), -0.9, 12.6], target: [0, 1.7, 0], fov: 31, aperture: 0.015 }),
+      camera: (t) => ({ position: [mix(-0.5, 0.5, t / 5), -0.9, 14.2], target: [0, 1.75, 0], fov: 31, aperture: 0.015 }),
       look: () => ({ exposure: -0.05 }),
     };
   }
 
   // ---- running: the plain, close beside them, and the trees ----
   const wood = shot === 'trees', rng = random(5), start = -30;
-  const trees = wood ? Array.from({ length: 330 }, () => { const x = start + rng.range(-14, 82), front = rng() < 0.03, z = front ? rng.range(4.2, 5) : -5 - rng() ** 1.1 * 50; return { at: [x, ground(x, z) - 0.1, z] as V3, size: front ? rng.range(1.5, 1.9) : rng.range(1.0, 2.1), turn: rng.range(0, 6.28) }; })
+  const trees = wood ? Array.from({ length: 330 }, () => { const x = start + rng.range(-14, 82), z = -5 - rng() ** 1.1 * 50; return { at: [x, ground(x, z) - 0.1, z] as V3, size: rng.range(1.0, 2.1), turn: rng.range(0, 6.28) }; })
     : Array.from({ length: 60 }, () => { const x = start + rng.range(-30, 110), z = -16 - rng() * 46; return { at: [x, ground(x, z) - 0.1, z] as V3, size: rng.range(0.9, 1.9), turn: rng.range(0, 6.28) }; });
   const place = await winter(ctx, wood ? HOURS.dusk : { ...HOURS.dawn, from: (shot === 'run' ? [-1, 0.17, -0.42] : [-0.1, 0.15, -1]) as V3 }, { trees, center: [10, -18], width: 190, depth: 100, flakes: wood ? 1500 : 900, hills: !wood, haze: wood ? 0.03 : 0.0125 });
+  // Bare trunks between us and them: they pass quickly, and never hide the pack.
+  if (wood) for (let x = start - 6; x < start + 70; x += rng.range(3.2, 7.5)) {
+    const z = rng.range(4.1, 5.3), trunk = new THREE.Mesh(new THREE.CylinderGeometry(rng.range(0.045, 0.07), rng.range(0.08, 0.13), 11, 14), new THREE.MeshStandardMaterial({ color: '#1a2233', roughness: 0.95 }));
+    trunk.position.set(x, ground(x, z) + 5.3, z); trunk.rotation.z = rng.range(-0.05, 0.05); trunk.castShadow = true;
+    root.add(trunk);
+  }
   const pack = PACK.map(([ahead, aside, phase, size], i) => { const w = wolf(geometry, FURS(i, shot === 'beside' && i === 0 ? { fur: 0.04, shells: 20, eyes: 0.3 } : {})); w.group.scale.setScalar(size); root.add(w.group); return { w, ahead, aside, phase }; });
   const lead = (t: number) => start + SPEED * t;
   // What their paws throw up.

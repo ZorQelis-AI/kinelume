@@ -1,1 +1,1 @@
-export { default } from '../../../examples/lighthouse/worlds/lighthouse';
+export { default } from '../../../films/lighthouse/worlds/lighthouse';

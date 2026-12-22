@@ -1,6 +1,6 @@
 // The mark, cut from solid with Kiln: the bar and the lower ray in ink, the upper ray made of light.
 import * as THREE from 'three';
-import { finish, form, model, outline, part } from 'kinelume/kiln';
+import { finish, model, outline, part } from 'kinelume/kiln';
 import { defineWorld } from 'kinelume/world';
 import { bar, box, colours, lit, ray, type Point } from '../../../brand/mark';
 import { daylight, mix, settle, smooth, workshop } from './kit';
