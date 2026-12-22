@@ -1,0 +1,11 @@
+.sky { background: #ffe0cb; color: #14171c; }
+.sky.evening { background: #1f2a44; color: #f3f1ec; }
+.sun { position: absolute; border-radius: 50%; background: #ff5a2b; }
+.evening .sun { background: #f7ead2; }
+.title { position: absolute; font: 700 196px/0.92 var(--kl-display); letter-spacing: -0.05em; }
+.wide .sun { width: 740px; height: 740px; left: 1040px; top: 130px; }
+.wide .title { left: 110px; top: 120px; }
+.tall .sun { width: 860px; height: 860px; left: 110px; top: 700px; }
+.tall .title { left: 100px; top: 220px; font-size: 216px; }
+.square .sun { width: 860px; height: 860px; left: 460px; top: 430px; }
+.square .title { left: 100px; top: 100px; font-size: 220px; }

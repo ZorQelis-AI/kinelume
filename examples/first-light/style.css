@@ -1,9 +1,0 @@
-.film { position: absolute; inset: 0; color: var(--kl-text); font-family: var(--kl-display); }
-.line { position: absolute; font-weight: 500; font-size: 78px; line-height: 1.04; letter-spacing: -0.032em; }
-.low-left { left: 130px; bottom: 124px; }
-.low-right { right: 130px; bottom: 124px; text-align: right; }
-.high-left { left: 130px; top: 128px; }
-.beats { left: 130px; top: 112px; font-size: 92px; line-height: 1.14; letter-spacing: -0.04em; }
-.beats > div { display: block; }
-.end { position: absolute; left: 0; right: 0; bottom: 150px; text-align: center; font-weight: 500; font-size: 60px; letter-spacing: -0.028em; }
-.proof { position: absolute; left: 0; right: 0; bottom: 92px; text-align: center; font-family: var(--kl-body); font-weight: 450; font-size: 27px; letter-spacing: 0.01em; color: var(--kl-muted); }

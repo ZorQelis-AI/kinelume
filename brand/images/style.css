@@ -1,0 +1,48 @@
+h1, h2, p, b, i { margin: 0; font-style: normal; }
+.full { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+.hero h1 { position: absolute; left: 990px; top: 300px; font: 700 250px/1 var(--kl-display); letter-spacing: -0.05em; }
+.hero p { position: absolute; left: 1002px; top: 590px; font: 400 62px/1.3 var(--kl-body); color: #4a505a; }
+.hero.small h1 { left: 566px; top: 212px; font-size: 134px; }
+.hero.small p { left: 573px; top: 368px; font-size: 34px; }
+
+/* The strip */
+.architecture { padding: 70px 80px; background: #f3f1ec; color: #14171c; }
+.strip { background: #14171c; padding: 0 14px; }
+.holes { height: 46px; background: radial-gradient(circle at center, transparent, transparent), repeating-linear-gradient(90deg, transparent 0 16px, #f3f1ec 16px 38px, transparent 38px 46px); background-size: 100% 22px; background-position: 0 12px; background-repeat: no-repeat; }
+.frames { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
+.frames img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+.captions { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-top: 40px; padding: 0 14px; }
+.captions h2 { font: 700 46px/1.1 var(--kl-display); letter-spacing: -0.03em; }
+.captions p { margin-top: 14px; padding-right: 26px; font: 400 27px/1.42 var(--kl-body); color: #4a505a; }
+
+.wordmark { display: flex; align-items: flex-end; font: 700 calc(1em)/0.72 var(--kl-display); letter-spacing: -0.035em; color: #14171c; }
+.wordmark svg { height: 0.7em; margin-right: 0.032em; }
+.cover .title { position: absolute; left: 96px; top: 100px; }
+.cover .wordmark { font-size: 150px; }
+.cover .title p { margin-top: 38px; font: 400 44px/1.3 var(--kl-body); color: #4a505a; }
+.cover.tall .title { left: 110px; top: 310px; }
+
+.night { color: #f3f1ec; }
+.night h1 { position: absolute; left: 96px; top: 92px; font: 700 136px/1.02 var(--kl-display); letter-spacing: -0.045em; }
+.night.tall h1 { left: 110px; top: 290px; font-size: 114px; }
+
+/* Social cards, 4:5 */
+.card h1 { position: absolute; left: 80px; top: 78px; width: 930px; font: 700 128px/1 var(--kl-display); letter-spacing: -0.05em; }
+.card p { position: absolute; left: 86px; top: 226px; width: 800px; font: 400 42px/1.4 var(--kl-body); color: #4a505a; }
+.card footer { position: absolute; left: 86px; bottom: 76px; font: 600 36px/1 var(--kl-display); }
+.card.night h1 { font-size: 116px; top: 78px; }
+.card.code { background: #14171c; color: #d9d6ce; }
+.card.code pre { position: absolute; left: 80px; top: 78px; margin: 0; font: 500 40px/1.42 'Cascadia Code', Consolas, monospace; }
+.card.code .tag { color: #ff7a4f; } .card.code .string { color: #ffc58a; }
+.card.code img { position: absolute; left: 0; top: 540px; width: 1080px; height: 607px; }
+.card.code h1 { top: 1202px; font-size: 76px; color: #f3f1ec; }
+.card.speed { background: #ff5a2b; }
+.card.speed h1 { width: 800px; font-size: 104px; }
+.card.speed b { position: absolute; left: 60px; top: 480px; font: 700 600px/0.8 var(--kl-display); letter-spacing: -0.06em; }
+.card.speed i { font-size: 280px; letter-spacing: 0; margin-left: 20px; }
+.card.speed p { top: auto; bottom: 84px; width: 620px; color: #14171c; font: 500 34px/1.4 var(--kl-body); }
+
+.avatar { background: #14171c; display: grid; place-items: center; }
+.avatar.light { background: #f3f1ec; }
+.avatar svg { height: 560px; transform: translateX(14px); }

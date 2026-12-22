@@ -1,160 +1,126 @@
-// The KineLume showcase: every authoring route in one video.
-import { gsap } from 'gsap';
-import {
-  Backdrop, Group, Gsap, HtmlClip, Instances, Layer, Live, Mesh, Motion, Music, Particles, Scene, Scene3D, Sfx,
-  Stagger, Text3D, Words, camera, defineVideo, material, shape, themes, tween, spin, keys,
-} from 'kinelume';
-import './showcase.css';
+// The bench: KineLume's architecture, told as a machine. 48 seconds, in both shapes from this one file:
+//   kinelume render examples/showcase --motion-blur 4
+//   kinelume render examples/showcase --motion-blur 4 --props '{"vertical":true}' -o examples/showcase/out/showcase-9x16.mp4
+// Every object is a Kiln model (models/), every word is HTML, every sound is synthesised. See STORYBOARD.md.
+import { Layer, Motion, Music, Scene, Scene3D, Sfx, Words, World, defineVideo, useVideo } from 'kinelume';
+import { Pictures } from './pictures';
+import theme from './theme';
+import './style.css';
 
-const theme = themes.aurora;
+const COPY = {
+  lamp: 'Every frame starts as code.',
+  write: [['Write', 'the scene.'], 'React says what. CSS says how it looks.'],
+  photograph: [['Photograph', 'it once.'], 'Chrome draws each element one time. After that, it only moves.'],
+  kiln: [['Fire', 'the models.'], 'Kiln is KineLume’s own 3D modeler. Its models are code too.'],
+  compose: [['Line', 'everything up.'], 'The GPU does the moving.'],
+  change: ['Change one scene.', 'Render one scene.'],
+  formats: ['One file.', 'Every shape.'],
+  speed: ['10 seconds of video.', 'Rendered in', '3.8'],
+  proof: '1080p30, median of four runs, RTX 5060 Ti',
+  end: ['Video, written as code.', 'Now with Kiln, its own 3D modeler.', 'by ZorQelis AI'],
+} as const;
 
-const cards = [
-  { n: '01', title: 'Structure', tool: 'React + TypeScript', body: 'What exists, and when. Typed, so mistakes fail early.', code: '<Scene id="intro">' },
-  { n: '02', title: 'Look', tool: 'HTML + CSS', body: 'Any layout, type or effect the browser can draw.', code: 'backdrop, grid, gradient' },
-  { n: '03', title: 'Motion', tool: 'GPU first, GSAP too', body: 'The GPU moves photographs. The browser rests.', code: 'enter="rise"' },
-];
-
-/** Frame-driven React: a chart that is a pure function of time. */
-function Chart({ time }: { time: number }) {
-  const values = [42, 58, 51, 73, 66, 88, 96];
+/** A headline, on one line where there is room for it, and the line under it. */
+function Copy({ id, head, line, at = 0.35, until }: { id: string; head: readonly string[]; line: string; at?: number; until?: number }) {
+  const { width, height } = useVideo();
+  const rows = width > height ? [head.join(' ')] : head;
   return (
-    <div className="chart">
-      {values.map((value, i) => {
-        const p = Math.min(1, Math.max(0, (time - 0.5 - i * 0.12) / 0.9));
-        const grown = 1 - (1 - p) ** 4;
-        return (
-          <div key={i} className="bar-slot">
-            <span className="bar-value" style={{ opacity: grown }}>{Math.round(value * grown)}</span>
-            <div className="bar" style={{ height: `${value * grown * 2.8}px` }} />
-          </div>
-        );
-      })}
-    </div>
+    <Layer className="copy left">
+      {rows.map((text, i) => <Motion key={text} id={i ? `${id}-${i}` : id} className="head" enter="rise" exit={until ? 'fade' : undefined} at={at + i * 0.12} until={until} exitDuration={0.3}>{text}</Motion>)}
+      <Motion id={`${id}-line`} className="line" enter="rise" exit={until ? 'fade' : undefined} at={at + 0.3} until={until} exitDuration={0.3}>{line}</Motion>
+    </Layer>
   );
 }
 
-export default defineVideo({
-  theme,
-  render: () => (
+function Film({ vertical }: { vertical: boolean }) {
+  const { width } = useVideo();
+  const bench = (from: number, samples = 24) => (
+    <Scene3D lighting="none" samples={samples} look={{ tonemap: 'neutral', ao: 0.55, aoRadius: 0.35 }}><World src="worlds/bench.ts" props={{ from, vertical }} /></Scene3D>
+  );
+  return (
     <>
-      <Music style="ambient" gain={0.75} />
+      <Music style="cinematic" gain={0.9} arc={[[0, 0.3], [0.08, 0.34], [0.2, 0.46], [0.33, 0.56], [0.46, 0.62], [0.5, 0.7], [0.56, 0.72], [0.585, 1], [0.86, 1], [0.875, 0.6], [1, 0.25]]} />
 
-      <Scene id="intro" duration={4.2} camera={{ scale: tween(1, 1.07, { duration: 4.2, ease: 'linear' }) }}>
-        <Backdrop type="aurora" />
-        <Particles type="dust" count={240} seed={3} />
-        <Layer className="center">
-          <Motion enter="blur" at={0.2} className="kicker">A video framework for AI agents</Motion>
-          <Motion id="title" enter="tilt" at={0.45} duration={1.2} depth={0.4} className="title">KineLume</Motion>
-          <Motion enter="reveal" at="title.land-0.5" duration={0.9} className="rule" />
-          <Words className="sub" text="Typed structure. Web looks. GPU motion." at="title.land-0.35" step={0.09} />
-        </Layer>
-        <Sfx sound="whoosh" at={0.3} gain={0.7} />
-        <Sfx sound="impact" at="title.land-0.55" gain={0.55} />
+      <Scene id="lamp" duration={4}>
+        {bench(0)}<Pictures />
+        <Layer className="copy left"><Words id="hook" text={COPY.lamp} className="head" at={0.25} step={0.07} until={3.7} exit="fade" exitDuration={0.3} /></Layer>
+        <Sfx sound="click" at={0.45} gain={0.8} />
+        <Sfx sound="impact" at={0.5} gain={0.4} />
+        <Sfx sound="riser" at={2.4} gain={0.45} />
       </Scene>
 
-      <Scene id="hybrid" duration={6.6} transition="zoom">
-        <Backdrop type="gradient" />
-        <Layer className="page">
-          <Motion id="heading" enter="rise" at={0.35} className="heading">One job for each technology</Motion>
-          <div className="cards">
-            <Stagger at={0.7} step={0.22}>
-              {cards.map((card) => (
-                <Motion key={card.n} id={`card-${card.n}`} enter="tilt" duration={1} className="card">
-                  <span className="card-number">{card.n}</span>
-                  <h2>{card.title}</h2>
-                  <h3>{card.tool}</h3>
-                  <p>{card.body}</p>
-                  <code>{card.code}</code>
-                </Motion>
-              ))}
-            </Stagger>
-          </div>
-          <Gsap
-            className="meter"
-            enter="fade"
-            at={1.6}
-            timelineAt={1.8}
-            build={(root) => {
-              const fill = root.querySelector('.meter-fill')!;
-              const label = root.querySelector('.meter-label')!;
-              const count = { value: 0 };
-              return gsap.timeline()
-                .fromTo(fill, { scaleX: 0 }, { scaleX: 1, duration: 2.2, ease: 'power3.inOut' }, 0)
-                .to(count, { value: 100, duration: 2.2, ease: 'power3.inOut', onUpdate: () => { label.textContent = `GSAP timeline ${Math.round(count.value)}%`; } }, 0);
-            }}
-          >
-            <span className="meter-label">GSAP timeline 0%</span>
-            <div className="meter-track"><div className="meter-fill" /></div>
-          </Gsap>
-        </Layer>
-        <Sfx sound="pop" at="card-01.enter" />
-        <Sfx sound="pop" at="card-02.enter" />
-        <Sfx sound="pop" at="card-03.enter" />
+      <Scene id="write" duration={6}>
+        {bench(4)}<Pictures />
+        <Copy id="write-head" head={COPY.write[0]} line={COPY.write[1]} />
+        {Array.from({ length: 12 }, (_, i) => <Sfx key={i} sound="tick" at={0.5 + i * 0.125} gain={0.35} />)}
       </Scene>
 
-      <Scene id="fallback" duration={4.6} transition="wipe">
-        <Backdrop type="grid" intensity={0.55} speed={1.4} />
-        <Layer className="page">
-          <Motion enter="left" at={0.3} className="heading left">Or drive every frame yourself</Motion>
-          <Motion enter="fade" at={0.5} className="note">Live React on the left, a plain HTML file on the right.</Motion>
-          <Live className="chart-card" enter="rise" at={0.4}>
-            {({ time }) => <Chart time={time} />}
-          </Live>
-        </Layer>
-        <Layer>
-          <HtmlClip src="clips/orbit.html" enter="scale" at={0.5} style={{ left: 1070, top: 250, width: 720, height: 720 }} />
-        </Layer>
-        <Sfx sound="whoosh" at="fallback.start" gain={0.6} />
-        <Sfx sound="tick" at="fallback.start+0.9" />
+      <Scene id="photograph" duration={6}>
+        {bench(10)}<Pictures />
+        <Copy id="photo-head" head={COPY.photograph[0]} line={COPY.photograph[1]} />
+        <Sfx sound="whoosh" at={1.9} gain={0.5} />
+        {[2.9, 3.5, 4.1].map((at) => <Sfx key={at} sound="click" at={at} gain={0.9} />)}
       </Scene>
 
-      <Scene id="depth" duration={5.6} transition={{ type: 'zoom', duration: 0.8 }}>
-        <Backdrop type="spotlight" intensity={0.9} />
-        <Particles type="bokeh" count={36} seed={11} />
-        <Layer id="app" texture size={[390, 844]} className="app">
-          <div className="app-status"><span>9:41</span><span>●●●</span></div>
-          <p className="app-kicker">Now playing</p>
-          <div className="app-art"><div className="app-orb" /></div>
-          <h2>Northern Light</h2>
-          <p className="app-sub">KineLume Sessions</p>
-          <div className="app-progress"><div /></div>
-          <div className="app-controls"><span>‹‹</span><span className="app-play">❚❚</span><span>››</span></div>
-        </Layer>
-        <Scene3D
-          camera={camera.orbit({ radius: 12, height: keys([0, 1.6], [5.6, 0.4, 'inOutCubic']), azimuth: tween(-24, 16, { duration: 5.6, ease: 'inOutCubic' }), fov: 30, aperture: 0.07 })}
-          samples={6}
-          ground={-3.05}
-        >
-          <Group position={[2.4, keys([0, -1.2], [1.6, 0.05, 'outExpo']), 0]} rotation={[tween(14, -3, { duration: 2.4, ease: 'outExpo' }), tween(-62, -14, { duration: 2.8, ease: 'outExpo' }), -3]}>
-            <Mesh geo={shape.box(2.46, 5.12, 0.3, { radius: 0.4, bevel: 0.13 })} material={material.metal('#3a3f55')} />
-            <Mesh geo={shape.plane(2.26, 4.892, 0.3)} material={material.screen('app')} position={[0, 0, 0.153]} />
-          </Group>
-          <Mesh geo={shape.torus(0.95, 0.24)} material={material.metal(theme.colors.accent, { roughness: 0.18 })} position={[4.7, 1.5, -2.2]} rotation={[spin(26, 30), spin(34), 0]} />
-          <Mesh geo={shape.sphere(0.62)} material={material.metal('#cfe9ff', { roughness: 0.08 })} position={[0.5, keys([0, -2], [2, -1.55, 'outCubic'], [5.6, -1.25, 'inOutCubic']), 1.3]} />
-          <Mesh geo={shape.box(1, 1, 1, { radius: 0.2 }).subtract(shape.sphere(0.62))} material={material.plastic(theme.colors.accent2)} position={[4.6, -1.7, 0.2]} rotation={[spin(22, 20), spin(31, 40), 10]} />
-          <Text3D text="3D" size={2.3} depth={0.5} material={material.metal('#8f86ff', { roughness: 0.24 })} position={[-0.4, 1.7, -4]} rotation={[0, tween(-22, 10, { duration: 5.6 }), 0]} />
-          <Instances geo={shape.box(0.11, 0.11, 0.11, { radius: 0.02 })} material={material.emissive(theme.colors.accent2, 1.6)} count={60} layout="ring" spacing={2.5} wave={0.2} position={[2.6, -0.9, 0]} rotation={[0, spin(9), 0]} />
-        </Scene3D>
-        <Layer className="side">
-          <Motion enter="rise" at={0.6} className="kicker">KineLume 3D</Motion>
-          <Words className="heading wrap" text="Model, light and animate in one timeline" at={0.8} step={0.07} />
-          <Motion enter="rise" at={1.7} className="note">Closed meshes built on the CPU. Physically based rendering on the GPU.</Motion>
-        </Layer>
-        <Sfx sound="whoosh" at="depth.start" />
-        <Sfx sound="impact" at="depth.start+0.7" gain={0.4} />
+      <Scene id="kiln" duration={8}>
+        {bench(16)}<Pictures />
+        <Copy id="kiln-head" head={COPY.kiln[0]} line={COPY.kiln[1]} />
+        <Sfx sound="boom" at={1.0} gain={0.45} />
+        <Sfx sound="whoosh" at={2.5} gain={0.4} />
+        <Sfx sound="shimmer" at={5.2} gain={0.5} />
       </Scene>
 
-      <Scene id="outro" duration={3.8} transition="iris">
-        <Backdrop type="aurora" speed={1.6} />
-        <Particles type="confetti" count={170} seed={8} at={0.8} />
-        <Layer className="center">
-          <Motion id="logo" enter="pop" at={0.45} duration={1} className="title">KineLume</Motion>
-          <Words className="sub" text="Describe it once. Render it anywhere." at="logo.land-0.4" />
-          <Motion enter="rise" at="logo.land" className="pill">Apache 2.0 · open source</Motion>
+      <Scene id="compose" duration={6}>
+        {bench(24)}<Pictures />
+        <Copy id="compose-head" head={COPY.compose[0]} line={COPY.compose[1]} at={0.1} until={2.6} />
+        <Sfx sound="swell" at={2.6} gain={0.6} />
+        <Sfx sound="impact" at={4} gain={0.5} />
+      </Scene>
+
+      <Scene id="change" duration={4}>
+        {bench(30)}
+        <Layer className="copy center">
+          <Motion id="change-a" className="head" enter="rise" at={0.2}>{COPY.change[0]}</Motion>
+          <Motion id="change-b" className="head" enter="rise" at={1.5}>{COPY.change[1]}</Motion>
         </Layer>
-        <Sfx sound="riser" at="outro.start-1.2" gain={0.5} />
-        <Sfx sound="shimmer" at="logo.enter+0.1" />
+        <Sfx sound="whoosh" at={1.5} gain={0.5} />
+        <Sfx sound="click" at={2.9} gain={0.9} />
+      </Scene>
+
+      <Scene id="formats" duration={4}>
+        {bench(34)}
+        <Layer className="copy center"><Motion id="formats-head" className="head" enter="rise" at={0.2}>{COPY.formats[0]}{vertical ? <br /> : ' '}{COPY.formats[1]}</Motion></Layer>
+        {[0, 1, 2].map((k) => <Sfx key={k} sound="pop" at={0.35 + k * 0.35} gain={0.7} />)}
+      </Scene>
+
+      <Scene id="speed" duration={4} transition={{ type: 'wipe', duration: 0.5 }}>
+        <Layer className="speed">
+          <Motion id="ten" className="head" enter="rise" at={0.35}>{vertical ? <>10 seconds<br />of video.</> : COPY.speed[0]}</Motion>
+          <Motion id="in" className="head" enter="rise" at={0.85}>{COPY.speed[1]}</Motion>
+          <Motion id="seconds" className="number" enter="rise" at={1} distance={width / 8} duration={0.9}>{COPY.speed[2]}<span>s</span></Motion>
+          <Motion id="proof" className="proof" enter="fade" at={0.9} duration={0.5}>{COPY.proof}</Motion>
+        </Layer>
+        <Sfx sound="whoosh" at={0} gain={0.55} />
+        <Sfx sound="impact" at="seconds.enter+0.2" gain={0.55} />
+      </Scene>
+
+      <Scene id="mark" duration={6}>
+        <Scene3D lighting="none" samples={24} look={{ tonemap: 'neutral', ao: 0.4, aoRadius: 0.3 }}><World src="worlds/mark.ts" props={{ vertical }} /></Scene3D>
+        <Layer className="end">
+          <Motion id="name" className="name" enter="rise" at={1.45} duration={0.9}>KineLume</Motion>
+          <Motion id="promise" className="promise" enter="rise" at={1.9}>{COPY.end[0]}<br />{COPY.end[1]}</Motion>
+          <Motion id="by" className="by" enter="fade" at={2.5}>{COPY.end[2]}</Motion>
+        </Layer>
+        <Sfx sound="click" at={0.4} gain={0.7} />
+        <Sfx sound="stinger" at={1.45} gain={0.7} />
       </Scene>
     </>
-  ),
+  );
+}
+
+export default defineVideo<{ vertical: boolean }>({
+  width: 1920, height: 1080, fps: 30, theme,
+  props: { vertical: false },
+  calculate: ({ vertical }) => (vertical ? { width: 1080, height: 1920 } : {}),
+  render: (props) => <Film {...props} />,
 });

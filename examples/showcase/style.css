@@ -1,0 +1,40 @@
+/* Words: one size of headline, one supporting line. Ink on porcelain. */
+.copy { color: #14171c; }
+.copy.left { padding: 92px 96px; }
+.copy.center { padding: 92px 96px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.head { font: 700 116px/1 var(--kl-display); letter-spacing: -0.045em; width: fit-content; }
+.line { text-wrap: balance; margin-top: 28px; font: 400 36px/1.42 var(--kl-body); color: #4a505a; width: 1300px; }
+
+/* What hangs on the bench */
+.code { background: #14171c; color: #d9d6ce; display: flex; align-items: center; padding: 0 0 0 130px; }
+.code pre { margin: 0; font: 500 54px/1.36 'Cascadia Code', Consolas, monospace; white-space: pre; }
+.code .tag { color: #ff7a4f; } .code .string { color: #ffc58a; } .code .key { color: #a9b0bb; }
+.sky { background: #ffe0cb; }
+.sun { width: 740px; height: 740px; border-radius: 50%; background: #ff5a2b; }
+.good { font: 700 196px/0.92 var(--kl-display); letter-spacing: -0.05em; color: #14171c; }
+
+/* The number */
+.speed { background: #ff5a2b; color: #14171c; padding: 96px; }
+.number { position: absolute; right: 120px; bottom: 60px; font: 700 660px/0.8 var(--kl-display); letter-spacing: -0.06em; padding-right: 20px; }
+.number span { font-size: 330px; letter-spacing: 0; margin-left: 30px; }
+.proof { position: absolute; left: 96px; bottom: 96px; width: 460px; font: 500 28px/1.45 var(--kl-body); }
+
+/* The end */
+.end { color: #14171c; }
+.name { position: absolute; left: 900px; top: 340px; font: 700 184px/1 var(--kl-display); letter-spacing: -0.05em; padding-right: 12px; }
+.promise { position: absolute; left: 910px; top: 556px; font: 400 44px/1.42 var(--kl-body); color: #4a505a; }
+.by { position: absolute; left: 910px; top: 730px; font: 600 34px/1 var(--kl-display); }
+
+@media (max-aspect-ratio: 1/1) {
+  .copy.left, .copy.center { display: block; text-align: left; padding: 290px 110px 0; }
+  .head { font-size: 112px; }
+  .copy.center .head { font-size: 98px; }
+  .line { width: 740px; font-size: 42px; }
+  .speed { padding: 320px 110px 0; }
+  .number { right: auto; left: 90px; bottom: 700px; font-size: 560px; }
+  .number span { font-size: 280px; }
+  .proof { left: 110px; bottom: 470px; width: 760px; font-size: 32px; }
+  .name { left: 104px; top: 300px; font-size: 190px; }
+  .promise { left: 112px; top: 520px; font-size: 44px; }
+  .by { left: 112px; top: 690px; font-size: 38px; }
+}
