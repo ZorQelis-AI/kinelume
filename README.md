@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/images/hero.jpg" alt="KineLume: video, written as code" width="100%"></p>
 
-KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music is written as code too, with 54 instruments and 46 sound effects that KineLume plays itself; your own footage, recordings and 3D files work beside it. Captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
+KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music is written as code too, with 59 instruments and 46 sound effects that KineLume plays itself; your own footage, recordings and 3D files work beside it. Captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
 
 It is made for people who write code and for AI agents that write it for them.
 
