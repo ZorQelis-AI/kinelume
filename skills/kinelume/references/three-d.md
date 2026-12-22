@@ -216,7 +216,7 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 | `form.grid(width, depth, { cells, height: (x, z) => y, keep })` | terrain; `cells` is one number (64) or `[across, along]`; `keep(x, z, y)` drops cells (under water) |
 | `form.patch((u, v) => [x, y, z], { cells })`, `form.loft(rows, { caps, closed })`, `form.polygon(points)`, `form.from(geometry)` | sails, hulls, shells; flat pieces from `[x, y]` or `[x, y, z]` points (`form.polygon(outline.rect(3, 2, { round: 0.2 }).loops[0].outer)` is a screen); a three.js geometry |
 | `.move`, `.rotate(x, y, z)` (degrees: about x, then y, then z), `.scale`, `.mirror('x')`, `.center({ ground })`, `.flip()` | placing |
-| `.bend(degrees, { along, towards })`, `.twist(degrees, axis)`, `.taper(size, axis)`, `.refine(length)`, `.warp((p, i) => ...)`, `.displace({ amount, scale, octaves, seed, along })` | bending and roughening; `refine` first gives a coarse form the points to bend |
+| `.bend(degrees, { along, towards })`, `.twist(degrees, axis)`, `.taper(size, axis)`, `.refine(length)`, `.warp((p, i) => ...)` (change `p`, or return `[x, y, z]`), `.displace({ amount, scale, octaves, seed, along })` | bending and roughening; `refine` first gives a coarse form the points to bend |
 | `.add(...forms)`, `.subtract(...forms)`, `.intersect(form)`, `.cut(axis, at, { keep })` | booleans on closed forms (an open surface is refused: `thicken` it first) |
 | `.shell(t, { open: '+y' })`, `.thicken(t, { centre })` | walls: a hollow case, open on a flat side; a surface made solid |
 | `.round(r)`, `.fillet(r)` | rounds the outer edges, or fills the inner corners, of any solid (up to a few thousand triangles; a `bevel` is cheaper) |

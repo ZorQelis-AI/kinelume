@@ -46,7 +46,9 @@ function key(doc: VideoDoc, project: string) {
 function mixInWorker(request: MixRequest): Promise<MixReply> {
   const source = import.meta.url.endsWith('.ts');
   const worker = new Worker(new URL(source ? './mixer.ts' : './mixer.mjs', import.meta.url), {
-    workerData: request, ...(source ? { execArgv: ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href] } : {}),
+    workerData: request,
+    // Its own flags, not the program's: `node --input-type=module -e ...` would be refused by a worker that has a file.
+    execArgv: source ? ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href] : [],
   });
   return new Promise((done, fail) => {
     worker.once('message', done);

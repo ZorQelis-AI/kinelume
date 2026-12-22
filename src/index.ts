@@ -11,7 +11,7 @@ export { parseCaptions, splitCaptions, type Caption, type CaptionWord } from './
 export { defineTheme, themes } from './authoring/theme';
 export type { ThemeInput } from './authoring/theme';
 export { useVideo } from './authoring/context';
-export { curve, tween, keys, spin } from './shared/anim';
+export { curve, ease, evaluate, tween, keys, spin } from './shared/anim';
 export type { Anim, EaseName, Easing } from './shared/anim';
 export type { Theme, Effects, PresetName, TransitionName, TransitionSpec } from './shared/types';
 

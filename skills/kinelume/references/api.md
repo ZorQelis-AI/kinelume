@@ -105,6 +105,7 @@ These are drawn again whenever their pixels change (slower than `Motion`; see ro
 
 - A value is a number, `tween(from, to, { at, duration, ease })` (`at` 0, `duration` 1, `ease` inOutCubic), `keys([t, v, ease?], ...)` (time in seconds from the element's start, easing used to reach that key), `curve([t, v], ...)` (a smooth path through every point that does not stop at them: camera moves), or `spin(degreesPerSecond, from = 0)`.
 - Eases: `linear hold inSine outSine inOutSine inQuad outQuad inOutQuad inCubic outCubic inOutCubic inQuart outQuart inOutQuart inExpo outExpo inOutExpo inCirc outCirc inOutCirc inBack outBack inOutBack outElastic outBounce spring`, or the four numbers of a CSS `cubic-bezier()`: `ease: [0.2, 0, 0, 1]`. `hold` stays and then jumps.
+- In a `Live` function, `ease('outExpo', share)` gives an easing by itself (it stays at its ends below 0 and above 1), and `evaluate(value, time, 0)` reads any of the values above at a time.
 - A value that cannot be evaluated (not a number, keys out of order, an unknown ease) is an `invalid-value` finding that names the element and the property.
 - 3D positions, rotations (degrees) and scale accept values per component: `position={[2, keys([0, -1], [1, 0.5, 'outExpo']), 0]}`.
 
