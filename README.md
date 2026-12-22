@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/images/hero.jpg" alt="KineLume: video, written as code" width="100%"></p>
 
-KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music and sound effects are generated, captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
+KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music is written as code too, with 54 instruments and 46 sound effects that KineLume plays itself; your own footage, recordings and 3D files work beside it. Captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
 
 It is made for people who write code and for AI agents that write it for them.
 
@@ -74,6 +74,34 @@ node bin/kinelume.mjs render my-video
 
 `init` writes a starter with three scenes, music and sound effects, and a `tsconfig.json` so your editor knows the types. `preview` plays it with sound and follows your edits. `render` writes `my-video/out/video.mp4`.
 
+## Sound
+
+```ts
+export default score({ tempo: 90, beats: 3 }, (m) => {
+  const box = m.track('musicbox', { room: 0.4 }), kick = m.track('kick'), pad = m.track('pad', { duck: 'kick' });
+  box.play(m.bar(0), 'E5 G5 B5 | D6:2 B5 | [C6 E6]! . A5');
+  pad.note(m.bar(0), chord('Am9', 3), 9);
+  kick.hits(m.bar(1), 'x..o.x', { step: 0.5 });
+});
+```
+
+`<Music score={score} />` plays it. A score is plain data, so it can follow a video's props, and the picture can read it (`times(score, 'kick')`). Each instrument is modelled the way the real one works: strings that lose their highs as they ring, bars with partials of their own, sections of players who are never quite together. Every film in this repository has a score written for it: look at `score.ts` in each folder. Without one, `<Music style="..." />` writes a piece that belongs to your theme.
+
+## Your own files
+
+```powershell
+node bin/kinelume.mjs add my-video C:\Users\me\Downloads\explosion.mov C:\Users\me\Music\bed.mp3 C:\Users\me\models\chair.fbx
+```
+
+`add` copies files into the project and prints what each one is (a song's tempo and first beat, a clip's size and whether it is transparent) and the line that uses it. Then they are part of the video like anything else:
+
+| | |
+|---|---|
+| Footage | Anything FFmpeg reads: H.264, HEVC, ProRes with transparency, camera files, GIF, numbered pictures. HDR is brought to normal colours, `chromaKey` takes out a green screen, `blend="screen"` lays fire or smoke over a scene |
+| Sound | Music, effects and voice from any audio or video file, with pitch, place, fades and level over time; also as an instrument in a score |
+| 3D | GLB and glTF (Draco, meshopt and KTX2 too), FBX, OBJ, STL, PLY, USDZ: sized with `fit`, moved part by part, given new materials; HDR and EXR panoramas as light |
+| Looks and motion | `.cube` colour looks, Lottie animations, fonts, SRT and VTT captions |
+
 ## Examples
 
 <p align="center"><img src="brand/images/films.jpg" alt="Four frames: a wolf before the rising sun, a jellyfish in the deep, a film projector, and a workbench where a video is made" width="100%"></p>
@@ -100,6 +128,7 @@ Whole films with their source. The objects are Kiln models, the water, fur and s
 | `model <model.ts>` | A Kiln model from six sides, its parts and its defects; `-o x.glb` exports it |
 | `info <video>` | Size, scenes, cues, what needs the browser |
 | `render <video>` | Renders (formats below). `--draft`, `--motion-blur 4`, `--scale 2` (4K), `--no-cache`, `--no-check`, `--force`, `--workers 2` |
+| `add <video> <file...>` | Brings sounds, footage, pictures, 3D models, fonts and looks into a project, says what they are and how to use them |
 | `preview <video>` | Plays the video with its sound in your browser and follows your edits; cues, findings and props beside it |
 | `clean <video>` | Deletes the project's cache |
 | `mcp` | A local MCP server for agents (below) |
@@ -183,7 +212,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-171 tests: unit tests; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+184 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 
@@ -195,7 +224,7 @@ pnpm test
 
 ## Not in this version
 
-Distributed rendering, an embeddable player, a visual editor, HDR, transcription and text-to-speech (captions come from a file), a library of ready-made blocks, Lottie as a component (use `HtmlClip`), Remotion or HyperFrames project compatibility, skeletons and rigging for Kiln models, live (changing) content inside a 3D screen texture. The music and effects have been checked by measurement, not by ear.
+Distributed rendering, an embeddable player, a visual editor, HDR, transcription and text-to-speech (captions come from a file), a library of ready-made blocks, Remotion or HyperFrames project compatibility, skeletons and rigging for Kiln models, live (changing) content inside a 3D screen texture. The music and effects have been checked by measurement, not by ear.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.4 and how to migrate.
 

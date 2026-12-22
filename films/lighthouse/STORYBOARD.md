@@ -27,3 +27,7 @@ parts grow by a shader that hides what is not made yet; the model itself is neve
 
 `models/lighthouse.ts` is the whole model. `worlds/lighthouse.ts` has the sea, the sky, the growing edge and the light. Both
 shapes come from one file: `--props '{"vertical":true}'`.
+
+**Sound** (`score.ts`). A jig in G, six quick beats to a bar. Each part of the building brings one more player in: drum and
+bass, guitar, spoons, tambourine, bells, fiddle, accordion. When the lamp is lit the horns answer, and the sound goes round
+with the beam. Sea, gulls and a foghorn.

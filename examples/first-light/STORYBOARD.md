@@ -19,3 +19,7 @@ burns into the lamp's socket, and the picture on the wall is the next shot's fir
 | 14-20 | projector | | reels, vents and lens; along the beam into the picture |
 | 20-30 | island | And a world appears. | land, trees, mill and village rise; evening; windows light up |
 | 30-40 | sunrise | No camera. No footage. Just code. / FIRST LIGHT | the sun comes round the planet and finds the title |
+
+**Sound** (`score.ts`). The light's own tune: four felt-piano notes in the dark, a music-box waltz for the clockwork and the
+projector (two ticks of the gears to a beat), then broad and in major on strings for the island, and in C on everything when
+the sun arrives at 36 s. Fuse, filament, gears, projector, sea and crickets make the sounds they make.

@@ -1,6 +1,6 @@
 # Examples
 
-Four films, each a KineLume project. The objects are Kiln models, the words are HTML, the sound comes from KineLume's own synthesiser, and nothing was filmed or downloaded. Each has a `STORYBOARD.md` with its idea and rundown.
+Four films, each a KineLume project. The objects are Kiln models, the words are HTML, each has its own score (`score.ts`) that KineLume plays, and nothing was filmed or downloaded. Each has a `STORYBOARD.md` with its idea and rundown.
 
 | Film | Look here for |
 |---|---|

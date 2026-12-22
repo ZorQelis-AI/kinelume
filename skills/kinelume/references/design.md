@@ -26,7 +26,7 @@ Direction   print (paper #efebe2, ink #0f0f0d, accent #e5380c)
 Type        Space Grotesk 700 display 104/330 px, tracking -0.05em; Inter 400 body 34 px; mono caption 24 px
 Grid        1920x1080, margins 96 px, 2 px rules, one accent block per scene
 Motion      outExpo entrances 0.7 s, wipes 0.6 s, no particles, no glow
-Sound       120 bpm, root 45, cinematic arc with a drop at 43%
+Sound       score.ts: 5/4 at 150 (bars of 2 s), marimba, bass, strings; all together at 28 s when the lens lines up
 Banned      gradients, glass, bokeh, confetti, glow
 
 | # | scene | s | on-screen words (final copy) | visual | motion | sound |
@@ -53,10 +53,10 @@ Each direction's sound and 3D stance, so picture and sound agree:
 
 | Direction | Music | 3D materials and light | Transitions |
 |---|---|---|---|
-| `print` | 120 bpm, `soft`, cinematic arc | matte, `soft` lighting, paper-white pedestal, ink and accent objects | `wipe`, `push` |
-| `mono-night` | 112 bpm, `deep`, steady drive | matte dark objects, one blue accent object, `studio` lighting | hard cuts and short `wipe` |
-| `poster` | 124 bpm, `bright`, energetic | flat-colour matte blocks, strong shadows | `push`, `zoom` once |
-| `soft-studio` | 100 bpm, `soft`, ambient or gentle cinematic | pastel matte (clay) objects, soft shadows, a little depth of field | `fade`, `push` |
+| `print` | 120 bpm, `soft`: plucked strings, upright bass, a dry snap | matte, `soft` lighting, paper-white pedestal, ink and accent objects | `wipe`, `push` |
+| `mono-night` | 112 bpm, `deep`: sub, a dark pulse, one bell | matte dark objects, one blue accent object, `studio` lighting | hard cuts and short `wipe` |
+| `poster` | 124 bpm, `bright`: claps, brass stabs, cowbell | flat-colour matte blocks, strong shadows | `push`, `zoom` once |
+| `soft-studio` | 100 bpm, `soft`: felt piano, vibraphone, warm pad | pastel matte (clay) objects, soft shadows, a little depth of field | `fade`, `push` |
 
 ## 4. Inventing a direction
 

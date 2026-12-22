@@ -24,7 +24,8 @@ export default defineVideo<{ name: string; vertical?: boolean }>({
 - `defineTheme({ name, colors, fonts, motion, effects, lighting, sound })`: every part is optional and merges over the defaults, so a partial theme keeps the rest.
 - `themes.aurora | paper | neon`: ready-made themes. `aurora` and `neon` are the generic dark glow looks; use them only on purpose (see design.md).
 - `useVideo()`: `{ width, height, fps, theme, props }` inside any component (`props` as `render` received them).
-- `asset('images/logo.png')`: the URL of a project file (`/project/images/logo.png`). Throws on `..`. In CSS write `url('/project/images/logo.png')`.
+- Files come into the project with `kinelume add` (section 8). Name one as `"audio/hit.wav"`, as `asset('audio/hit.wav')` or by importing it (`import hit from './audio/hit.wav'`; pictures, footage, sounds, 3D models, fonts): every `src` takes all three.
+- `asset('images/logo.png')`: the URL of a project file (`/project/images/logo.png`). Throws on `..` and on web addresses. In CSS write `url('/project/images/logo.png')`.
 
 Theme shape and defaults:
 
@@ -39,7 +40,7 @@ Theme shape and defaults:
 
 The theme becomes CSS variables inside every page: `var(--kl-bg) --kl-surface --kl-text --kl-muted --kl-accent --kl-accent2 --kl-display --kl-body --kl-mono`. The fonts Space Grotesk Variable and Inter Variable are bundled and always available by name. Other fonts need an `@font-face` pointing at a file in the project (`src: url('/project/fonts/x.woff2')`); mind the font's licence.
 
-Effects (per theme, overridden per scene, blended through transitions): `bloom` glow on bright areas (0 to about 0.6), `grain` (0 to about 0.06), `vignette` (0 to about 0.5), `aberration` colour fringing (0 to about 0.3), `exposure` in stops (0 = none), `contrast` and `saturation` as offsets from 0, `temperature` (-1 cool to 1 warm).
+Effects (per theme, overridden per scene, blended through transitions): `bloom` glow on bright areas (0 to about 0.6), `grain` (0 to about 0.06), `vignette` (0 to about 0.5), `aberration` colour fringing (0 to about 0.3), `exposure` in stops (0 = none), `contrast` and `saturation` as offsets from 0, `temperature` (-1 cool to 1 warm), `lut` a colour look from a `.cube` file of the project made for Rec.709 or sRGB, and `lutAmount` how much of it (1).
 
 ## 2. Structure
 
@@ -94,7 +95,8 @@ These are drawn again whenever their pixels change (slower than `Motion`; see ro
 - `Live`: children is a function `({ time, frame, progress }) => JSX`, where `time` is seconds from the scene start. For typing, counters, charts that grow, anything that is a function of time. Accepts every Motion prop.
 - `Gsap`: `build={(root) => timeline}` returns a paused-or-pausable GSAP timeline built on the element (`import { gsap } from 'gsap'`); `timelineAt` is when it starts (seconds). KineLume seeks it per frame. GSAP is free but not open source.
 - `HtmlClip`: `src="clips/x.html"` plays a plain HTML file in a frame (default: fills the scene; size it with `style`). The page registers `window.__timelines.name = pausedGsapTimeline`, or `window.kinelume = { seek(t) {} }`, or just uses CSS animations (seeked automatically). `.clip[data-start][data-duration]` elements are shown only in their window. Keep the page background transparent. `timelineAt` offsets time. Load GSAP from `/npm/gsap/dist/gsap.min.js`.
-- `Video`: `src="clips/a.mp4"`, `from` (seconds into the file), `loop`, `timelineAt`. Seeked to the exact time of every frame. Size it with `style`. Silent unless `sound` is given (`true`, or a gain such as 0.6): then the file's own sound plays in step, until the scene or the element's `until` is over.
+- `Video`: `src="footage/a.mp4"`, `from` (seconds into the file), `loop`, `timelineAt`, `fit` (`cover | contain | fill`). Seeked to the exact time of every frame. Size it with `style`. Silent unless `sound` is given (`true`, or a gain such as 0.6): then the file's own sound plays in step, until the scene or the element's `until` is over. It takes whatever FFmpeg reads: H.264, VP9 and AV1 play as they are; ProRes, HEVC, camera files, AVI, MKV, GIF and animated PNG are converted once and kept in the cache, transparency included, HDR brought to normal colours. `src="smoke/%04d.png"` with `fps` plays numbered pictures. `chromaKey` takes a green or blue screen out (`true` reads its colour from the corners; or `"#00b140"`, or `{ color, similarity, blend }`, the type `KeySpec`). `blend="screen"` lays fire, smoke or light filmed on black over what is below; `multiply` and `add` work too.
+- `Lottie`: an After Effects animation. `import lottie from 'lottie-web'; import data from './logo.json'`, then `<Lottie player={lottie} data={data} />` (or `src`), with `from`, `speed`, `timelineAt`, and `style` for its size. The project installs `lottie-web` itself.
 
 ## 4. Backgrounds
 
@@ -113,10 +115,10 @@ These are drawn again whenever their pixels change (slower than `Motion`; see ro
 
 See sound.md for what each sound is and when to use it.
 
-- `Sfx`: `sound` (or `src`), `at` (seconds, or a cue), `gain` (1).
-- `Music`: `style` `ambient | drive | cinematic` (ambient) or `src`, `arc` (cinematic only), `at` (0), `gain` (0.5). Outside any Scene it plays for the whole video; inside a Scene it ends with that scene.
+- `Music`: `score` (written with `kinelume/score`: what a finished film should have), or `src` (your own file), or a `style` (`ambient | drive | cinematic | minimal | acoustic | lofi | orchestral | electronic`) with `arc` and `seed`; `at` (0), `gain` (0.5). Outside any Scene it plays for the whole video; inside a Scene it ends with that scene.
+- `Sfx`: `sound` (46 of them, sound.md section 5) or `src`, `seed` (which take), `at` (seconds, or a cue), `gain` (1).
 - `Voice`: `src` (a recorded file), `at`, `gain` (1). Lowers the music while it plays. KineLume has no text-to-speech.
-- With `src`, all three also take `from` (seconds into the file), `duration`, `loop` (until the duration, the scene or the video is over), `fadeIn` and `fadeOut` (seconds).
+- All three take `duration`, `fadeIn`, `fadeOut`, `pitch` (semitones), `pan` (-1 to 1) and `volume` (`[[seconds, level], ...]`); with `src` also `from` (seconds into the file) and `loop` (until the duration, the scene or the video is over).
 - `at` inside a Scene is seconds from that scene's start; outside a Scene it is seconds from the start of the video. Cues work in both.
 
 ## 7. 3D
@@ -129,7 +131,7 @@ See three-d.md. The shape of it:
   <Group position={[0, 0, 0]}> ...more objects... </Group>
   <Text3D text="Hi" size={1} depth={0.25} material={material.metal('#fff')} />
   <Instances geo={shape.box(0.1, 0.1, 0.1)} material={material.matte('#000')} count={48} layout="ring" spacing={2} wave={0.2} />
-  <Gltf src="models/thing.glb" animation="Take 001" />
+  <Gltf src="models/thing.fbx" fit={2} animation="Take 001" />
   <Model src="models/clock.ts" props={{ teeth: 48 }} parts={{ wheel: { rotation: [0, 0, spin(30)] } }} />
   <World src="worlds/engine.ts" props={{ speed: 2 }} />
 </Scene3D>
@@ -137,7 +139,7 @@ See three-d.md. The shape of it:
 
 `shape.box(...)`, `shape.sphere(...)` and the rest return a `Shape`, the class that carries `union`, `subtract`, `intersect`, `translate`, `rotate` and `scale`; you do not construct one yourself.
 
-`Scene3D` props: `camera`, `lighting` (`studio | soft | neon | none`), `ground` (height of an invisible floor that catches shadows), `samples` (pictures averaged per frame for depth of field, soft shadows and, from 8 on, smooth edges everywhere; default 1), `look` (below), `at` (seconds), `id`. Only the seven object components above may be its children (fragments are fine); anything else is reported as `scene3d` and ignored.
+`Scene3D` props: `camera`, `lighting` (`studio | soft | neon | none`), `ground` (height of an invisible floor that catches shadows), `environment` (a `.hdr`, `.exr` or picture that lights the scene; or `{ src, intensity, rotate, show }`), `samples` (pictures averaged per frame for depth of field, soft shadows and, from 8 on, smooth edges everywhere; default 1), `look` (below), `at` (seconds), `id`. Only the seven object components above may be its children (fragments are fine); anything else is reported as `scene3d` and ignored.
 
 `look` is how the 3D camera turns light into a picture: `{ tonemap: 'neutral' | 'agx' | 'aces', exposure, glow, flare, streak, ao, aoRadius }`. `neutral` (default) keeps colours as authored; `agx` and `aces` roll highlights off like film. `exposure` is in stops. `glow` (0 to about 0.2) scatters light from things brighter than white, `flare` and `streak` (0 to 1) add lens ghosts and horizontal streaks, `ao` (0 to 1) darkens where surfaces meet within `aoRadius` units. All but `tonemap`, `ao` and `aoRadius` can be animated.
 
@@ -159,6 +161,7 @@ Run through the command that `scripts/doctor.mjs` prints (called `kinelume` here
 | `kinelume info <video.tsx> [--json]` | Size, scenes, layers, live planes, every cue, the GPU and the encoder in use |
 | `kinelume render <video.tsx> [-o out.mp4]` | Renders. Default output is `out/video.mp4` beside the project file; a path given with `-o` is relative to the current folder |
 | `kinelume preview <video.tsx> [--port 0] [--props ...]` | Plays the video with its sound in the browser (random local port, Ctrl+C stops it). Follows edits, shows errors and findings where they happen, lists cues, edits props. Space plays, arrows step a frame (Shift: a second), `[` and `]` go to scenes, L repeats one |
+| `kinelume add <video.tsx> <file...> [--json]` | Copies files from anywhere into the project and prints what each is and the line that uses it: sounds (length, loudness, tempo, first beat), footage, pictures (TIFF, HEIC, PSD become PNG), a folder of numbered pictures, 3D models with the files they need, fonts, `.cube` looks, `.hdr`/`.exr` panoramas, Lottie JSON, captions. Never overwrites; refuses web addresses |
 | `kinelume clean <video.tsx>` | Deletes the project's `.kinelume` cache |
 | `kinelume mcp ` | A local MCP server on stdin/stdout. Tools: `kinelume_info`, `kinelume_check`, `kinelume_still` (returns the PNG), `kinelume_sheet` (several labelled frames in one PNG), `kinelume_model` (a Kiln model from six sides, with its defects), `kinelume_render` (every format and quality setting, props, refuses on check errors unless `force`), `kinelume_validate_props`. Register it with an agent as the command `node <KineLume>/bin/kinelume.mjs mcp` |
 

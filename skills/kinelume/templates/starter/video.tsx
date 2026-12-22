@@ -25,6 +25,7 @@ export default defineVideo({
   render: () => (
     <>
       {/* Outside any Scene, so it plays for the whole video. A bar is 2 s at 120 bpm. */}
+      {/* A draft that KineLume writes for this theme. For the finished film write its own score: references/sound.md. */}
       <Music style="cinematic" arc={ARC} gain={0.8} />
 
       <Scene id="title" duration={6}>

@@ -63,6 +63,22 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - Animations that cannot be evaluated (a value that is not a number, keys out of order, an unknown easing) are findings that name the element; they used to draw nonsense or stop the page.
 - Agents: `kinelume_sheet` and `kinelume_model`. Node: `viewModel`, `startPreview`, `Session.refresh()`, `sheet()`, `image()`.
 
+### Music written as code, and no two films alike
+
+- **`kinelume/score`**: a score says who plays what and when, as plain data. 54 instruments worked out from how the real ones sound (plucked and bowed strings, piano, bars and bells, voices, brass, flutes, reeds, synthesisers, drums), recordings and sound effects as players, written lines (`'C4 E4:2 . [G4 B4]!'`) and rhythms (`'x..xo.X.'`), chords laid out by voice leading, sections with a tempo and metre of their own, echo, ducking, automation and one shared room. `times(score, track)` hands the picture the beats.
+- **`Music style`** had one chord sequence and one arrangement for every video. It now writes a piece: harmony, groove, melody and players follow a `seed`, which by default belongs to the theme. Five new styles: `minimal`, `acoustic`, `lofi`, `orchestral`, `electronic`.
+- **46 sound effects** instead of 12, among them places that last as long as a scene (`rain`, `sea`, `wind`, `fire`, `projector`, `night`). Every use is another take. `pitch`, `pan` and `volume` over time for every sound.
+- A new reverb, stable filters, and band-limited oscillators. Existing videos with generated sound will sound different.
+
+### Files from anywhere
+
+- **`kinelume add`** brings sounds, footage, pictures, 3D models with their textures, fonts, looks and captions into a project, and says what each is and how to use it: also the tempo and first beat of a song.
+- **`Video`** plays whatever FFmpeg reads. ProRes, HEVC, camera files, AVI, MKV, GIF and numbered pictures are converted once, transparency included; HDR is brought to normal colours. `chromaKey` takes out a green screen, whose colour it finds by itself.
+- **`Gltf`** and `Model` read FBX, OBJ, STL, PLY and USDZ as well, and glTF packed with Draco, meshopt or KTX2; `fit` sizes a model whatever its units, and `parts` and `materials` work on imported models too. PLY faces may have any number of corners.
+- **`environment`** lights a scene by an HDR, EXR or ordinary panorama. **`effects.lut`** grades it with a `.cube` file. **`Lottie`** plays After Effects animations.
+- Every `src` takes a path, `asset(...)` or an import. A file outside the project or on the internet is refused with what to do about it.
+- Chrome that ends while it starts, as happens on a busy machine, is started again.
+
 ### Sound that keeps its shape
 
 - **The drop stays a drop.** Soundtracks were matched to -14 LUFS with FFmpeg's `loudnorm`, which turned quiet passages up and loud ones down whenever a peak came close to the limit. Now one steady gain is applied and only peaks are held (by 6 dB at most). A film with loud effects over quiet music ends a little under -14 LUFS.

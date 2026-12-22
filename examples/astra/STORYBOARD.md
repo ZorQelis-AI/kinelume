@@ -22,3 +22,7 @@ other way round, so the paws hold the snow. 120 bpm, cuts on bars.
 
 `models/wolf.ts` is one closed body made of soft shapes. `worlds/wolf.ts` gives it bones and works out each pose from the
 phase of the stride: where every paw is, then how the leg above it has to bend. The fur is fifteen thin shells over the skin.
+
+**Sound** (`score.ts`). Bowed lyre, low voices and skin drums, in A minor. While the pack runs there are 135 beats a minute,
+one for each stride, and the drums fall long-short-short as the paws do. Over the edge the drums stop but for one stroke for
+each leap. The howl is left alone; then every star that lights up is a note.

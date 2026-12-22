@@ -22,3 +22,8 @@ type.
 | 32-40 | | title | 25,600 sparks of plankton gather into the name |
 
 `worlds/water.ts` is the water, `worlds/deep.ts` the places, `models/sea.ts` everything that lives there.
+
+**Sound** (`score.ts`). No drums and no beat to hold on to. Rain and a harp above; at 6.5 s the splash takes the highs away.
+The lowest note sinks with the drop, from D to a low E, and every depth has its own players: harp for the kelp, bowls, glass
+and something very large that sings for the jellyfish, low voices for the vent. The sparks of the title are single bells that
+find one chord.

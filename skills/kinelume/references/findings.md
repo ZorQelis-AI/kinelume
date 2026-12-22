@@ -24,7 +24,7 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 
 | Code | Level | Cause | Fix |
 |---|---|---|---|
-| `missing-asset` | error | an image, video or 3D model did not load | check the path; project files are `/project/<path>` (`asset('x.png')`); put the file in the project folder |
+| `missing-asset` | error | an image, video, 3D model, panorama or colour look did not load, or footage could not be converted (the message has the reason) | check the path; bring files in with `kinelume add`; project files are `/project/<path>` (`asset('x.png')`); put the file in the project folder |
 | `network` | error | the page asked for another address (including a WebSocket or EventSource, which the content policy refuses); nothing is fetched during a render | copy the file into the project folder (fonts, images, scripts) and reference it locally |
 
 ## Timing and cues

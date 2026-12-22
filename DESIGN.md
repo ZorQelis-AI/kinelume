@@ -86,7 +86,7 @@ Inspired by Sculta's ideas, written independently (Sculta is GPL-3.0).
 
 ## 7. Sound, assets, effects
 
-- Sound effects and music are synthesised by KineLume, so there are no licensing strings; your own files work too. Voice ducks the music. Loudness is normalised.
+- Sound effects and music are synthesised by KineLume, so there are no licensing strings. Music is a score: plain data written in TypeScript, which the picture can read. Your own files work too, whatever their format. Voice ducks the music. Loudness is normalised.
 - Assets are local files; a missing one is an error.
 - Effects: blur, glow, reveal, bloom, grain, vignette, chromatic aberration, grade, transitions.
 
