@@ -1,9 +1,9 @@
-// Direction: mono night (near-black, off-white, one acid lime). Copy this file and style.css over the starter's theme.ts and style.css to use it.
+// Direction: mono night (near-black, off-white, one ice blue). Copy this file and style.css over the starter's theme.ts and style.css to use it.
 import { defineTheme } from 'kinelume';
 
 export const theme = defineTheme({
   name: 'mono-night',
-  colors: { bg: '#0b0c0d', surface: '#141517', text: '#ecebe6', muted: '#a3a39b', accent: '#c8ff3e', accent2: '#ecebe6' },
+  colors: { bg: '#0b0c0d', surface: '#141517', text: '#ecebe6', muted: '#a3a39b', accent: '#7fd4ff', accent2: '#ecebe6' },
   // No bloom or glow in this direction; a little grain keeps flat colour from looking like a slide.
   effects: { grain: 0.035, vignette: 0.18, bloom: 0 },
   lighting: 'studio',

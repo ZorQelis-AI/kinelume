@@ -1,6 +1,6 @@
-# KineLume design, version 0.3
+# KineLume design, version 0.4
 
-The map of the code and the contracts between its parts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); what changed in 0.3 is in section 12 and [CHANGELOG.md](CHANGELOG.md).
+The map of the code and the contracts between its parts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); what changed in 0.4 is in section 13 and [CHANGELOG.md](CHANGELOG.md).
 
 Replaces the v0.1 proposal (a native engine without a browser). The change: HTML, CSS, React and GSAP are now first-class, so the engine keeps a browser and instead makes it do far less work.
 
@@ -98,14 +98,14 @@ Inspired by Sculta's ideas, written independently (Sculta is GPL-3.0).
 
 ## 9. What this version does not include
 
-Distributed rendering, an embeddable player or editor, HDR output, captions and speech, asset generators and library search, glTF export, deformers and shape morphing, automatic rigging, custom shader packages, compatibility layers for Remotion or HyperFrames projects. (0.3 added the MCP server, props and batch rendering, and WebM, ProRes, GIF and PNG output with transparency.)
+Distributed rendering, an embeddable player or editor, HDR output, transcription and speech, asset generators and library search, shape morphing, automatic rigging, compatibility layers for Remotion or HyperFrames projects. (0.3 added the MCP server, props and batch rendering, and WebM, ProRes, GIF and PNG output with transparency.)
 
 ## 10. Honest limits
 
 - A browser is still required. The saving is in how little it is asked to do. Without a GPU, `--gl software` works but is about 13 times slower (measured on one machine).
 - Measured on one machine: 93–125 fps at 1080p for scenes without live elements, 37–58 fps with them. See the README for conditions.
-- A scene made entirely of live planes costs about what a screenshot renderer costs.
-- Speed against Remotion and HyperFrames has not been measured head to head.
+- A scene made entirely of live planes gains nothing from photographs: it is as fast as Chrome can draw into a canvas, and where Chrome cannot, as slow as a screenshot renderer.
+- Speed against Remotion and HyperFrames is measured only on two scenes written by KineLume's author (README).
 
 ## 11. Version 0.2: what the audit changed
 
@@ -130,3 +130,24 @@ An engineering pass on the 0.2 audit (`../kinelume-audit-and-roadmap.md`), each 
 - **Transparency.** The compositor can clear to transparent; the post-effects pass keeps alpha and writes straight (not premultiplied) colour, which is what VP9, ProRes 4444, PNG and GIF expect. Checks judge a transparent video over its theme background.
 - **Props without re-bundling.** Props are embedded in the stage page, so new props need a page reload, not a new bundle or new browsers. Live scenes include the props in their cache key; other scenes are keyed by their markup, so a batch renders each scene once per distinct content.
 - **Packaging.** Dependencies are found the way Node finds them (they were assumed to be in `kinelume/node_modules`, which npm does not guarantee). The command line ships built.
+
+## 13. Version 0.4: what the second audit changed
+
+Every claim was reproduced on the earlier code before anything was changed, and measured again after. The report is `../kinelume-0.4-engineering-report.md`.
+
+- **The picture is the reference.** The compositor was compared with Chrome's own rendering of the same moment, pixel by pixel. That showed what no test had: settled text was resampled at a scale of 1.06, clip boxes did not travel with their elements, footage was a frame late. Photographs are now taken at whole-number scales on a 4-pixel grid, drawn at rest without any filtering, and through a four-tap area filter when they shrink.
+- **Keys first, making later.** A session used to photograph, build and probe everything when it opened. Now it works out what everything would be called, and makes only what is asked for and not yet there. Lazy making is why a still, a cached render and an edited scene got faster; hardly anything in the per-frame loop did, because the graphics card's encoder sets that pace.
+- **A scene is a thing of its own.** Its key holds nothing about its place in the video, its grain and random numbers are seeded by its name, and it starts on a whole frame. So it can be moved, and drawn alone or by another browser, and stay the same picture.
+- **Tried and dropped:** reading frames back through pixel buffers (slower than reading directly at this size), several hardware encoder sessions at once and FFmpeg's NVENC (no faster: the encoder is one unit).
+- **Kiln stands on its kernel.** Its 2D cuts were bookkeeping (a list of holes), so crossing shapes gave broken meshes. They now go through the same kernel as the solids, and everything that kernel offers cheaply (hulls, rounding, smoothing, distance fields) is a method on a form.
+- **One renderer.** `kinelume model`, contact sheets, the preview and the checks all draw with the compositor that renders the video, so what is looked at is what will be filmed.
+
+## 14. What making two films taught (0.4)
+
+The two films in `examples/` were made with the skill's own instructions, and every place where that went wrong was fixed in the framework or the skill rather than worked around in the film.
+
+- **Colour is a promise.** A tone curve is right for light and wrong for a page or a brand colour. `kShown` inverts the `neutral` curve, so a designed colour goes in as the light that comes out as that colour. Where the curve cannot reach a colour (very bright and very saturated at once), brightness gives way and hue does not.
+- **One gain.** Loudness matching that changes over time destroys the arc the composer was asked for. The mix gets one gain and a look-ahead limiter with a bound (6 dB); past the bound the film is allowed to be quieter.
+- **Never wait for a page to draw.** Anything that completes only when a tab paints (`img.decode()`, `requestAnimationFrame`) can wait for ever in a page behind another one, and on the stage animation frames belong to the render clock anyway. The browser driver's own `waitForFunction` polls with them by default: a page that was not ready at the first look was never looked at again. The stage now waits for files, and is asked by a timer.
+- **A default may be shared, a result may not.** `standardMaterial` cached its result; the first caller who changed one changed them all. Sharing now happens where nobody holds the object.
+- **Offsets, not mitres, when details vanish.** A bevel moves each corner inwards while that keeps the outline's shape. When it would not, the layers are true offsets and the bands between them are triangulated, which holds for any outline.

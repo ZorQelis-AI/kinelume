@@ -25,6 +25,7 @@ KineLume's speed comes from photographing each moving element once and moving th
 - Keep live elements small: the photograph is the element's own rectangle. A 800 x 440 code window costs far less than a full-frame live layer. Never wrap a whole page in one `Live`.
 - Split static from live: put the title in a `Motion` and only the typing area in a `Live`.
 - Elements that are live only for part of the scene still cost until the pixels stop changing: unchanged frames are not drawn again.
+- `Captions` are photographs, one or two per word at most: minutes of them cost next to nothing.
 - Size live layouts in pixels or percentages, not `vw` and `vh`: a layout that depends on the window size is photographed, which is about five times slower.
 - `KINELUME_LIVE=screenshot` forces photographs (to compare, or to work around a Chrome problem); `KINELUME_LIVE=canvas` makes it an error when live elements cannot be drawn in the canvas.
 - 3D, bars, wipes, reveals, staggers and sound are free by comparison; prefer them.
@@ -36,15 +37,15 @@ Reference machine: RTX 5060 Ti, 16 threads, Windows 11, Chrome 159, hardware H.2
 
 | Scene (10 s of 1080p at 30 fps) | Time from command to file |
 |---|---|
-| Elements moving over steady content | about 5 to 8 s |
-| Content changing every frame (one full-frame live layer) | about 9 to 10 s drawn in the canvas; 21 to 28 s photographed |
-| A 52 s film with two small live elements and two 3D scenes, motion blur 4 | about 40 s from an empty cache |
+| Elements moving over steady content | about 4 s |
+| Content changing every frame (one full-frame live layer) | about 4.5 s drawn in the canvas; 20 s and more photographed |
+| A 52 s film with small live elements and two 3D scenes, as a draft | 12.5 s from an empty cache, 1.5 s when nothing changed, about 6 s after an edit to one scene |
 
 Scenes without live elements render at 70 to 240 frames per second, and live layers drawn in the canvas at about 70 to 90; photographed live layers are bounded by the screenshot rate.
 
 ## 5. Cache and drafts
 
-- Photographs, encoded scenes, meshes and generated music are cached under `.kinelume/` next to the project file, keyed by content. Changing one scene re-renders only that scene (and the next one, when it transitions from it). A damaged cache file is rebuilt, never trusted.
+- Photographs, encoded scenes, meshes, the finished sound mix and the checks' verdicts are cached under `.kinelume/` next to the project file, keyed by content. A scene keeps its cache when others before it change length; a scene longer than 15 s is kept in pieces of about 10 s, so a stopped render resumes. Changing one scene re-renders only that scene (and the next one, when it transitions from it). A damaged cache file is rebuilt, never trusted.
 - Scenes with live elements, and scenes that transition out of one, are re-rendered whenever project code changes, because their pixels depend on code.
 - Use `--draft` (half size) for every look; it is several times quicker. Render full size only when the draft is right.
 - `kinelume clean video.tsx` deletes the cache. It is safe at any time; the next render is slower once.
@@ -56,5 +57,5 @@ Scenes without live elements render at 70 to 240 frames per second, and live lay
 2. Shrink or remove live elements; replace typing with `Words` or a `reveal` where the effect allows.
 3. Lower `samples` on 3D scenes (8 to 6), and use `--motion-blur` only on the final render.
 4. `--encoder ffmpeg` is slower than the browser's hardware encoder; leave `auto`.
-5. `--workers` above 2 did not help on the reference machine (Chrome serialises screenshots).
+5. `--workers` is the number of browsers that draw live content side by side; it starts a second one only when there are two or more live scenes (or pieces of a long one) and at least 300 live frames to draw. More than 2 seldom helps: the graphics card's encoder is shared.
 6. Close other heavy programs: the GPU and CPU are shared.

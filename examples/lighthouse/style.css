@@ -1,0 +1,22 @@
+/* Words over the sea: porcelain, large, at the upper left; the call that made the part under them. */
+.copy { padding: 92px 96px; color: #f3f1ec; }
+.head { font: 700 120px/1.02 var(--kl-display); letter-spacing: -0.045em; width: fit-content; padding-right: 10px; }
+.code { margin-top: 26px; padding: 16px 26px 18px; background: #14171c; font: 500 40px/1.25 'Cascadia Code', Consolas, monospace; color: #e9e4da; width: fit-content; white-space: pre; }
+.code .call { color: #ff8a5c; }
+
+.end { color: #14171c; }
+.name { position: absolute; left: 900px; top: 316px; font: 700 250px/1 var(--kl-display); letter-spacing: -0.055em; padding-right: 16px; }
+.what { position: absolute; left: 914px; top: 592px; font: 400 44px/1.42 var(--kl-body); color: #4a505a; }
+.by { position: absolute; left: 914px; top: 766px; font: 600 34px/1 var(--kl-display); }
+
+@media (max-aspect-ratio: 1/1) {
+  .copy { padding: 290px 110px 0; }
+  .head { font-size: 104px; }
+  .code { font-size: 34px; }
+  /* In a tall frame the tower stands behind the words: they get a ground of their own. */
+  .step .head { background: #f3f1ec; color: #14171c; padding: 10px 28px 18px 24px; font-size: 92px; }
+  .step .code { margin-top: 0; }
+  .name { left: 100px; top: 280px; font-size: 240px; }
+  .what { left: 112px; top: 550px; }
+  .by { left: 112px; top: 716px; font-size: 38px; }
+}

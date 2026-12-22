@@ -4,9 +4,12 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { normals } from '../kiln/mesh';
-import { evaluate } from '../shared/anim';
-import type { MaterialSpec, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, Vec3 } from '../shared/types';
+import type { ModelContext, ModelFactory, Modelled } from '../kiln/model';
+import { defineTheme } from '../authoring/theme';
+import { evaluate, type Anim } from '../shared/anim';
+import type { MaterialSpec, ModelReport, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3 } from '../shared/types';
 import type { Sample, View, World, WorldContext, WorldFactory } from '../world';
+import { pageMaterial } from '../world/kit';
 import type { DevelopSettings, Optics } from './optics';
 
 export interface Scene3DContext {
@@ -18,7 +21,11 @@ export interface Scene3DContext {
   floatType: THREE.TextureDataType;
   /** Texture of a `<Layer texture>` by layer id. */
   screen: (layer: string) => THREE.Texture;
+  /** Whether a texture belongs to the compositor rather than to the scene. */
+  shared: (texture: THREE.Texture) => boolean;
   optics: Optics;
+  /** The curve that will turn this scene's light into colours. */
+  tonemap: ToneMapName;
   /** Told about every project file a world loads, so that editing one renders the scene again. */
   used: (path: string) => void;
 }
@@ -29,7 +36,10 @@ interface Stage {
   uniforms: WorldContext['uniforms'];
   soft: { light: THREE.Light; radius: number; offset: THREE.Vector3 }[];
   worlds: World[];
+  models: { src: string; inspect: () => ModelReport }[];
   depth: boolean;
+  /** Run when the scene is no longer needed. */
+  cleanup: (() => void)[];
 }
 
 /** Objects drawn after the solid ones, once the depth of those is known. */
@@ -64,10 +74,9 @@ function roundedPlane(width: number, height: number, radius: number) {
     .lineTo(-x + r, y).absarc(-x + r, y - r, r, Math.PI / 2, Math.PI, false)
     .lineTo(-x, -y + r).absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5, false);
   const geometry = new THREE.ShapeGeometry(outline, 16);
-  // Screen textures are stored top row first.
   const position = geometry.getAttribute('position');
   const uv = geometry.getAttribute('uv');
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) / width + 0.5, 0.5 - position.getY(i) / height);
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) / width + 0.5, 0.5 + position.getY(i) / height);
   return geometry;
 }
 
@@ -96,9 +105,8 @@ function materialFor(spec: MaterialSpec, context: Scene3DContext): THREE.Materia
       return new THREE.MeshPhysicalMaterial({ color, transmission: 1, thickness: 0.8, ior: 1.45, roughness: spec.roughness ?? 0.05 });
     case 'emissive':
       return new THREE.MeshStandardMaterial({ color: 0x000000, emissive: color });
-    case 'screen': {
-      return new THREE.MeshBasicMaterial({ color: 0xffffff, map: context.screen(spec.layer!) });
-    }
+    case 'screen':
+      return pageMaterial(context, spec.layer!);
   }
 }
 
@@ -143,20 +151,30 @@ type Updater = (t: number, sample: Sample) => void;
 
 const projectUrl = (path: string) => `/project/${path.replace(/^\/?project\//, '').replace(/^\.?\//, '')}`;
 
-/** Bundled world files, by path; each was loaded as a script before the scene is built (see engine/session.ts). */
-const factories = () => ((window as any).__klWorlds ?? {}) as Record<string, { default?: WorldFactory }>;
+/** Bundled world and model files, by path; each was loaded as a script before the scene is built (see engine/session.ts). */
+const worldFiles = () => ((window as any).__klWorlds ?? {}) as Record<string, { default?: unknown }>;
+interface ModelFile {
+  file: { default?: unknown };
+  /** Kiln, from the same copy the file was bundled with. */
+  asModel: (thing: Modelled) => { toObject(): THREE.Group };
+  inspect: (thing: Modelled) => ModelReport;
+  toGLB: (thing: Modelled) => Uint8Array;
+}
+const modelFiles = () => ((window as any).__klModels ?? {}) as Record<string, ModelFile>;
 
-async function buildWorld(spec: Extract<ObjectSpec, { type: 'world' }>, root: THREE.Group, stage: Stage, context: Scene3DContext): Promise<World> {
-  const factory = factories()[spec.src]?.default;
-  if (typeof factory !== 'function') throw new Error(`${spec.src} must "export default defineWorld(...)".`);
-  const { renderer } = context;
-  const url = (path: string) => { context.used(path); return projectUrl(path); };
-  const world = await factory({
-    scene: stage.scene, root, renderer, theme: context.theme, width: context.width, height: context.height,
-    uniforms: stage.uniforms,
-    gltf: (path) => new GLTFLoader().loadAsync(url(path)),
-    async texture(path, { srgb = true, repeat } = {}) {
-      const texture = await new THREE.TextureLoader().loadAsync(url(path));
+/** Loads the geometry kernel of every bundle that models with Kiln, and tells Kiln where to report the files it reads. */
+async function kilnReady(used: Scene3DContext['used']) {
+  (window as any).__klUsed = used;
+  for (const ready of ((window as any).__klKernels ?? []) as Set<() => Promise<void>>) await ready();
+}
+
+/** Loads files of the project, and says which. */
+const loaders = (used: Scene3DContext['used']) => {
+  const url = (path: string) => { used(path); return projectUrl(path); };
+  return {
+    url,
+    async texture(path: string, { srgb = true, repeat }: { srgb?: boolean; repeat?: number } = {}) {
+      const texture = await new THREE.TextureLoader().loadAsync(url(path)).catch(() => { throw new Error(`Could not load the picture ${path}.`); });
       texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       texture.anisotropy = 8;
       if (repeat) {
@@ -165,11 +183,111 @@ async function buildWorld(spec: Extract<ObjectSpec, { type: 'world' }>, root: TH
       }
       return texture;
     },
-    async json(path) {
+    async json(path: string) {
       const response = await fetch(url(path));
       if (!response.ok) throw new Error(`Could not load ${path} (${response.status}).`);
       return response.json();
     },
+  };
+};
+
+/** Runs a model file. */
+async function makeModel(src: string, props: unknown, theme: Theme, used: Scene3DContext['used']) {
+  const kiln = modelFiles()[src];
+  await kilnReady(used);
+  const { texture, json } = loaders(used);
+  const context: ModelContext = { texture, json, theme };
+  const made = await (typeof kiln?.file.default === 'function' ? (kiln.file.default as ModelFactory)(props, context) : kiln?.file.default) as Modelled | undefined;
+  if (!kiln || !made || typeof made !== 'object') throw new Error(`${src} must "export default defineModel(...)" and return a model, a part or a form.`);
+  return { kiln, made };
+}
+
+/** Builds a model by itself, to look it over. */
+export async function inspectModel(src: string, props: unknown, theme = defineTheme({})) {
+  const { kiln, made } = await makeModel(src, props, theme, () => {});
+  return { report: kiln.inspect(made), file: () => kiln.toGLB(made) };
+}
+
+/** Builds a Kiln model and returns what moves its parts. */
+async function buildModel(spec: Extract<ObjectSpec, { type: 'model' }>, root: THREE.Group, stage: Stage, context: Scene3DContext): Promise<Updater> {
+  const { kiln, made } = await makeModel(spec.src, spec.props, context.theme, context.used);
+  const object = kiln.asModel(made).toObject();
+  stage.models.push({ src: spec.src, inspect: () => kiln.inspect(made) });
+  root.add(object);
+  const lamps: { material: THREE.MeshStandardMaterial; intensity: Anim | undefined; otherwise: number }[] = [];
+
+  for (const [name, look] of Object.entries(spec.materials)) {
+    let found = false;
+    const replacement = Object.assign(materialFor(look, context), { name });
+    object.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || (mesh.material as THREE.Material).name !== name) return;
+      if (look.type === 'screen' && !mesh.geometry.getAttribute('uv')) {
+        throw new Error(`"${name}" of ${spec.src} cannot show a screen: its part has no texture coordinates. Add { uv: 'plane' } to it.`);
+      }
+      mesh.material = replacement;
+      found = true;
+    });
+    if (look.type === 'emissive') lamps.push({ material: replacement as THREE.MeshStandardMaterial, intensity: look.intensity, otherwise: 2 });
+    if (!found) throw new Error(`${spec.src} has no finish called "${name}". Its finishes: ${materialNames(object)}.`);
+  }
+  const moves = Object.entries(spec.parts).map(([path, motion]) => {
+    let part: THREE.Object3D | undefined = object;
+    for (const name of path.split('/')) part = part?.getObjectByName(name);
+    if (!part || part === object) throw new Error(`${spec.src} has no part called "${path}". Its parts: ${partNames(object).join(', ')}.`);
+    // A part that glows by itself must not take others with the same finish along.
+    if (motion.glow !== undefined) {
+      const own = new Map<THREE.Material, THREE.Material>();
+      part.traverse((child) => {
+        const mesh = child as THREE.Mesh;
+        const known = mesh.isMesh ? mesh.material as THREE.MeshStandardMaterial : null;
+        if (!known?.emissive || known.emissive.getHex() === 0) return;
+        if (!own.has(known)) {
+          const material = known.clone();
+          own.set(known, material);
+          lamps.push({ material, intensity: motion.glow, otherwise: known.emissiveIntensity });
+        }
+        mesh.material = own.get(known)!;
+      });
+      if (!own.size) throw new Error(`"${path}" of ${spec.src} does not glow: give it a finish.glow(...).`);
+    }
+    return { part, motion, rest: part.matrix.compose(part.position, part.quaternion, part.scale).clone(), pivot: new THREE.Vector3(...(motion.pivot ?? [0, 0, 0])) };
+  });
+  const [offset, turned, facing, size, m, back] = [new THREE.Vector3(), new THREE.Euler(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Matrix4(), new THREE.Matrix4()];
+  return (t) => {
+    for (const { part, motion, rest, pivot } of moves) {
+      if (motion.position) vec(motion.position, t, offset); else offset.set(0, 0, 0);
+      const [x, y, z] = motion.rotation ?? [0, 0, 0];
+      turned.set(evaluate(x, t, 0) * RAD, evaluate(y, t, 0) * RAD, evaluate(z, t, 0) * RAD);
+      m.compose(offset.add(pivot), facing.setFromEuler(turned), size.setScalar(evaluate(motion.scale, t, 1)));
+      m.multiply(back.makeTranslation(-pivot.x, -pivot.y, -pivot.z)).premultiply(rest).decompose(part.position, part.quaternion, part.scale);
+      if (motion.visible !== undefined) part.visible = evaluate(motion.visible, t, 1) > 0.5;
+    }
+    for (const { material, intensity, otherwise } of lamps) material.emissiveIntensity = evaluate(intensity, t, otherwise);
+  };
+}
+
+/** The names of a model's parts, as `parts` takes them. */
+function partNames(object: THREE.Object3D, above = ''): string[] {
+  return object.children.flatMap((child) => (child.name ? [above + child.name, ...partNames(child, `${above}${child.name}/`)] : partNames(child, above)));
+}
+const materialNames = (object: THREE.Object3D) => {
+  const names = new Set<string>();
+  object.traverse((child) => { const { material } = child as THREE.Mesh; if (material && !Array.isArray(material) && material.name) names.add(material.name); });
+  return [...names].join(', ') || 'none has a name';
+};
+
+async function buildWorld(spec: Extract<ObjectSpec, { type: 'world' }>, root: THREE.Group, stage: Stage, context: Scene3DContext): Promise<World> {
+  const factory = worldFiles()[spec.src]?.default as WorldFactory | undefined;
+  if (typeof factory !== 'function') throw new Error(`${spec.src} must "export default defineWorld(...)".`);
+  await kilnReady(context.used);
+  const { renderer } = context;
+  const { url, texture, json } = loaders(context.used);
+  const world = await factory({
+    scene: stage.scene, root, renderer, theme: context.theme, tonemap: context.tonemap, width: context.width, height: context.height,
+    uniforms: stage.uniforms,
+    gltf: (path) => new GLTFLoader().loadAsync(url(path)),
+    texture, json,
     screen: context.screen,
     async environment(source, { intensity = 1, blur = 0 } = {}) {
       const maker = new THREE.PMREMGenerator(renderer);
@@ -181,6 +299,7 @@ async function buildWorld(spec: Extract<ObjectSpec, { type: 'world' }>, root: TH
         panorama.dispose();
       } else map = maker.fromScene(source, blur, 0.1, 1000).texture;
       maker.dispose();
+      stage.cleanup.push(() => map.dispose());
       stage.scene.environment = map;
       stage.scene.environmentIntensity = intensity;
       return map;
@@ -188,6 +307,7 @@ async function buildWorld(spec: Extract<ObjectSpec, { type: 'world' }>, root: TH
     random,
     soften(light, radius) { stage.soft.push({ light, radius, offset: new THREE.Vector3() }); },
     needsDepth() { stage.depth = true; },
+    cleanup(done) { stage.cleanup.push(done); },
   }, spec.props);
   if (!world || typeof world !== 'object') throw new Error(`${spec.src}: the world function must return an object such as { update, camera }.`);
   stage.worlds.push(world);
@@ -202,6 +322,10 @@ async function build(object: ObjectSpec, scene: THREE.Object3D, context: Scene3D
     node = new THREE.Group();
     const parts = await Promise.all(object.children.map((child) => build(child, node, context, stage)));
     extra = (t, sample) => parts.forEach((update) => update(t, sample));
+  } else if (object.type === 'model') {
+    const root = new THREE.Group();
+    node = root;
+    extra = await buildModel(object, root, stage, context);
   } else if (object.type === 'world') {
     const root = new THREE.Group();
     node = root;
@@ -299,11 +423,12 @@ function halton(index: number, base: number) {
 /** From this many samples on, sub-pixel shifts between them replace multisampling. */
 const SELF_SMOOTHING = 8;
 
-export async function createScene3D(spec: Scene3DSpec, context: Scene3DContext) {
+export async function createScene3D(spec: Scene3DSpec, shared: Omit<Scene3DContext, 'tonemap'>) {
+  const context: Scene3DContext = { ...shared, tonemap: spec.look.tonemap };
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, context.width / context.height, 0.1, 200);
   const stage: Stage = {
-    scene, soft: [], worlds: [], depth: false,
+    scene, soft: [], worlds: [], models: [], depth: false, cleanup: [],
     uniforms: {
       uTime: { value: 0 }, uDepth: { value: null }, uTurn: { value: 0 }, uTurn2: { value: 0 },
       uResolution: { value: new THREE.Vector2(context.width, context.height) },
@@ -431,7 +556,29 @@ export async function createScene3D(spec: Scene3DSpec, context: Scene3DContext) 
     return target.texture;
   }
 
+  /** Gives back the GPU memory of everything in the scene. */
+  function dispose() {
+    for (const done of stage.cleanup.splice(0)) done();
+    const seen = new Set<{ dispose(): void }>();
+    scene.traverse((object) => {
+      const { geometry, material } = object as THREE.Mesh;
+      if (geometry) seen.add(geometry);
+      for (const m of material ? [material].flat() : []) {
+        seen.add(m);
+        for (const value of Object.values(m)) if (value instanceof THREE.Texture && value !== environment && !context.shared(value)) seen.add(value);
+      }
+      if ((object as THREE.InstancedMesh).isInstancedMesh) (object as THREE.InstancedMesh).dispose();
+      const { shadow } = object as THREE.DirectionalLight;
+      if (shadow) shadow.dispose();
+    });
+    for (const item of seen) item.dispose();
+    scene.clear();
+  }
+
   return {
+    dispose,
+    /** The Kiln models in the scene, looked over. */
+    models: () => stage.models.map(({ src, inspect }) => ({ src, report: inspect() })),
     /** Samples per frame: the lens needs `samples`, motion blur needs `blur`; every sample serves both. */
     count: (blur: number) => {
       const lens = world ? spec.samples : spec.camera.aperture > 0 || stage.soft.length ? spec.samples : 1;

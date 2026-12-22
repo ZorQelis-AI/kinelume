@@ -1,39 +1,48 @@
-// One open project: scene document, photographed planes and a compositor ready to draw any frame.
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+// One open project: the scene document, and everything needed to draw and render any frame of it.
+//
+// Opening reads the document and works out a key for everything that has to be made. The making (photographs, 3D scenes,
+// encoded segments, sound) happens when it is first needed and is kept under its key, so a still loads one scene, and a
+// render of an unchanged video loads none.
+import type { ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, createReadStream, createWriteStream, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { cpus, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
-import { promisify } from 'node:util';
-import type { Browser, CDPSession, Page } from 'puppeteer-core';
-import { mixAudio, normalise } from '../audio/mix';
-import { planeState, resolveDocument, sceneAt, ValidationError } from '../shared/timeline';
-import type { Finding, LiveFrame, LiveShot, Measurement, PlaneDoc, RawDocument, SceneDoc, VideoDoc } from '../shared/types';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cpus, freemem, tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import type { Browser, Page } from 'puppeteer-core';
+import { compressed, soundtrack, type Soundtrack } from '../audio/soundtrack';
 import type { Props } from '../index';
+import { planeState, resolveDocument, sceneOf, ValidationError } from '../shared/timeline';
+import type { Finding, LiveFrame, LiveMode, LiveShot, Measurement, PlaneDoc, RawDocument, SceneDoc, VideoDoc } from '../shared/types';
 import type { PropsIssue } from '../stage/runtime';
-import { glMode, launch, type GlMode } from './browser';
-import { bundle, bundleWorld, BuildError } from './bundle';
-import { FRAMEWORK_MODULES } from './paths';
-import { cachedMesh } from './model';
+import { closeBrowser, findBrowser, glMode, launch, within, type GlMode } from './browser';
+import { bundle, bundlePages, bundleStage, bundleWorld, BuildError } from './bundle';
+import { CompositorPage, PAD, type Photo } from './compositor';
+import { SessionError } from './errors';
+import { joinSegments, writeOutput } from './finish';
 import { atomicWrite } from './fsutil';
-import { finalArgs, OutputError, planOutput, rawFormat, rawInput, segmentEncoder, type OutputPlan, type OutputRequest } from './output';
+import { cachedMesh } from './model';
+import { HEAVY } from './modelview';
+import { openPage, until } from './page';
+import { OutputError, planOutput, segmentEncoder, type OutputPlan, type OutputRequest } from './output';
+import { FRAMEWORK_MODULES } from './paths';
 import { contained, inside, serve } from './server';
+import { ffmpegEncoders, openSink, segmentName, type Sink } from './sinks';
 
-const run = promisify(execFile);
-const ENGINE = 'kinelume-0.3';
-/** Frames the browser encodes per call when nothing is live: short enough for prompt progress and cancelling. */
-const STEP = 30;
-/** BT.709, limited range, written into the H.264 stream itself (the browser's encoder is given exactly this). */
-const H264_VUI = 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0';
-/** Space around each scene on the stage page (matches PAD in stage/runtime). */
-const PAD = 256;
-/** Frames photographed together by one worker; short enough to keep the workers in step. */
+export { SessionError } from './errors';
+
+const ENGINE = 'kinelume-0.4';
+/** A step of encoding should take about this long: short enough for prompt progress and cancelling. */
+const STEP_MS = 400;
+const MAX_STEP = 90;
+/** Scenes much longer than this many seconds are kept in pieces: a stopped render resumes, and pieces are drawn side by side. */
+const PIECE = 10;
+/** Frames photographed together by one tab; short enough to keep the tabs in step. */
 const CHUNK = 12;
 const MAX_FINDINGS = 500;
 
 /** Hash of its parts, each length-prefixed so that part boundaries can never blur together. */
-const hash = (...parts: (string | Buffer)[]) => {
+export const hash = (...parts: (string | Buffer)[]) => {
   const h = createHash('sha256');
   for (const part of parts) {
     const data = typeof part === 'string' ? Buffer.from(part) : part;
@@ -61,20 +70,16 @@ const safeDecode = (text: string) => {
   try { return decodeURIComponent(text); } catch { return text; }
 };
 
-export class SessionError extends Error {
-  /** `hint` says what to do next, for example "pass --force to render anyway". */
-  constructor(readonly findings: Finding[], readonly hint?: string) {
-    super(findings.filter((f) => f.level === 'error').map((f) => f.message).join('\n') || 'The video could not be opened.');
-  }
-}
-
 export interface SessionOptions {
-  /** 0.5 renders a half-size draft. */
+  /** Output size as a share of the video's: 0.5 is a half-size draft, 2 renders a 1080p video in 4K. */
   scale?: number;
   /** Sub-frames averaged per frame; 1 turns motion blur off. */
   motionBlur?: number;
   cache?: boolean;
-  /** Browser tabs photographing live elements at once. Default 2: Chrome's screenshot pipeline is the limit, and more tabs only add memory. */
+  /**
+   * How many browsers draw live elements side by side (1 to 8). Default 2 on machines with 8 or more threads and memory
+   * to spare. Where live elements have to be photographed, the number of tabs that do it.
+   */
   workers?: number;
   /** `ffmpeg` encodes with FFmpeg's x264 instead of the browser's encoder: smaller files, more CPU. */
   encoder?: 'auto' | 'webcodecs' | 'ffmpeg';
@@ -89,10 +94,7 @@ export interface SessionOptions {
   log?: (message: string) => void;
 }
 
-/** Bytes of raw frames the compositor page may have sent before they are freed (see `freeSent`). */
-const SENT_LIMIT = 400e6;
-
-const freshStats = () => ({ bakedPlanes: 0, cachedPlanes: 0, liveCaptures: 0, renderedSegments: 0, cachedSegments: 0, bakeSeconds: 0, workers: 1, waitSeconds: 0, textureSeconds: 0, encodeSeconds: 0 });
+const freshStats = () => ({ bakedPlanes: 0, cachedPlanes: 0, liveCaptures: 0, renderedSegments: 0, cachedSegments: 0, bakeSeconds: 0, workers: 1, waitSeconds: 0, encodeSeconds: 0 });
 
 /** Props problems as findings; `element` is the path inside the props, such as "rows.2.name". */
 export const propsFindings = (issues: PropsIssue[]): Finding[] => issues.map((issue) => ({
@@ -104,22 +106,15 @@ export const propsFindings = (issues: PropsIssue[]): Finding[] => issues.map((is
 function defaultWorkers() {
   const fromEnv = Number(process.env.KINELUME_WORKERS);
   if (Number.isInteger(fromEnv) && fromEnv >= 1) return Math.min(8, fromEnv);
-  return Math.max(1, Math.min(2, Math.floor(cpus().length / 4)));
+  return cpus().length >= 8 && freemem() > 4e9 ? 2 : 1;
 }
 
-type Live = PlaneDoc & { scene: number; texture: boolean };
+type LivePlane = PlaneDoc & { scene: number; texture: boolean };
 interface FrameCaptures { frame: number; items: { plane: string; key: string }[] }
-interface Sink {
-  /** Encodes a frame; returns how many live planes the compositor drew for it. */
-  frame(frame: number, items?: { plane: string; url: string }[], live?: LiveFrame): Promise<number>;
-  finish(): Promise<void>;
-  /** Stops encoding and removes what was written; safe to call after a failure. */
-  abort(): Promise<void>;
-}
-
-/** FFmpeg's encoder list, read once per process. */
-let encoderList: Promise<string> | null = null;
-const ffmpegEncoders = () => (encoderList ??= run('ffmpeg', ['-hide_banner', '-encoders'], { timeout: 30_000, windowsHide: true }).then((r) => r.stdout));
+/** Frames [from, to) of the video, all of one scene, encoded as one file. */
+interface Piece { scene: number; from: number; to: number; key: string; live: boolean }
+/** A piece to encode, or a scene whose pieces are only known once its worlds have been built. */
+type Job = Piece | { scene: number; from: number; to: number; key: null; live: boolean };
 
 export interface RenderProgress {
   /** Frames finished so far; a scene taken from the cache counts all at once. */
@@ -155,17 +150,28 @@ function installSignalHandlers() {
   }
 }
 
+/** Keeps a promise that is awaited later from being reported as unhandled before then. */
+const later = <T>(promise: Promise<T>) => { promise.catch(() => {}); return promise; };
+
 export class Session {
   doc!: VideoDoc;
   findings: Finding[] = [];
   /** The browser's H.264 encoder: known after `resolveEncoder()` (render calls it); null means FFmpeg encodes. */
   encoder: 'hardware' | 'software' | null = null;
-  private encoderProbe: Promise<Session['encoder']> = Promise.resolve(null);
+  /** The graphics card: known once something has been drawn, or after `resolveEncoder()`. */
   gpu = '';
+  /**
+   * How live elements reach the compositor: drawn there with Chrome's HTML-in-canvas, or photographed in stage tabs.
+   * Known after `resolveLive()`. `KINELUME_LIVE=screenshot` forces photographs; `canvas` makes an unsupported browser
+   * an error instead of a fallback.
+   */
+  liveMode: LiveMode = 'screenshot';
   stats = freshStats();
-  private sourceFindings: Finding[] = [];
   /** Milliseconds spent in each phase, in the order they ran; for `--timings` and for finding slow steps. */
   timings: Record<string, number> = {};
+  /** The props the video was drawn with: its defaults with the given ones over them, as JSON. */
+  shownProps: Props = {};
+  private sourceFindings: Finding[] = [];
   private mark = performance.now();
   /** Records the time since the previous lap under `phase`. */
   private lap(phase: string) {
@@ -175,34 +181,46 @@ export class Session {
   }
 
   /** Draws with the GPU: compositing and encoding. */
-  private browser!: Browser;
-  /** Hosts the pages that are photographed, apart from the compositor so that the two do not queue behind each other. */
-  private stageBrowser!: Browser;
+  private browser!: Promise<Browser>;
+  /** Hosts the pages that are laid out and photographed, apart from the compositor so that the two do not queue behind each other. */
+  private stageBrowser!: Promise<Browser>;
   private stages: Page[] = [];
-  private comp!: Page;
-  private compHeap!: CDPSession;
-  /**
-   * How live planes reach the compositor: drawn there with Chrome's HTML-in-canvas, or photographed in stage tabs.
-   * `KINELUME_LIVE=screenshot` forces photographs; `canvas` makes an unsupported browser an error instead of a fallback.
-   */
-  liveMode: 'canvas' | 'screenshot' = 'screenshot';
+  private compPage!: Promise<Page>;
+  private comp: Promise<CompositorPage> | null = null;
+  private lanes: Promise<CompositorPage>[] = [];
+  private liveModes = new Map<CompositorPage, Promise<LiveMode>>();
+  private wantedLive = 'auto';
   private server!: Awaited<ReturnType<typeof serve>>;
-  private live: Live[] = [];
-  /** Per scene: everything its 3D is made of (meshes, models, worlds and the files those load). */
-  private modelKeys: string[][] = [];
-  private worldScripts = new Set<string>();
+  private live: LivePlane[] = [];
   private sceneKeys: string[] = [];
+  /** Per scene: meshes, models and the code of its worlds. */
+  private modelKeys: string[][] = [];
+  /** Per scene: the project files its worlds load, once known. */
+  private worldFiles: (string[] | null)[] = [];
+  private worldScripts = new Set<string>();
+  private photographed = new Map<number, { by: CompositorPage; ready: Promise<void> }>();
+  private codeKeys = { compositor: '', stage: '' };
   private liveCounter = 0;
-  private closing = false;
+  private sound: Promise<Soundtrack> | null = null;
+  private closing: Promise<void> | null = null;
   /** FFmpeg processes this session started, killed on close. */
   private children = new Set<ChildProcess>();
   /** Temporary outputs that close() removes if a render is interrupted. */
   private scratch = new Set<string>();
 
   /** Whether frames are drawn on a transparent background. */
-  get transparent() {
-    return !!this.options.transparent;
-  }
+  get transparent() { return !!this.options.transparent; }
+
+  /** Output size as a share of the video's. */
+  get scale() { return this.options.scale; }
+
+  /** Whether results of earlier runs may be used. */
+  get caching() { return this.options.cache; }
+
+  /** The props the video was opened (or last reloaded) with; undefined means its defaults. */
+  get props(): Props | undefined { return this.options.props; }
+
+  get frames() { return this.doc.scenes.reduce((sum, s) => sum + s.frames, 0); }
 
   private constructor(
     readonly entry: string,
@@ -212,7 +230,10 @@ export class Session {
     private options: Required<Omit<SessionOptions, 'props'>> & Pick<SessionOptions, 'props'>,
   ) {}
 
-  /** Opens the project; throws `SessionError` (with every finding) if it cannot be used. */
+  /**
+   * Opens the project; throws `SessionError` (with every finding) if it cannot be used. Problems that only show when a
+   * scene is built (a world that fails) are thrown by the first call that needs that scene.
+   */
   static async open(entryPath: string, options: SessionOptions = {}) {
     const entry = resolve(entryPath);
     if (!existsSync(entry)) throw new Error(`No such file: ${entry}`);
@@ -221,6 +242,8 @@ export class Session {
       scale: 1, motionBlur: 1, cache: true, workers: defaultWorkers(), encoder: 'auto', gl: 'auto', allowPaths: [], transparent: false, props: undefined,
       log: () => {}, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)),
     });
+    const { scale } = session.options;
+    if (!(Number.isFinite(scale) && scale >= 0.1 && scale <= 8)) throw new Error(`scale must be from 0.1 to 8, not ${scale}.`);
     installSignalHandlers();
     sessions.add(session);
     try {
@@ -239,61 +262,50 @@ export class Session {
   }
 
   /** Files that belong to this run alone, so that two renders of one project cannot overwrite each other. */
-  private runDir(...parts: string[]) {
-    return join(this.work, 'runs', this.runId, ...parts);
-  }
-
+  private runDir(...parts: string[]) { return join(this.work, 'runs', this.runId, ...parts); }
   /** Photographs, meshes and finished segments, named by what is in them, shared between runs. */
-  private shared(...parts: string[]) {
-    return join(this.work, ...parts);
-  }
-
+  private shared(...parts: string[]) { return join(this.work, ...parts); }
   /** A folder inside the project's cache, for things made from the document alone. */
-  cacheDir(name: string) {
-    return this.shared('cache', name);
-  }
+  cacheDir(name: string) { return this.shared('cache', name); }
 
   private note(finding: Finding) {
     if (this.findings.length < MAX_FINDINGS) this.findings.push(finding);
   }
 
   private async init() {
-    const { log } = this.options;
+    const { log, gl } = this.options;
     await mkdir(this.shared('cache', 'planes'), { recursive: true });
     await mkdir(this.shared('segments'), { recursive: true });
     await mkdir(this.runDir('build'), { recursive: true });
     void this.pruneOldRuns();
+    // The browsers start while the code is bundled.
+    this.browser = later(launch({ gpu: true, gl }));
+    this.stageBrowser = later(launch({ gpu: process.env.KINELUME_STAGE_GPU !== '0', gl }));
 
-    log('Bundling');
-    this.sourceFindings = await bundle(this.entry, this.runDir('build'), { allowPaths: this.options.allowPaths });
-    this.lap('bundle');
+    const build = this.runDir('build');
+    // KineLume's own page needs nothing of the project: it loads while the project is bundled.
+    await bundlePages(build);
     this.server = await serve({
-      project: this.project, build: this.runDir('build'), cache: this.shared('cache'), segments: this.shared('segments'),
-      modules: [join(this.project, 'node_modules'), ...FRAMEWORK_MODULES],
+      project: this.project, build, cache: this.shared('cache'), segments: this.shared('segments'), modules: [join(this.project, 'node_modules'), ...FRAMEWORK_MODULES],
     });
+    this.compPage = later(this.openCompositor(this.browser));
+    log('Bundling');
+    this.sourceFindings = await bundleStage(this.entry, build, { allowPaths: this.options.allowPaths });
+    this.keyCode();
+    this.lap('bundle');
     this.server.setProps(this.options.props);
-    [this.browser, this.stageBrowser] = await Promise.all([
-      launch({ gpu: true, gl: this.options.gl }),
-      launch({ gpu: process.env.KINELUME_STAGE_GPU !== '0', gl: this.options.gl }),
-    ]);
-    this.lap('launch');
     await this.load();
   }
 
-  /** Lays the video out, reads its document, photographs it and sets up the compositor: everything props change. */
+  /** Lays the video out, reads its document and works out the key of everything it is made of: everything props change. */
   private async load() {
     const { log } = this.options;
     for (const finding of this.sourceFindings) this.note(finding);
-    // The compositor page (three.js, WebGL) loads in its own browser while the stage lays the video out.
-    const compositor = this.open(`${this.server.url}/comp.html`).then(async (page) => {
-      await page.waitForFunction('typeof window.__setup === "function"', { timeout: 60_000 });
-      return page;
-    });
-    compositor.catch(() => { /* awaited below; a failure there is reported once */ });
-
+    this.wantedLive = process.env.KINELUME_LIVE ?? 'auto';
     this.stages.push(await this.openStage());
-    const size = (await this.stages[0]!.evaluate('window.__kl.size')) as { width: number; height: number };
-    await this.stages[0]!.setViewport({ width: size.width, height: size.height });
+    const { props, ...size } = (await this.stages[0]!.evaluate('({ ...window.__kl.size, props: window.__kl.props })')) as { width: number; height: number; props: Props };
+    this.shownProps = props;
+    await this.stages[0]!.setViewport(size);
     this.lap('stage load');
 
     log('Reading the scene document');
@@ -301,79 +313,102 @@ export class Session {
     const { doc, findings } = resolveDocument(raw);
     this.doc = doc;
     for (const finding of findings) this.note(finding);
+    const [width, height] = this.outputSize;
+    if (width > 8192 || height > 8192) throw new ValidationError([{ level: 'error', code: 'invalid-value', message: `At scale ${this.options.scale} the output would be ${width}×${height}; the largest side is 8192.` }]);
     this.lap('collect');
-    // Asking the browser whether it can encode takes about a second; it runs while the scenes are baked.
-    const even = (n: number) => Math.round((n * this.options.scale) / 2) * 2;
-    const probe = this.options.encoder === 'ffmpeg'
-      ? Promise.resolve(null)
-      : compositor.then((page) => page.evaluate((w, h, fps) => (window as any).__probeEncoder(w, h, fps, null), even(doc.width), even(doc.height), doc.fps) as Promise<Session['encoder']>);
-    probe.catch(() => { /* awaited in resolveEncoder */ });
 
     await this.buildModels();
     this.lap('models');
-    await this.bake();
-    this.lap('bake');
+    await this.keyScenes();
+    this.lap('scene keys');
+    // Get ahead: most callers draw something next, and what has never been photographed will need the copy of the page.
+    const unseen = this.doc.scenes.some((_, i) => this.stillPlanes(i).some((p) => !this.options.cache || !existsSync(this.photoFile(p.capture.key!))));
+    void later(this.compositor().then((comp) => (unseen ? this.liveIn(comp) : null)));
+  }
 
-    this.comp = await compositor;
-    this.compHeap = await this.comp.createCDPSession();
-    this.lap('compositor load');
-    await this.comp.evaluate(
-      (doc, options) => (window as any).__setup(doc, options),
-      this.doc as any,
-      { scale: this.options.scale, motionBlur: this.options.motionBlur, token: this.server.token, transparent: this.options.transparent },
-    );
-    await this.gpuCheck();
-    for (const url of this.worldScripts) await this.comp.addScriptTag({ url });
-    const planes = this.doc.scenes.flatMap((s) => s.layers.flatMap((l) => (l.kind === 'html' ? l.planes : [])));
-    await this.setTextures(planes.filter((p) => p.capture.key).map((p) => ({ plane: p.id, url: `/cache/planes/${p.capture.key}.png` })));
-    // 3D screens need their texture before the 3D scene is built.
-    for (const sceneIndex of new Set(this.live.filter((p) => p.texture).map((p) => p.scene))) {
-      await this.useCaptures((await this.captureShots(this.stages[0]!, -1, [[sceneIndex, 0]], new Set(), true)).items);
-    }
-    this.lap('textures');
-    const loaded = (await this.comp.evaluate('window.__comp.prepare()').catch((error: Error) => {
-      const message = error.message.split('\n')[0]!;
-      throw new SessionError([...this.findings, { level: 'error', code: 'world', message, fix: 'Check the world file and the paths it loads.' }]);
-    })) as string[][];
-    loaded.forEach((files, i) => this.modelKeys[i]!.push(...files.map((file) => this.fileKey(file))));
-    await this.gpuCheck();
-    this.lap('3d setup');
-    this.liveMode = 'screenshot';
-    const wanted = process.env.KINELUME_LIVE ?? 'auto';
-    if (this.live.length && wanted !== 'screenshot') {
-      const why = (await this.comp.evaluate(
-        (pad, planes) => (window as any).__comp.openLive(pad, planes), PAD, this.live.map((p) => ({ id: p.id, rect: p.rect })),
-      ).catch((error: Error) => error.message.split('\n')[0]!)) as string;
-      if (!why) this.liveMode = 'canvas';
-      else if (wanted === 'canvas') throw new Error(`KINELUME_LIVE=canvas, but live elements cannot be drawn in the canvas: ${why}.`);
-      else this.options.log(`Live elements are photographed: ${why}.`);
-      this.lap('live page');
-    }
-    // Only rendering needs the answer (see resolveEncoder), so stills and checks never wait for it.
-    this.encoderProbe = probe;
-    this.gpu = (await this.comp.evaluate('window.__comp.gpu')) as string;
+  /** The size frames are drawn at. */
+  private get outputSize(): [number, number] {
+    const even = (n: number) => Math.round((n * this.options.scale) / 2) * 2;
+    return [even(this.doc.width), even(this.doc.height)];
+  }
+
+  private async openCompositor(browser: Promise<Browser>) {
+    const page = await this.open(`${this.server.url}/comp.html`, await browser);
+    await until(page, 'typeof window.__setup === "function"');
+    return page;
+  }
+
+  private setUp(page: Page) {
+    return CompositorPage.create(page, page.browser(), this.doc, {
+      scale: this.options.scale, motionBlur: this.options.motionBlur, token: this.server.token, transparent: this.transparent,
+    }, this.worldScripts, () => this.findings);
+  }
+
+  /** The page that draws, set up for this document; made on first use. */
+  private compositor(): Promise<CompositorPage> {
+    return (this.comp ??= later(this.compPage.then((page) => this.setUp(page)).then((comp) => { this.gpu = comp.gpu; return comp; })));
   }
 
   /**
    * Shows the same video with other props, keeping the bundle, the browsers and every cache: what a batch does for
    * each row. Scenes whose pixels do not depend on the props are taken from the cache. Throws SessionError (with
-   * `invalid-props` findings) when the props are rejected; the session must then be closed.
+   * `invalid-props` findings) when the props are rejected; the session can then only be reloaded or closed.
    */
-  async reload(props?: Props) {
+  async reload(props?: Props, { scale = this.options.scale }: { scale?: number } = {}) {
     this.options.props = props;
+    this.options.scale = scale;
     this.server.setProps(props);
-    const pages = [...this.stages, this.comp];
+    await this.again();
+  }
+
+  /**
+   * Reads the project's files again, for a preview that follows edits. When they cannot be bundled the session throws
+   * and stays as it was.
+   */
+  async refresh() {
+    let findings: Finding[];
+    try {
+      findings = await bundleStage(this.entry, this.runDir('build'), { allowPaths: this.options.allowPaths });
+    } catch (error) {
+      throw error instanceof BuildError ? new SessionError(error.findings) : error;
+    }
+    this.sourceFindings = findings;
+    this.keyCode();
+    await this.again();
+  }
+
+  private keyCode() {
+    this.codeKeys = { compositor: hash(readFileSync(this.runDir('build', 'compositor.js'))), stage: hash(readFileSync(this.runDir('build', 'stage.js')), readFileSync(this.runDir('build', 'prelude.js'))) };
+  }
+
+  /** Gives photographs that are still being saved a moment to reach the cache; the pages may already be gone. */
+  private photographsSaved() {
+    const pages = new Set([...this.photographed.values()].map(({ by }) => by));
+    return pages.size ? within(3000, Promise.allSettled([...pages].map((comp) => comp.saved()))) : undefined;
+  }
+
+  private async again() {
+    await this.photographsSaved();
+    const pages = [...this.stages, await this.compPage.catch(() => null)];
+    const lanes = this.lanes.splice(0);
     this.stages = [];
-    await Promise.allSettled(pages.filter(Boolean).map((page) => page.browserContext().close()));
+    await Promise.allSettled(pages.map((page) => page?.browserContext().close()));
+    await Promise.allSettled(lanes.map(async (lane) => closeBrowser((await lane).browser)));
+    this.comp = null;
+    this.sound = null;
     this.live = [];
     this.sceneKeys = [];
     this.worldScripts.clear();
     this.modelKeys = [];
+    this.worldFiles = [];
+    this.photographed.clear();
+    this.liveModes.clear();
     this.findings = [];
     this.encoder = null;
     this.stats = freshStats();
     this.timings = {};
     this.mark = performance.now();
+    this.compPage = later(this.openCompositor(this.browser));
     try {
       await this.load();
     } catch (error) {
@@ -382,17 +417,47 @@ export class Session {
     }
   }
 
-  /** The props the video was opened (or last reloaded) with; undefined means its defaults. */
-  get props(): Props | undefined {
-    return this.options.props;
+  /**
+   * Whether the browser will encode (and how). Asking it takes about a second the first time, so the answer is kept for
+   * this browser, size and graphics mode.
+   */
+  async resolveEncoder(): Promise<Session['encoder']> {
+    if (this.options.encoder === 'ffmpeg') return (this.encoder = null);
+    const [width, height] = this.outputSize;
+    const browser = findBrowser();
+    const { mtimeMs, size } = statSync(browser);
+    const file = this.shared('cache', `encoder-${hash(browser, String(mtimeMs), String(size), glMode(this.options.gl), `${width}x${height}@${this.doc.fps}`)}.json`);
+    let support: Session['encoder'] | undefined;
+    if (this.options.cache) try { support = JSON.parse(readFileSync(file, 'utf8')).encoder; } catch { /* not asked yet */ }
+    if (support !== 'hardware' && support !== 'software') {
+      const page = await this.compPage;
+      support = (await page.evaluate((w, h, fps) => (window as any).__probeEncoder(w, h, fps, null), width, height, this.doc.fps).catch(() => null)) as Session['encoder'];
+      await this.compositor();
+      if (support) await atomicWrite(file, JSON.stringify({ encoder: support }));
+    }
+    if (this.options.encoder === 'webcodecs' && !support) throw new Error('This browser cannot encode H.264. Use --encoder ffmpeg.');
+    return (this.encoder = support ?? null);
   }
 
-  /** Whether the browser will encode (and how); waits for the probe started when the session opened. */
-  async resolveEncoder(): Promise<Session['encoder']> {
-    const support = this.options.encoder === 'ffmpeg' ? null : await this.encoderProbe.catch(() => null);
-    if (this.options.encoder === 'webcodecs' && !support) throw new Error('This browser cannot encode H.264. Use --encoder ffmpeg.');
-    this.encoder = support;
-    return support;
+  /** How live elements will be drawn (see `liveMode`); opens the live page on first use. */
+  async resolveLive(): Promise<LiveMode> {
+    return (this.liveMode = await this.liveIn(await this.compositor()));
+  }
+
+  private liveIn(comp: CompositorPage): Promise<LiveMode> {
+    let mode = this.liveModes.get(comp);
+    if (!mode) {
+      mode = later((async (): Promise<LiveMode> => {
+        if (this.wantedLive === 'screenshot') return 'screenshot';
+        const why = await comp.openLive();
+        if (!why) return 'canvas';
+        if (this.wantedLive === 'canvas') throw new Error(`KINELUME_LIVE=canvas, but live elements cannot be drawn in the canvas: ${why}.`);
+        if (this.live.length) this.options.log(`Live elements are photographed: ${why}.`);
+        return 'screenshot';
+      })());
+      this.liveModes.set(comp, mode);
+    }
+    return mode;
   }
 
   /** Removes scratch folders left by runs that were stopped long ago. */
@@ -407,41 +472,13 @@ export class Session {
     } catch { /* nothing to prune */ }
   }
 
-  /** A page that may only talk to this machine, so renders cannot depend on the network. */
-  private async open(url: string, browser: Browser = this.browser) {
-    const origin = new URL(this.server.url).origin;
-    const context = await browser.createBrowserContext();
-    const page = await context.newPage();
-    await page.setViewport({ width: 1920, height: 1080 });
-    await page.setRequestInterception(true);
-    page.on('request', (request) => {
-      const target = request.url();
-      let allowed = target.startsWith('data:') || target.startsWith('blob:') || target === 'about:blank';
-      if (!allowed) {
-        try { allowed = new URL(target).origin === origin; } catch { allowed = false; }
-      }
-      if (allowed) request.continue().catch(() => {});
-      else {
-        this.note({ level: 'error', code: 'network', message: `Blocked a network request to ${target.slice(0, 120)}`, fix: 'Put the file in the project folder.' });
-        request.abort().catch(() => {});
-      }
-    });
-    page.on('pageerror', (error) => this.note({ level: 'error', code: 'script', message: String((error as Error).message ?? error) }));
-    page.on('console', (message) => {
-      if (message.type() !== 'error' && message.type() !== 'warn') return;
-      const text = message.text();
-      // The content policy refuses WebSocket and EventSource connections, which request interception cannot see.
-      const refused = text.includes('Content Security Policy') ? /'([^']+)'/.exec(text) : null;
-      if (refused) this.note({ level: 'error', code: 'network', message: `Blocked a network request to ${refused[1]!.slice(0, 120)}`, fix: 'Put the file in the project folder; renders never use the network.' });
-      else this.options.log(`browser: ${text}`);
-    });
-    await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
-    return page;
+  private open(url: string, browser: Browser) {
+    return openPage(browser, url, { note: (finding) => this.note(finding), log: this.options.log });
   }
 
   private async openStage() {
-    const page = await this.open(`${this.server.url}/stage.html`, this.stageBrowser);
-    await page.waitForFunction('window.__klReady || window.__klError', { timeout: 120_000 });
+    const page = await this.open(`${this.server.url}/stage.html`, await this.stageBrowser);
+    await until(page, 'window.__klReady || window.__klError', 120_000);
     const failure = await page.evaluate('window.__klError');
     if (failure) {
       const issues = (await page.evaluate('window.__klPropsIssues').catch(() => null)) as PropsIssue[] | null;
@@ -452,32 +489,18 @@ export class Session {
   }
 
   /** Makes sure `count` stage tabs exist; each one reads the document too, so its elements are known to it. */
-  private async workersFor(count: number) {
+  private async tabs(count: number) {
     const missing = Math.max(0, count - this.stages.length);
     if (missing) {
-      const size = (await this.stages[0]!.evaluate('window.__kl.size')) as { width: number; height: number };
-      const extra = await Promise.all(Array.from({ length: missing }, async () => {
+      const { width, height } = this.doc;
+      this.stages.push(...await Promise.all(Array.from({ length: missing }, async () => {
         const page = await this.openStage();
-        await page.setViewport({ width: size.width, height: size.height });
+        await page.setViewport({ width, height });
         await page.evaluate('window.__kl.collect()');
         return page;
-      }));
-      this.stages.push(...extra);
+      })));
     }
     return this.stages.slice(0, count);
-  }
-
-  /**
-   * Frees the frames and video the compositor page has already sent. Chrome stores a sent Blob until the page's garbage
-   * collector runs, which a page with a small heap rarely does; after about 2 GB every further send fails.
-   */
-  private async freeSent() {
-    await this.compHeap.send('HeapProfiler.collectGarbage');
-  }
-
-  private async gpuCheck() {
-    const errors = (await this.comp.evaluate('window.__comp.errors()')) as string[];
-    if (errors.length) throw new SessionError([...this.findings, ...errors.map((message): Finding => ({ level: 'error', code: 'gpu', message }))]);
   }
 
   private async buildModels() {
@@ -486,53 +509,49 @@ export class Session {
       this.note({ level: 'error', code, scene, message });
       failed = true;
     };
-    const worlds = new Map<string, string>();
-    for (const scene of this.doc.scenes) {
-      const keys: string[] = [];
-      this.modelKeys.push(keys);
+    const worlds = new Map<string, Promise<string>>();
+    this.worldFiles = this.doc.scenes.map(() => []);
+    await Promise.all(this.doc.scenes.map(async (scene, index) => {
+      const found: Promise<string | null>[] = [];
       for (const layer of scene.layers) {
         if (layer.kind !== '3d') continue;
         const objects = [...layer.spec.objects];
         for (const object of objects) {
           if (object.type === 'group') objects.push(...object.children);
           else if (object.type === 'gltf') {
-            const file = await contained(this.project, object.src.replace(/^\.?[\\/]/, ''));
-            if (!file || !existsSync(file)) fail('missing-asset', scene.id, `3D model not found: ${object.src}`);
-            else keys.push(this.modelHash(file));
-          } else if (object.type === 'world') {
-            let key = worlds.get(object.src);
-            if (key === undefined) {
-              key = await this.addWorld(object.src, scene.id, fail);
-              worlds.set(object.src, key);
-            }
-            keys.push(key);
+            found.push(contained(this.project, object.src.replace(/^\.?[\\/]/, '')).then((file) => {
+              if (file && existsSync(file)) return this.modelHash(file);
+              fail('missing-asset', scene.id, `3D model not found: ${object.src}`);
+              return null;
+            }));
+          } else if (object.type === 'world' || object.type === 'model') {
+            this.worldFiles[index] = null;
+            const name = `${object.type}:${object.src}`;
+            if (!worlds.has(name)) worlds.set(name, this.addWorld(object, scene.id, fail));
+            found.push(worlds.get(name)!);
           } else if (object.geo.op !== 'plane') {
-            try {
-              const mesh = await cachedMesh(object.geo, this.shared('cache'));
+            found.push(cachedMesh(object.geo, this.shared('cache'), this.project).then((mesh) => {
               object.mesh = mesh.key;
-              keys.push(mesh.key);
-              if (mesh.triangles > 300_000) {
-                this.note({ level: 'warning', code: 'heavy-model', scene: scene.id, message: `A ${object.geo.op} has ${mesh.triangles} triangles.` });
-              }
-            } catch (error) {
-              fail('model', scene.id, (error as Error).message);
-            }
+              if (mesh.triangles > HEAVY) this.note({ level: 'warning', code: 'heavy-model', scene: scene.id, message: `A ${object.geo.op} has ${mesh.triangles} triangles.` });
+              return mesh.key;
+            }, (error: Error) => { fail('model', scene.id, error.message); return null; }));
           }
         }
       }
-    }
+      this.modelKeys[index] = (await Promise.all(found)).filter((key): key is string => key !== null);
+    }));
     // A model that cannot be built means there is nothing to draw; other problems are left to `check` to report together.
     if (failed) throw new SessionError(this.findings);
   }
 
-  /** Bundles a world for the compositor page; returns a key for its code. */
-  private async addWorld(src: string, scene: string, fail: (code: string, scene: string, message: string) => void): Promise<string> {
+  /** Bundles a world or a model for the compositor page; returns a key for its code. */
+  private async addWorld({ type, src }: { type: 'world' | 'model'; src: string }, scene: string, fail: (code: string, scene: string, message: string) => void): Promise<string> {
     const file = await contained(this.project, src);
     if (!file || !existsSync(file)) {
-      fail('missing-asset', scene, `World not found: ${src}`);
+      fail('missing-asset', scene, `Not found in the project: ${src}`);
       return '';
     }
-    const { code, findings } = await bundleWorld(this.project, src, file, { allowPaths: this.options.allowPaths });
+    const { code, findings } = await bundleWorld(this.project, src, file, { allowPaths: this.options.allowPaths, model: type === 'model' });
     for (const finding of findings) this.note({ ...finding, scene });
     const key = hash(code);
     await writeFile(this.runDir('build', `world-${key}.js`), code);
@@ -563,117 +582,143 @@ export class Session {
     return hash(...parts);
   }
 
+  /** Where the files a scene's worlds loaded are remembered, so that the scene's key is known without building it. */
+  private traceFile(index: number) {
+    const { theme, width, height } = this.doc;
+    const specs = this.doc.scenes[index]!.layers.filter((l) => l.kind === '3d');
+    return this.shared('cache', 'worlds', `${hash(this.modelKeys[index]!.join(), JSON.stringify([specs, theme, width, height]))}.json`);
+  }
+
   /** Hashes of project files a piece of markup refers to, so edited images are photographed again. */
   private assetHashes(markup: string) {
     const names = new Set([...markup.matchAll(/\/project\/([^"'()\s?#<>]+)/g)].map((m) => safeDecode(m[1]!)));
     return [...names].sort().map((name) => {
       const file = inside(this.project, name);
-      return file && existsSync(file) ? `${name}:${hash(readFileSync(file))}` : name;
+      if (!file || !existsSync(file)) return name;
+      // Footage can be gigabytes: its size and time stand in for its contents.
+      const { size, mtimeMs } = statSync(file);
+      return `${name}:${size > 64e6 ? `${size}@${mtimeMs}` : hash(readFileSync(file))}`;
     }).join('\n');
   }
 
-  /** Photographs one plane. With `release`, the page is put back afterwards; live capture leaves that to its next step. */
-  private async photograph(page: Page, plane: PlaneDoc, release: boolean, knockOut = false): Promise<Buffer> {
-    try {
-      await page.evaluate((id, hideText) => (window as any).__kl.isolate(id, hideText), plane.id, knockOut);
-      const [x, y, width, height] = plane.rect;
-      const png = await page.screenshot({
-        type: 'png', omitBackground: true, captureBeyondViewport: true, optimizeForSpeed: true,
-        clip: { x: PAD + x, y: PAD + y, width, height, scale: this.captureScale(plane) },
-      });
-      return Buffer.from(png);
-    } finally {
-      if (release) await page.evaluate(() => (window as any).__kl.restore()).catch(() => {});
-    }
-  }
-
-  private async bake() {
-    const started = performance.now();
+  /** Names every photograph by all that shapes it, and lists the live elements. */
+  private async keyScenes() {
     const stage = this.stages[0]!;
-    for (let i = 0; i < this.doc.scenes.length; i++) {
-      const scene = this.doc.scenes[i]!;
+    for (const [i, scene] of this.doc.scenes.entries()) {
       const markup = (await stage.evaluate((index) => (window as any).__kl.fingerprint(index), i)) as string;
       const sceneKey = hash(ENGINE, markup, this.assetHashes(markup));
       this.sceneKeys.push(sceneKey);
       for (const layer of scene.layers) {
         if (layer.kind !== 'html') continue;
         for (const plane of layer.planes) {
-          if (plane.live) {
-            this.live.push(Object.assign(plane, { scene: i, texture: layer.texture }));
-            continue;
-          }
-          const key = hash(sceneKey, plane.id, JSON.stringify(plane.rect), String(plane.capture.scale), String(this.options.scale));
-          const file = this.shared('cache', 'planes', `${key}.png`);
-          if (this.options.cache && looksLikePng(file)) this.stats.cachedPlanes++;
-          else {
-            await stage.evaluate((index) => (window as any).__kl.seek(index, 0), i);
-            await atomicWrite(file, await this.photograph(stage, plane, true));
-            this.stats.bakedPlanes++;
-          }
-          plane.capture.key = key;
+          if (plane.live) this.live.push(Object.assign(plane, { scene: i, texture: layer.texture }));
+          else plane.capture.key = hash(sceneKey, plane.id, JSON.stringify(plane.rect), String(plane.capture.scale), String(this.options.scale));
         }
       }
     }
-    this.stats.bakeSeconds = (performance.now() - started) / 1000;
-    this.options.log(`Photographed ${this.stats.bakedPlanes} planes (${this.stats.cachedPlanes} from cache), ${this.live.length} live`);
+    for (const [i, files] of this.worldFiles.entries()) {
+      if (files === null && this.options.cache) try { this.worldFiles[i] = JSON.parse(await readFile(this.traceFile(i), 'utf8')) as string[]; } catch { /* built once to find out */ }
+    }
   }
 
-  private async setTextures(list: { plane: string; url: string }[]) {
-    if (!list.length) return;
-    await this.comp.evaluate(
-      (items) => Promise.all(items.map((i) => (window as any).__comp.setTexture(i.plane, i.url))).then(() => undefined),
-      list,
-    );
+  private photoFile(key: string) { return this.shared('cache', 'planes', `${key}.png`); }
+
+  private stillPlanes(index: number): PlaneDoc[] {
+    return this.doc.scenes[index]!.layers.flatMap((l) => (l.kind === 'html' ? l.planes.filter((p) => !p.live) : []));
+  }
+
+  /** Photographs what a scene still lacks: drawn in `comp` where Chrome can, else through screenshots. */
+  private photographScene(index: number, comp: CompositorPage): Promise<void> {
+    const known = this.photographed.get(index);
+    // Asked for again, by another page or after this one has dropped the scene: they are read from their files.
+    if (known) return known.ready.then(() => known.by.saved());
+    const ready = later((async () => {
+      const started = performance.now();
+      const planes = this.stillPlanes(index);
+      const missing = planes.filter((p) => !(this.options.cache && looksLikePng(this.photoFile(p.capture.key!))));
+      this.stats.cachedPlanes += planes.length - missing.length;
+      if (missing.length) {
+        if (await this.liveIn(comp) === 'canvas') await comp.photograph(index, missing.map((p) => ({ plane: p.id, key: p.capture.key! })));
+        else {
+          const tabs = await this.tabs(Math.min(4, Math.ceil(missing.length / 4)));
+          await Promise.all(tabs.map(async (tab, n) => {
+            await tab.evaluate((i) => (window as any).__kl.seek(i, 0), index);
+            for (let k = n; k < missing.length; k += tabs.length) await atomicWrite(this.photoFile(missing[k]!.capture.key!), await this.screenshot(tab, missing[k]!));
+            await tab.evaluate(() => (window as any).__kl.restore());
+          }));
+        }
+        this.stats.bakedPlanes += missing.length;
+      }
+      this.stats.bakeSeconds += (performance.now() - started) / 1000;
+    })());
+    this.photographed.set(index, { by: comp, ready });
+    return ready;
+  }
+
+  /** Photographs one plane through Chrome's screenshots; the page is left with the plane isolated. */
+  private async screenshot(page: Page, plane: PlaneDoc, knockOut = false): Promise<Buffer> {
+    await page.evaluate((id, hideText) => (window as any).__kl.isolate(id, hideText), plane.id, knockOut);
+    const [x, y, width, height] = plane.rect;
+    return Buffer.from(await page.screenshot({
+      type: 'png', omitBackground: true, captureBeyondViewport: true, optimizeForSpeed: true,
+      clip: { x: PAD + x, y: PAD + y, width, height, scale: plane.capture.scale * this.options.scale },
+    }));
+  }
+
+  /** Makes scenes ready to draw in `comp`. */
+  private async prepare(comp: CompositorPage, scenes: number[]) {
+    for (const index of scenes) {
+      if (comp.holds(index)) continue;
+      await this.photographScene(index, comp);
+      // 3D screens need their texture before the 3D scene is built.
+      const screens = this.live.filter((p) => p.scene === index && p.texture).map((p) => p.id);
+      if (screens.length) {
+        if (await this.liveIn(comp) === 'canvas') await comp.drawLive({ shots: [{ scene: index, t: 0, planes: screens }], fresh: true });
+        else await this.useCaptures(comp, (await this.captureShots(this.stages[0]!, -1, [[index, 0]], new Set(), true)).items);
+      }
+      const files = await comp.load(index, this.stillPlanes(index).map((p): Photo => ({ plane: p.id, url: `/cache/planes/${p.capture.key}.png` })), scenes);
+      if (JSON.stringify(files) !== JSON.stringify(this.worldFiles[index])) {
+        this.worldFiles[index] = files;
+        await mkdir(this.shared('cache', 'worlds'), { recursive: true });
+        await atomicWrite(this.traceFile(index), JSON.stringify(files));
+      }
+    }
   }
 
   /** Gives the compositor freshly photographed live planes, then frees them. */
-  private async useCaptures(items: FrameCaptures['items']) {
-    await this.setTextures(items.map((i) => ({ plane: i.plane, url: `/live/${i.key}` })));
+  private async useCaptures(comp: CompositorPage, items: FrameCaptures['items']) {
+    await comp.setPhotos(items.map((i) => ({ plane: i.plane, url: `/live/${i.key}` })));
     for (const item of items) this.server.releaseLive(item.key);
-  }
-
-  /** The scale a plane is photographed or drawn at: sharper when the camera enlarges it, smaller for drafts. */
-  private captureScale(plane: PlaneDoc) {
-    return plane.capture.scale * Math.min(1, this.options.scale * 1.5);
   }
 
   /** What the compositor draws of the live planes at a frame (see `LiveShot`). */
   private liveShots(frame: number): LiveShot[] {
     return this.onScreen(frame).map(([index, local]) => ({
-      scene: index,
-      t: local,
-      planes: this.live.filter((p) => p.scene === index && (p.texture || planeState(p, local))).map((p) => ({ id: p.id, rect: p.rect, scale: this.captureScale(p) })),
+      scene: index, t: local, planes: this.live.filter((p) => p.scene === index && (p.texture || planeState(p, local))).map((p) => p.id),
     })).filter((shot) => shot.planes.length);
   }
 
-  /** Scenes on screen at a frame: the current one, and the previous one during a transition. */
+  /** Scenes on screen at a frame, with their local time: the current one, and the previous one during a transition. */
   private onScreen(frame: number): [index: number, local: number][] {
-    const t = frame / this.doc.fps;
-    const i = sceneAt(this.doc, t);
+    const i = sceneOf(this.doc, frame);
     const scene = this.doc.scenes[i]!;
-    const local = t - scene.start;
+    const local = (frame - scene.first) / this.doc.fps;
     const out: [number, number][] = [[i, local]];
-    if (i > 0 && scene.transition && local < scene.transition.duration) {
-      out.push([i - 1, this.doc.scenes[i - 1]!.duration + local]);
-    }
+    if (i > 0 && scene.transition && local < scene.transition.duration) out.push([i - 1, this.doc.scenes[i - 1]!.duration + local]);
     return out;
   }
 
   /** Photographs what has to be (re)photographed for one frame's worth of scenes, in one tab. */
-  private async captureShots(
-    page: Page, frame: number, shots: [index: number, local: number][], have: Set<string>, onlyTextures: boolean,
-  ): Promise<FrameCaptures> {
+  private async captureShots(page: Page, frame: number, shots: [index: number, local: number][], have: Set<string>, onlyTextures: boolean): Promise<FrameCaptures> {
     const items: FrameCaptures['items'] = [];
     for (const [index, local] of shots) {
       const planes = this.live.filter((p) => p.scene === index && (onlyTextures ? p.texture : p.texture || planeState(p, local)));
       if (!planes.length) continue;
-      const changed = (await page.evaluate(
-        (i, t, ids) => (window as any).__kl.prepare(i, t, ids), index, local, planes.map((p) => p.id),
-      )) as string[];
+      const changed = (await page.evaluate((i, t, ids) => (window as any).__kl.prepare(i, t, ids), index, local, planes.map((p) => p.id))) as string[];
       for (const plane of planes) {
         if (have.has(plane.id) && !changed.includes(plane.id)) continue;
         const key = String(this.liveCounter++);
-        this.server.putLive(key, await this.photograph(page, plane, false));
+        this.server.putLive(key, await this.screenshot(page, plane));
         items.push({ plane: plane.id, key });
         have.add(plane.id);
         this.stats.liveCaptures++;
@@ -683,8 +728,8 @@ export class Session {
   }
 
   /**
-   * Photographs the live planes of frames [from, to) in one tab. Within the run only planes that
-   * changed are photographed again, and the first frame photographs everything on screen.
+   * Photographs the live planes of frames [from, to) in one tab. Within the run only planes that changed are
+   * photographed again, and the first frame photographs everything on screen.
    */
   private async captureChunk(page: Page, from: number, to: number): Promise<FrameCaptures[]> {
     const have = new Set<string>();
@@ -693,77 +738,125 @@ export class Session {
     return out;
   }
 
-  get frames() {
-    return Math.round(this.doc.duration * this.doc.fps);
-  }
-
   /** Draws a frame into the compositor's canvas (not encoded). */
   async draw(frame: number, hide: string[] = []) {
-    if (this.live.length && this.liveMode === 'canvas') {
-      this.stats.liveCaptures += (await this.comp.evaluate((shots) => (window as any).__comp.drawLive(shots, true), this.liveShots(frame) as any)) as number;
-    } else if (this.live.length) {
-      const [captured] = await this.captureChunk(this.stages[0]!, frame, frame + 1);
-      await this.useCaptures(captured!.items);
+    const comp = await this.compositor();
+    const scenes = this.onScreen(frame).map(([index]) => index);
+    await this.prepare(comp, scenes);
+    if (this.live.some((p) => scenes.includes(p.scene))) {
+      if (await this.resolveLive() === 'canvas') this.stats.liveCaptures += await comp.drawLive({ shots: this.liveShots(frame), fresh: true });
+      else await this.useCaptures(comp, (await this.captureChunk(this.stages[0]!, frame, frame + 1))[0]!.items);
     }
-    await this.comp.evaluate((f, h) => (window as any).__comp.renderFrame(f, h), frame, hide);
-    await this.gpuCheck();
+    await comp.renderFrame(frame, hide);
+    await comp.check();
   }
 
   /**
-   * Draws a frame with one element's text made invisible but its own background kept, so that what
-   * is measured behind the text is what a viewer sees behind it (a button's fill, a card's gradient).
+   * Draws a frame with one element's text made invisible but its own background kept, so that what is measured behind
+   * the text is what a viewer sees behind it (a button's fill, a card's gradient). `drawn` says the frame is on the
+   * canvas already.
    */
   async drawWithoutText(frame: number, sceneIndex: number, plane: PlaneDoc) {
+    // An element that is nothing but text hides nothing: leave it out.
+    if (!plane.solid) return this.draw(frame, [plane.id]);
     await this.draw(frame);
+    const comp = await this.compositor();
+    const local = (frame - this.doc.scenes[sceneIndex]!.first) / this.doc.fps;
+    if (await this.resolveLive() === 'canvas') {
+      await comp.knockOut(plane.id, sceneIndex, local);
+      await comp.renderFrame(frame);
+      await comp.putBack();
+      return;
+    }
     const stage = this.stages[0]!;
-    const local = frame / this.doc.fps - this.doc.scenes[sceneIndex]!.start;
     await stage.evaluate((i, t) => (window as any).__kl.seek(i, t), sceneIndex, local);
     const key = String(this.liveCounter++);
-    this.server.putLive(key, await this.photograph(stage, plane, true, true));
-    await this.setTextures([{ plane: plane.id, url: `/live/${key}` }]);
-    this.server.releaseLive(key);
-    await this.comp.evaluate((f) => (window as any).__comp.renderFrame(f, []), frame);
-    // Put the real photograph back; a live plane is photographed again on the next draw anyway.
-    if (plane.capture.key) await this.setTextures([{ plane: plane.id, url: `/cache/planes/${plane.capture.key}.png` }]);
+    this.server.putLive(key, await this.screenshot(stage, plane, true));
+    await stage.evaluate(() => (window as any).__kl.restore());
+    await this.useCaptures(comp, [{ plane: plane.id, key }]);
+    await comp.renderFrame(frame);
+    // Put the real photograph back; a live plane is drawn again on the next draw anyway.
+    if (plane.capture.key) await comp.setPhotos([{ plane: plane.id, url: `/cache/planes/${plane.capture.key}.png` }]);
   }
 
   /** An element's text as laid out at a frame; live elements change their layout over time. */
   textAt(frame: number, sceneIndex: number, plane: PlaneDoc) {
-    const local = frame / this.doc.fps - this.doc.scenes[sceneIndex]!.start;
+    const local = (frame - this.doc.scenes[sceneIndex]!.first) / this.doc.fps;
     return this.stages[0]!.evaluate((id, i, t) => (window as any).__kl.textAt(id, i, t), plane.id, sceneIndex, local) as Promise<PlaneDoc['text']>;
   }
 
-  async png(frame: number): Promise<Buffer> {
+  async png(frame: number): Promise<Buffer> { return this.image(frame); }
+
+  /** A frame as an image file; JPEG and WebP are for previews. */
+  async image(frame: number, type: 'image/png' | 'image/jpeg' | 'image/webp' = 'image/png', quality = 0.9): Promise<Buffer> {
     await this.draw(frame);
-    const url = (await this.comp.evaluate('window.__comp.png()')) as string;
-    return Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+    return (await this.compositor()).picture(type, quality);
   }
 
-  measure(rect: [number, number, number, number] | null): Promise<Measurement> {
-    return this.comp.evaluate((r) => (window as any).__comp.measure(r), rect) as Promise<Measurement>;
+  /** Frames side by side in one PNG, each labelled with its scene and time. */
+  async sheet(frames: number[], { columns = Math.ceil(Math.sqrt(frames.length * 0.75)), width = 640 }: { columns?: number; width?: number } = {}): Promise<Buffer> {
+    const comp = await this.compositor();
+    for (const [i, frame] of frames.entries()) {
+      await this.draw(frame);
+      await comp.tile(i, frames.length, columns, width, `${(frame / this.doc.fps).toFixed(2)} s  ${this.doc.scenes[sceneOf(this.doc, frame)]!.id}`);
+    }
+    return comp.sheet();
   }
 
-  private segmentKey(index: number, from: number, to: number, plan: OutputPlan) {
-    const scene: SceneDoc = this.doc.scenes[index]!;
+  /** What the Kiln models of a scene are made of, and what is wrong with them. */
+  async models(index: number) {
+    const comp = await this.compositor();
+    await this.prepare(comp, [index]);
+    return comp.models(index);
+  }
+
+  async measure(rect: [number, number, number, number] | null): Promise<Measurement> {
+    return (await this.compositor()).measure(rect);
+  }
+
+  /** The soundtrack, mixed and loudness-matched; made once, on a thread of its own. Null when the video has no sound. */
+  soundtrack(): Promise<Soundtrack> | null {
+    if (!this.doc.audio.length) return null;
+    return (this.sound ??= later(soundtrack(this.doc, this.project, this.cacheDir('audio'), this.options.cache, this.options.log)));
+  }
+
+  /**
+   * Everything that decides a scene's pictures, whoever encodes them; null while a world of it has never been built.
+   * Neither the scene's place in the video nor anything about other scenes (but the one it fades from) is part of it.
+   */
+  pictureKey(index: number): string | null {
+    const scene = this.doc.scenes[index]!;
     const before = scene.transition ? this.doc.scenes[index - 1] : undefined;
-    // Live content depends on project code, not just on the markup at time zero.
-    const usesLive = this.live.some((p) => p.scene === index || (before && p.scene === index - 1));
+    const of = [index, ...(before ? [index - 1] : [])];
+    if (of.some((i) => this.worldFiles[i] === null)) return null;
+    const plain = ({ start, first, ...rest }: SceneDoc) => rest;
+    const { colors, lighting } = this.doc.theme;
+    const usesLive = this.live.some((p) => of.includes(p.scene));
     return hash(
       ENGINE,
-      JSON.stringify([scene, before ?? null, this.doc.theme, this.doc.width, this.doc.height, this.doc.fps, from, to]),
-      this.sceneKeys[index]!, before ? this.sceneKeys[index - 1]! : '',
+      JSON.stringify([plain(scene), before ? plain(before) : null, this.doc.width, this.doc.height, this.doc.fps]),
+      // Worlds are handed the whole theme; everything else takes its colours and light.
+      JSON.stringify(of.some((i) => this.worldFiles[i]!.length || this.doc.scenes[i]!.layers.some((l) => l.kind === '3d')) ? this.doc.theme : { colors, lighting }),
+      ...of.flatMap((i) => [this.sceneKeys[i]!, this.modelKeys[i]!.join(), this.worldFiles[i]!.map((f) => this.fileKey(f)).join()]),
       // SwiftShader rounds differently from a graphics card, so the two never share scenes.
-      this.modelKeys[index]!.join(), before ? this.modelKeys[index - 1]!.join() : '', String(this.options.scale), String(this.options.motionBlur), String(this.encoder ?? 'ffmpeg'), plan.key, glMode(this.options.gl),
-      readFileSync(this.runDir('build', 'compositor.js')),
-      usesLive ? readFileSync(this.runDir('build', 'stage.js')) : '',
-      usesLive ? readFileSync(this.runDir('build', 'prelude.js')) : '',
-      // Live elements run project code, which may read the props; everything else is covered by the markup.
-      usesLive ? JSON.stringify(this.options.props ?? null) : '',
+      String(this.options.scale), String(this.options.motionBlur), String(this.transparent), glMode(this.options.gl), this.codeKeys.compositor,
+      // Live content depends on project code, which may read the props, not just on the markup at time zero.
+      usesLive ? this.codeKeys.stage : '', usesLive ? JSON.stringify(this.options.props ?? null) : '',
     );
   }
 
-  private segmentFile(key: string, plan: OutputPlan) {
-    return this.shared('segments', `${key}.${plan.segment === 'annexb' ? 'h264' : 'mkv'}`);
+  /** The files a scene is encoded into: one, or several for a long scene. */
+  private pieces(index: number, pictures: string, plan: OutputPlan): Piece[] {
+    const { first, frames, transition } = this.doc.scenes[index]!;
+    const { fps } = this.doc;
+    const group = Math.max(1, Math.round(fps * 2)); // pieces end where a group of pictures would
+    const count = frames > PIECE * fps * 1.5 ? Math.ceil(frames / (PIECE * fps)) : 1;
+    const step = count === 1 ? frames : Math.ceil(frames / count / group) * group;
+    const live = this.live.some((p) => p.scene === index || (transition && p.scene === index - 1));
+    return Array.from({ length: Math.ceil(frames / step) }, (_, i) => {
+      const [a, b] = [i * step, Math.min(frames, (i + 1) * step)];
+      return { scene: index, from: first + a, to: first + b, live: !!live, key: hash(pictures, plan.path === 'webcodecs' ? String(this.encoder) : 'ffmpeg', plan.key, `${a}-${b}`) };
+    });
   }
 
   /** A finished segment is its video file plus a sidecar that records its size; either alone is not trusted. */
@@ -771,161 +864,92 @@ export class Session {
     if (!this.options.cache) return false;
     try {
       const meta = JSON.parse(await readFile(this.shared('segments', `${key}.json`), 'utf8')) as { bytes: number };
-      return (await stat(this.segmentFile(key, plan))).size === meta.bytes && meta.bytes > 0;
+      return (await stat(this.shared('segments', segmentName(key, plan)))).size === meta.bytes && meta.bytes > 0;
     } catch {
       return false;
     }
   }
 
-  /** Where a segment's frames go: the browser's encoder, or FFmpeg. Both finish by renaming into place. */
-  private async openSink(key: string, frames: number, plan: OutputPlan): Promise<Sink> {
-    const finalFile = this.segmentFile(key, plan);
-    const meta = this.shared('segments', `${key}.json`);
-    const finalise = async () => {
-      await atomicWrite(meta, JSON.stringify({ bytes: statSync(finalFile).size, frames, plan: plan.key }));
-    };
-
-    if (plan.path === 'webcodecs') {
-      // The server writes the stream to a per-run partial file and renames it when the last part arrives.
-      const partial = `${finalFile}.${this.server.token.slice(0, 10)}.part`;
-      await this.comp.evaluate((mode, name, bitrate) => (window as any).__comp.startSegment(mode, name, bitrate), this.encoder, key, plan.bitrate);
-      return {
-        frame: (f, items = [], live) => this.comp.evaluate((list, frame, shots) => (window as any).__comp.encodeWith(list, frame, shots), items, f, live) as Promise<number>,
-        finish: async () => { await this.comp.evaluate('window.__comp.finishSegment()'); await this.freeSent(); await finalise(); },
-        abort: async () => {
-          await this.comp.evaluate('window.__comp.abortSegment && window.__comp.abortSegment()').catch(() => {});
-          await rm(partial, { force: true });
-        },
-      };
-    }
-
-    const size = (await this.comp.evaluate('[window.__comp.width, window.__comp.height]')) as [number, number];
-    const format = rawFormat(plan, size[0], size[1]);
-    const { args } = segmentEncoder(plan, await ffmpegEncoders(), this.doc.fps, format);
-    const frameBytes = size[0] * size[1] * (format === 'i420' ? 1.5 : 4);
-    const partial = `${finalFile}.${this.runId}.part`;
-    const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', ...rawInput(format, size[0], size[1], this.doc.fps),
-      ...args, '-f', 'matroska', partial], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    this.children.add(ffmpeg);
-    let failure: Error | null = null;
-    let sent = 0;
-    let stderr = '';
-    ffmpeg.stderr.on('data', (d: Buffer) => { stderr = (stderr + d).slice(-800); });
-    ffmpeg.on('error', (error) => { failure = error; });
-    ffmpeg.stdin.on('error', (error) => { failure ??= error; });
-    const closed = new Promise<number | null>((done) => ffmpeg.on('close', (code) => { this.children.delete(ffmpeg); done(code); }));
-    this.server.onRaw(async (_, data) => {
-      if (failure) throw failure;
-      if (ffmpeg.stdin.write(data)) return;
-      // Wait for room, or for FFmpeg to go away (a cancelled render): a frame on its way must never wait forever.
-      await new Promise<void>((resume) => {
-        const go = () => { ffmpeg.stdin.off('drain', go).off('close', go); resume(); };
-        ffmpeg.stdin.on('drain', go).on('close', go);
-      });
-      if (failure || ffmpeg.stdin.destroyed) throw failure ?? new Error('FFmpeg stopped');
-    });
-    return {
-      frame: async (f, items = [], live) => {
-        if (failure) throw new Error(`FFmpeg stopped: ${(failure as Error).message} ${stderr.trim()}`.trim());
-        const drawn = (await this.comp.evaluate((name, frame, list, shots, raw) => (window as any).__comp.sendRaw(name, frame, list, shots, raw), key, f, items, live, format)) as number;
-        sent += frameBytes;
-        if (sent > SENT_LIMIT) {
-          sent = 0;
-          await this.freeSent();
-        }
-        return drawn;
-      },
-      finish: async () => {
-        await this.comp.evaluate('window.__comp.flushRaw()');
-        await this.freeSent();
-        ffmpeg.stdin.end();
-        const code = await closed;
-        this.server.onRaw(null);
-        if (failure || code !== 0) {
-          await rm(partial, { force: true });
-          throw new Error(`FFmpeg could not encode the video: ${(failure as Error | null)?.message ?? stderr.trim()}`);
-        }
-        await rename(partial, finalFile);
-        await finalise();
-      },
-      abort: async () => {
-        this.server.onRaw(null);
-        ffmpeg.stdin.destroy();
-        ffmpeg.kill();
-        await closed;
-        await this.comp.evaluate('window.__comp.flushRaw()').catch(() => {}); // the frame that was on its way
-        await rm(partial, { force: true });
-      },
-    };
+  /** The scenes that frames [from, to) of a scene show: it, and the one it takes over from while it does. */
+  private needs({ scene, from }: Pick<Piece, 'scene' | 'from'>): number[] {
+    const { transition, first } = this.doc.scenes[scene]!;
+    return transition && (from - first) / this.doc.fps < transition.duration ? [scene, scene - 1] : [scene];
   }
 
-  private async encodeSegment(key: string, from: number, to: number, live: boolean, plan: OutputPlan, done: (frames: number) => void, signal?: AbortSignal) {
-    const sink = await this.openSink(key, to - from, plan);
+  private async encodePiece(comp: CompositorPage, piece: Piece, plan: OutputPlan, done: (frames: number) => void, signal?: AbortSignal) {
+    await this.prepare(comp, this.needs(piece));
+    const sink = await openSink({
+      comp, server: this.server, segments: this.shared('segments'), fps: this.doc.fps, plan, encoder: this.encoder, runId: this.runId, children: this.children,
+    }, piece.key, piece.to - piece.from);
     try {
-      if (!live) {
-        if (plan.path === 'webcodecs') {
-          // In steps, so that no browser call outlasts the protocol timeout and progress and cancelling stay prompt.
-          for (let f = from; f < to; f += STEP) {
-            signal?.throwIfAborted();
-            const end = Math.min(to, f + STEP);
-            await this.comp.evaluate((a, b) => (window as any).__comp.encodeRange(a, b), f, end);
-            done(end - f);
-          }
-        } else {
-          for (let f = from; f < to; f++) {
-            signal?.throwIfAborted();
-            await sink.frame(f);
-            done(1);
-          }
-        }
-      } else if (this.liveMode === 'canvas') {
-        // The compositor draws live planes itself: no screenshots, no stage tabs.
-        this.stats.workers = 0;
-        for (let f = from; f < to; f++) {
+      if (piece.live && await this.liveIn(comp) === 'screenshot') await this.encodePhotographed(comp, sink, piece, done, signal);
+      else {
+        // In steps, so that no browser call outlasts the protocol timeout and progress and cancelling stay prompt.
+        let step = 8;
+        for (let f = piece.from, end: number; f < piece.to; f = end) {
           signal?.throwIfAborted();
-          const mark = performance.now();
-          this.stats.liveCaptures += await sink.frame(f, [], { shots: this.liveShots(f), fresh: f === from });
-          this.stats.encodeSeconds += (performance.now() - mark) / 1000;
-          done(1);
-        }
-      } else {
-        const tabs = await this.workersFor(Math.min(this.options.workers, Math.ceil((to - from) / CHUNK)));
-        this.stats.workers = tabs.length;
-        const chunks: [number, number][] = [];
-        for (let f = from; f < to; f += CHUNK) chunks.push([f, Math.min(to, f + CHUNK)]);
-        const running = new Map<number, Promise<FrameCaptures[]>>();
-        const start = (i: number) => running.set(i, this.captureChunk(tabs[i % tabs.length]!, chunks[i]![0], chunks[i]![1]));
-        try {
-          for (let i = 0; i < Math.min(tabs.length, chunks.length); i++) start(i);
-          for (let i = 0; i < chunks.length; i++) {
-            signal?.throwIfAborted();
-            let mark = performance.now();
-            const captured = await running.get(i)!;
-            this.stats.waitSeconds += (performance.now() - mark) / 1000;
-            running.delete(i);
-            // That tab is free again, so it can begin the chunk one window ahead.
-            if (i + tabs.length < chunks.length) start(i + tabs.length);
-            // Start decoding every photograph of the chunk now; the frames below then find them ready.
-            const urls = captured.flatMap(({ items }) => items.map((item) => `/live/${item.key}`));
-            if (urls.length) await this.comp.evaluate((list) => (window as any).__comp.prefetch(list), urls);
-            for (const { frame, items } of captured) {
-              mark = performance.now();
-              await sink.frame(frame, items.map((item) => ({ plane: item.plane, url: `/live/${item.key}` })));
-              for (const item of items) this.server.releaseLive(item.key);
-              this.stats.encodeSeconds += (performance.now() - mark) / 1000;
-              done(1);
-            }
-          }
-        } finally {
-          await Promise.allSettled([...running.values()]);
+          end = Math.min(piece.to, f + step);
+          const started = performance.now();
+          const live = piece.live ? Array.from({ length: end - f }, (_, i): LiveFrame => ({ shots: this.liveShots(f + i), fresh: f + i === piece.from })) : [];
+          this.stats.liveCaptures += await sink.range(f, end, [], live);
+          const ms = Math.max(1, performance.now() - started);
+          this.stats.encodeSeconds += ms / 1000;
+          done(end - f);
+          step = Math.max(1, Math.min(MAX_STEP, step * 3, Math.round((step * STEP_MS) / ms)));
         }
       }
-      await this.gpuCheck();
+      await comp.check();
       await sink.finish();
     } catch (error) {
       await sink.abort();
       throw error;
     }
+  }
+
+  /** Encodes a piece whose live elements are photographed in stage tabs, a chunk of frames per tab at a time. */
+  private async encodePhotographed(comp: CompositorPage, sink: Sink, { from, to }: Piece, done: (frames: number) => void, signal?: AbortSignal) {
+    const tabs = await this.tabs(Math.min(this.options.workers, Math.ceil((to - from) / CHUNK)));
+    this.stats.workers = tabs.length;
+    const chunks: [number, number][] = [];
+    for (let f = from; f < to; f += CHUNK) chunks.push([f, Math.min(to, f + CHUNK)]);
+    const running = new Map<number, Promise<FrameCaptures[]>>();
+    const start = (i: number) => running.set(i, later(this.captureChunk(tabs[i % tabs.length]!, chunks[i]![0], chunks[i]![1])));
+    try {
+      for (let i = 0; i < Math.min(tabs.length, chunks.length); i++) start(i);
+      for (let i = 0; i < chunks.length; i++) {
+        signal?.throwIfAborted();
+        let mark = performance.now();
+        const captured = await running.get(i)!;
+        this.stats.waitSeconds += (performance.now() - mark) / 1000;
+        running.delete(i);
+        // That tab is free again, so it can begin the chunk one window ahead.
+        if (i + tabs.length < chunks.length) start(i + tabs.length);
+        // Start decoding every photograph of the chunk now; the frames below then find them ready.
+        await comp.prefetch(captured.flatMap(({ items }) => items.map((item) => `/live/${item.key}`)));
+        mark = performance.now();
+        await sink.range(chunks[i]![0], chunks[i]![1], captured.map(({ items }) => items.map((item) => ({ plane: item.plane, url: `/live/${item.key}` }))), []);
+        for (const { items } of captured) for (const item of items) this.server.releaseLive(item.key);
+        this.stats.encodeSeconds += (performance.now() - mark) / 1000;
+        done(chunks[i]![1] - chunks[i]![0]);
+      }
+    } finally {
+      await Promise.allSettled([...running.values()]);
+    }
+  }
+
+  /** Another browser that draws this video, for live content: what is slow about it is one page's drawing. */
+  private lane(n: number): Promise<CompositorPage> {
+    return (this.lanes[n] ??= later((async () => {
+      const browser = launch({ gpu: true, gl: this.options.gl });
+      try {
+        const comp = await this.setUp(await this.openCompositor(browser));
+        if (await this.liveIn(comp) !== 'canvas') throw new Error('no live drawing in a second browser');
+        return comp;
+      } catch (error) {
+        await browser.then(closeBrowser, () => {});
+        throw error;
+      }
+    })()));
   }
 
   /**
@@ -938,123 +962,118 @@ export class Session {
     const { signal, onProgress } = options;
     signal?.throwIfAborted();
     this.lap('before render'); // the caller's own work since the session opened: `render` draws frames for its checks
-    await this.resolveEncoder();
-    this.lap('encoder probe');
     const target = resolve(out);
     let plan = planOutput(target, { ...options, encoder: options.encoder ?? this.options.encoder });
-    // The browser said it cannot encode H.264 (checked when the session opened): FFmpeg does it instead.
-    if (plan.path === 'webcodecs' && !this.encoder) plan = planOutput(target, { ...options, encoder: 'ffmpeg' });
     if (plan.transparent !== this.transparent) {
       throw new OutputError(plan.transparent
         ? 'A transparent video needs a session opened with { transparent: true } (the command line does this for --transparent).'
         : 'This session draws with transparency; open one without it for an opaque video, or ask for a format that keeps alpha.');
     }
+    if (plan.path === 'webcodecs') {
+      await this.resolveEncoder();
+      // The browser says it cannot encode H.264: FFmpeg does it instead.
+      if (!this.encoder) plan = planOutput(target, { ...options, encoder: 'ffmpeg' });
+    }
     // Fail before rendering anything if this FFmpeg cannot make the format.
     if (plan.path === 'ffmpeg') segmentEncoder(plan, await ffmpegEncoders(), this.doc.fps);
+    this.lap('encoder probe');
+    // The sound is made while the pictures are.
+    const codec = plan.audio;
+    const sound = codec ? this.soundtrack() : null;
+    const track = sound && codec ? later(sound.then((made) => compressed(made, codec))) : null;
 
-    const { fps, scenes } = this.doc;
     const total = this.frames;
     let finished = 0;
-    const report = (scene: string, cached: boolean) => (frames: number) => {
+    const report = (scene: number, cached: boolean) => (frames: number) => {
       finished += frames;
-      onProgress?.({ frames: finished, total, scene, cached });
+      onProgress?.({ frames: finished, total, scene: this.doc.scenes[scene]!.id, cached });
     };
-    this.lap('render setup');
-    const keys: string[] = [];
-    for (let i = 0; i < scenes.length; i++) {
-      signal?.throwIfAborted();
-      const scene = scenes[i]!;
-      const from = Math.round(scene.start * fps);
-      const to = Math.round((scene.start + scene.duration) * fps);
-      const key = this.segmentKey(i, from, to, plan);
-      if (await this.cachedSegment(key, plan)) {
+    /** Each scene's files, filled in as they become known. */
+    const files: string[][] = this.doc.scenes.map(() => []);
+    const settle = async (scene: number, pictures: string): Promise<Piece[]> => {
+      const pieces = this.pieces(scene, pictures, plan);
+      files[scene] = pieces.map((piece) => this.shared('segments', segmentName(piece.key, plan)));
+      const cached = await Promise.all(pieces.map((piece) => this.cachedSegment(piece.key, plan)));
+      if (cached.every(Boolean)) {
         this.stats.cachedSegments++;
-        this.options.log(`Scene "${scene.id}": cached`);
-        report(scene.id, true)(to - from);
-      } else {
-        const live = this.live.some((p) => p.scene === i || (scene.transition && p.scene === i - 1));
-        const started = performance.now();
-        await this.encodeSegment(key, from, to, !!live, plan, report(scene.id, false), signal);
-        this.stats.renderedSegments++;
-        const seconds = (performance.now() - started) / 1000;
-        this.options.log(`Scene "${scene.id}": ${to - from} frames in ${seconds.toFixed(1)}s (${((to - from) / seconds).toFixed(0)} fps${live ? `, live, ${this.liveMode === 'canvas' ? 'drawn in the canvas' : `${this.stats.workers} tabs`}` : ''})`);
-      }
-      keys.push(key);
+        this.options.log(`Scene "${this.doc.scenes[scene]!.id}": cached`);
+      } else this.stats.renderedSegments++;
+      pieces.forEach((piece, i) => { if (cached[i]) report(scene, true)(piece.to - piece.from); });
+      return pieces.filter((_, i) => !cached[i]);
+    };
+    const todo: Job[] = [];
+    for (const [index, { first, frames }] of this.doc.scenes.entries()) {
+      signal?.throwIfAborted();
+      const pictures = this.pictureKey(index);
+      if (pictures) todo.push(...await settle(index, pictures));
+      else todo.push({ scene: index, from: first, to: first + frames, key: null, live: false });
     }
+    this.lap('scene lookup');
+    await this.encodeAll(todo, plan, settle, report, signal);
     this.lap('encode');
 
-    // Join the scenes: raw H.264 by appending bytes (streamed, so no video has to fit in memory), Matroska with FFmpeg's concat list.
-    const inputs: string[] = [];
-    if (plan.segment === 'annexb') {
-      const video = this.runDir('video.h264');
-      const joined = createWriteStream(video);
-      for (const key of keys) {
-        await new Promise<void>((done, fail) => {
-          const input = createReadStream(this.segmentFile(key, plan));
-          input.on('error', fail).on('end', done);
-          input.pipe(joined, { end: false });
-        });
-      }
-      await new Promise<void>((done, fail) => { joined.on('error', fail).end(done); });
-      inputs.push('-r', String(fps), '-f', 'h264', '-i', video);
-    } else {
-      const list = this.runDir('segments.txt');
-      await writeFile(list, keys.map((key) => `file '${this.segmentFile(key, plan).replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
-      inputs.push('-f', 'concat', '-safe', '0', '-i', list);
-    }
+    const inputs = await joinSegments(files.flat(), plan, this.doc.fps, this.runDir());
     this.lap('join');
-
-    let hasAudio = false;
-    if (this.doc.audio.length && plan.audio) {
-      signal?.throwIfAborted();
-      const wav = this.runDir('mix.wav');
-      const { peak } = await mixAudio(this.doc, this.project, wav, this.shared('cache', 'audio'));
-      let track = wav;
-      if (peak > 0.002) {
-        track = this.runDir('mix-loud.wav');
-        try { await normalise(wav, track); } catch (error) { this.options.log(`Loudness matching skipped: ${(error as Error).message}`); track = wav; }
-      }
-      inputs.push('-i', track);
-      hasAudio = true;
-      this.lap('audio');
-    }
-
-    await mkdir(dirname(plan.target), { recursive: true });
-    // Written beside the target and moved into place, so a failed or stopped render never damages an earlier result.
-    const sequence = plan.format === 'png';
-    const scratch = sequence ? join(dirname(plan.target), `.kinelume-${this.runId}`) : `${plan.target}.${this.runId}.tmp`;
-    this.scratch.add(scratch);
-    if (sequence) await mkdir(scratch, { recursive: true });
-    const written = sequence ? join(scratch, basename(plan.target)) : scratch;
-    const vui = plan.segment === 'annexb' ? ['-bsf:v', H264_VUI] : [];
-    try {
-      await run('ffmpeg', ['-v', 'error', '-y', ...inputs, ...vui, ...finalArgs(plan, hasAudio, written)], {
-        timeout: Math.max(30 * 60_000, total * 250), maxBuffer: 1 << 24, signal, windowsHide: true,
-      });
-      if (sequence) {
-        const files = (await readdir(scratch)).sort();
-        for (const file of files) await rename(join(scratch, file), join(dirname(plan.target), file));
-        await removeStaleFrames(plan.target, files.length);
-      } else await rename(scratch, plan.target);
-    } catch (error) {
-      if (signal?.aborted) throw signal.reason;
-      throw new Error(`FFmpeg could not write the video: ${String((error as Error).message).split('\n').slice(-3).join(' ').slice(0, 300)}`);
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-      this.scratch.delete(scratch);
-    }
+    if (track) inputs.push('-i', await track);
+    this.lap('sound');
+    await writeOutput(plan, inputs, !!track, total, this.runId, this.scratch, signal);
     this.lap('mux');
     return { output: plan.target, plan, frames: total };
   }
 
-  async close() {
-    if (this.closing) return;
-    this.closing = true;
-    sessions.delete(this);
-    for (const child of this.children) child.kill();
-    await Promise.allSettled([this.browser?.close(), this.stageBrowser?.close(), this.server?.close()]);
-    await Promise.allSettled([...this.scratch].map((path) => rm(path, { recursive: true, force: true })));
-    await rm(this.runDir(), { recursive: true, force: true }).catch(() => {});
+  /** Encodes pieces in order; when a lot of them hold live elements, other browsers take those from the end. */
+  private async encodeAll(
+    todo: Job[], plan: OutputPlan, settle: (scene: number, pictures: string) => Promise<Piece[]>,
+    report: (scene: number, cached: boolean) => (frames: number) => void, signal?: AbortSignal,
+  ) {
+    if (!todo.length) return;
+    const main = await this.compositor();
+    const stop = new AbortController();
+    const halt = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const work = async (comp: CompositorPage, next: () => Job | undefined) => {
+      for (let job = next(); job; job = next()) {
+        halt.throwIfAborted();
+        let pieces: Piece[];
+        if (job.key === null) {
+          await this.prepare(comp, this.needs(job));
+          pieces = await settle(job.scene, this.pictureKey(job.scene)!);
+        } else pieces = [job];
+        for (const piece of pieces) {
+          const started = performance.now();
+          await this.encodePiece(comp, piece, plan, report(piece.scene, false), halt);
+          const frames = piece.to - piece.from;
+          const seconds = (performance.now() - started) / 1000;
+          const how = piece.live ? `, live, ${await this.liveIn(comp) === 'canvas' ? 'drawn in the canvas' : 'photographed'}` : '';
+          this.options.log(`Scene "${this.doc.scenes[piece.scene]!.id}": ${frames} frames in ${seconds.toFixed(1)}s (${(frames / seconds).toFixed(0)} fps${how})`);
+        }
+      }
+    };
+    // A second browser takes about a second to start, so it has to have a few seconds of drawing to take over.
+    const live = todo.filter((job) => job.live);
+    const helpers = Math.max(0, Math.min(this.options.workers - 1, Math.floor(live.reduce((sum, p) => sum + p.to - p.from, 0) / 300), live.length - 1));
+    const extra = Array.from({ length: helpers }, async (_, n) => {
+      const comp = await this.lane(n).catch((error: Error) => { this.options.log(`Drawing in one browser: ${error.message}`); return null; });
+      if (comp) await work(comp, () => { const at = todo.findLastIndex((job) => job.live); return at < 0 ? undefined : todo.splice(at, 1)[0]; });
+    });
+    this.stats.workers = 1 + extra.length;
+    const jobs = [work(main, () => todo.shift()), ...extra];
+    // When one browser fails the others stop at their next step, and the first failure is the one reported.
+    for (const job of jobs) job.catch(() => stop.abort());
+    const failed = (await Promise.allSettled(jobs)).filter((r) => r.status === 'rejected');
+    if (signal?.aborted) throw signal.reason;
+    if (failed.length) throw (failed.find((r) => r.reason !== stop.signal.reason) ?? failed[0]!).reason;
+  }
+
+  close(): Promise<void> {
+    return (this.closing ??= (async () => {
+      sessions.delete(this);
+      for (const child of this.children) child.kill();
+      await this.photographsSaved();
+      const browsers = [this.browser, this.stageBrowser, ...this.lanes.map((lane) => lane.then((comp) => comp.browser))];
+      await Promise.allSettled([...browsers.map(async (browser) => { if (browser) await closeBrowser(await browser); }), this.server?.close()]);
+      await Promise.allSettled([...this.scratch].map((path) => rm(path, { recursive: true, force: true })));
+      await rm(this.runDir(), { recursive: true, force: true }).catch(() => {});
+    })());
   }
 }
 
@@ -1073,7 +1092,7 @@ export async function validateProps(entryPath: string, sets: unknown[], options:
     browser = await launch({ gpu: false, gl: options.gl });
     const page = await (await browser.createBrowserContext()).newPage();
     await page.goto(`${server.url}/stage.html`, { waitUntil: 'load', timeout: 60_000 });
-    await page.waitForFunction('typeof window.__klValidate === "function"', { timeout: 60_000 });
+    await until(page, 'typeof window.__klValidate === "function"');
     const results: Finding[][] = [];
     for (const set of sets) {
       const issues = (await page.evaluate((value) => (window as any).__klValidate(value), set as never)) as PropsIssue[];
@@ -1084,17 +1103,7 @@ export async function validateProps(entryPath: string, sets: unknown[], options:
     if (error instanceof BuildError) throw new SessionError(error.findings);
     throw error;
   } finally {
-    await Promise.allSettled([browser?.close(), server?.close()]);
+    await Promise.allSettled([browser && closeBrowser(browser), server?.close()]);
     await rm(work, { recursive: true, force: true });
-  }
-}
-
-/** After a shorter render into a folder that held a longer one, the old frames past the end would linger. */
-async function removeStaleFrames(pattern: string, count: number) {
-  const name = (i: number) => pattern.replace(/%0?(\d*)d/, (_, width: string) => String(i).padStart(Number(width) || 0, '0'));
-  for (let i = count; ; i++) {
-    const file = name(i);
-    if (!existsSync(file)) return;
-    await rm(file, { force: true });
   }
 }

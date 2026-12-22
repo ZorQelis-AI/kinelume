@@ -15,6 +15,9 @@ export type { RenderOptions, RenderProgress, RenderResult, SessionOptions } from
 export { CODECS, FORMATS, OutputError, planOutput } from './engine/output';
 export type { Codec, Format, OutputPlan, OutputRequest } from './engine/output';
 export { runChecks } from './checks/checks';
+export { startPreview, type Preview, type PreviewOptions } from './engine/preview';
+export { viewModel, type ModelView, type ViewModelOptions } from './engine/modelview';
+export type { ModelReport, PartReport } from './shared/types';
 export type { Finding } from './shared/types';
 export type { Props } from './index';
 

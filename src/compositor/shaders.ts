@@ -20,35 +20,56 @@ void main() {
   gl_Position = vec4((p.x - c.x) / c.x, -(p.y - c.y) / c.y, 0.0, w);
 }`;
 
+/** Boxes that can cut one element off (see `Clip`). */
+export const CLIPS = 3;
+
 export const planeFragment = /* glsl */ `
 uniform sampler2D uMap;
-uniform float uOpacity, uBlur, uGlow, uReveal, uHeight, uScale;
-uniform vec4 uClip;
-uniform vec2 uTexel, uSpan;
+uniform float uOpacity, uBlur, uGlow, uReveal;
+uniform vec2 uTexel, uSpan, uResolution;
+uniform int uClips;
+uniform mat3 uClipFrom[${CLIPS}];
+uniform vec4 uClipRect[${CLIPS}], uClipRadii[${CLIPS}];
 varying vec2 vUv;
 
+// Four taps spread over the texels that one pixel covers. At one texel per pixel they fall together and the photograph is
+// shown exactly as it was taken.
+vec4 crisp() {
+  vec2 dx = dFdx(vUv), dy = dFdy(vUv);
+  float fx = length(dx / uTexel), fy = length(dy / uTexel);
+  float lod = max(0.0, log2(max(max(fx, fy), 1e-4) * 0.5));
+  dx *= max(0.0, 0.5 - 0.5 / max(fx, 1e-4));
+  dy *= max(0.0, 0.5 - 0.5 / max(fy, 1e-4));
+  return 0.25 * (textureLod(uMap, vUv + dx + dy, lod) + textureLod(uMap, vUv + dx - dy, lod) + textureLod(uMap, vUv - dx + dy, lod) + textureLod(uMap, vUv - dx - dy, lod));
+}
+
 vec4 soft(float radius) {
-  // A negative mip bias keeps text crisp when a photograph is shown slightly smaller than it was taken.
-  vec4 result = texture2D(uMap, vUv, -0.6);
-  if (radius >= 0.5) {
-    float lod = log2(max(1.0, radius / 3.0));
-    vec4 sum = textureLod(uMap, vUv, lod);
-    for (int i = 0; i < 16; i++) {
-      float a = float(i) * 2.39996;
-      float r = sqrt((float(i) + 0.5) / 16.0) * radius;
-      sum += textureLod(uMap, vUv + vec2(cos(a), sin(a)) * r * uTexel, lod);
-    }
-    result = sum / 17.0;
+  float lod = log2(max(1.0, radius / 3.0));
+  vec4 sum = textureLod(uMap, vUv, lod);
+  for (int i = 0; i < 16; i++) {
+    float a = float(i) * 2.39996;
+    float r = sqrt((float(i) + 0.5) / 16.0) * radius;
+    sum += textureLod(uMap, vUv + vec2(cos(a), sin(a)) * r * uTexel, lod);
   }
-  return result;
+  return sum / 17.0;
+}
+
+// How much of this pixel is inside a clipping box, measured in the box's own space, wherever the box has moved to.
+float inside(mat3 from, vec4 rect, vec4 radii) {
+  vec3 q = from * vec3(gl_FragCoord.xy / uResolution * 2.0 - 1.0, 1.0);
+  vec2 p = q.xy / q.z - rect.xy - rect.zw * 0.5;
+  float r = p.y < 0.0 ? (p.x < 0.0 ? radii.x : radii.y) : (p.x < 0.0 ? radii.w : radii.z);
+  vec2 d = abs(p) - rect.zw * 0.5 + r;
+  float outside = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+  return clamp(0.5 - outside / max(fwidth(outside), 1e-5), 0.0, 1.0);
 }
 
 void main() {
-  vec2 px = vec2(gl_FragCoord.x, uHeight - gl_FragCoord.y) / uScale;
-  if (uClip.z >= 0.0 && (px.x < uClip.x || px.y < uClip.y || px.x > uClip.x + uClip.z || px.y > uClip.y + uClip.w)) discard;
-  vec4 color = soft(uBlur);
+  vec4 color = crisp();
+  if (uBlur >= 0.5) color = soft(uBlur);
   if (uGlow > 0.0) color += soft(uGlow * 2.0) * min(1.0, uGlow / 14.0);
   if (uReveal < 1.0) color *= smoothstep(0.0, 0.1, uReveal * 1.1 - (vUv.x - uSpan.x) / uSpan.y);
+  for (int i = 0; i < ${CLIPS}; i++) if (i < uClips) color *= inside(uClipFrom[i], uClipRect[i], uClipRadii[i]);
   gl_FragColor = color * uOpacity;
 }`;
 
@@ -155,28 +176,119 @@ void main() {
 
 export const transitionFragment = /* glsl */ `
 uniform sampler2D uFrom, uTo;
-uniform float uProgress, uType, uAspect;
+uniform float uProgress, uType, uAspect, uSeed;
+uniform vec2 uDirection;
 uniform vec3 uColor;
 varying vec2 vUv;
+float rnd(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float cloud(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rnd(i), rnd(i + vec2(1, 0)), f.x), mix(rnd(i + vec2(0, 1)), rnd(i + vec2(1, 1)), f.x), f.y);
+}
+// Both pictures side by side along the direction of travel, moved by m (0 shows the first, 1 the second).
+vec4 pan(vec2 uv, float m) {
+  vec2 q = uv - uDirection * m;
+  bool gone = any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)));
+  return gone ? texture2D(uTo, clamp(q + uDirection, 0.0, 1.0)) : texture2D(uFrom, q);
+}
 void main() {
   float p = uProgress;
-  vec4 a = texture2D(uFrom, vUv), b = texture2D(uTo, vUv), color;
+  vec2 uv = vUv, turned = vec2(uDirection.y, -uDirection.x);
+  float along = dot(uv - 0.5, uDirection) + 0.5, across = dot(uv - 0.5, turned) + 0.5;
+  vec4 a = texture2D(uFrom, uv), b = texture2D(uTo, uv), color;
   if (uType < 0.5) color = mix(a, b, p);
   else if (uType < 1.5) color = p < 0.5 ? mix(a, vec4(uColor, 1.0), p * 2.0) : mix(vec4(uColor, 1.0), b, p * 2.0 - 1.0);
-  else if (uType < 2.5) color = mix(a, b, smoothstep(-0.04, 0.04, p * 1.4 - 0.04 - (vUv.x + (1.0 - vUv.y) * 0.3)));
-  else if (uType < 3.5) {
-    color = vUv.x < 1.0 - p ? texture2D(uFrom, vUv + vec2(p, 0.0)) : texture2D(uTo, vUv - vec2(1.0 - p, 0.0));
-  } else if (uType < 4.5) {
-    vec4 za = texture2D(uFrom, (vUv - 0.5) / (1.0 + p * 0.35) + 0.5);
-    vec4 zb = texture2D(uTo, (vUv - 0.5) / (1.18 - p * 0.18) + 0.5);
+  else if (uType < 2.5) color = mix(a, b, smoothstep(-0.04, 0.04, p * 1.4 - 0.04 - (along + across * 0.3)));
+  else if (uType < 3.5) color = pan(uv, p);
+  else if (uType < 4.5) {
+    vec4 za = texture2D(uFrom, (uv - 0.5) / (1.0 + p * 0.35) + 0.5);
+    vec4 zb = texture2D(uTo, (uv - 0.5) / (1.18 - p * 0.18) + 0.5);
     color = mix(za, zb, smoothstep(0.15, 0.85, p));
-  } else {
-    float d = length((vUv - 0.5) * vec2(uAspect, 1.0));
+  } else if (uType < 5.5) {
+    float d = length((uv - 0.5) * vec2(uAspect, 1.0));
     float r = p * (length(vec2(uAspect, 1.0)) * 0.5 + 0.03);
     color = mix(a, b, smoothstep(r + 0.01, r - 0.01, d));
+  } else if (uType < 6.5) {
+    // slide: the new picture comes in over the old one, which gives way a little and darkens at its edge.
+    float left = 1.0 - along - (1.0 - p); // how far the coming edge has passed this place
+    vec4 under = texture2D(uFrom, clamp(uv - uDirection * p * 0.25, 0.0, 1.0));
+    under.rgb *= 1.0 - 0.2 * p - 0.45 * p * exp(left * 14.0);
+    color = left > 0.0 ? texture2D(uTo, clamp(uv + uDirection * (1.0 - p), 0.0, 1.0)) : under;
+  } else if (uType < 7.5) {
+    // blur: out of focus, across, and back into focus. Points on a sunflower give an even disc.
+    float r = 0.055 * sin(p * 3.14159265), turn = rnd(gl_FragCoord.xy) * 6.2831853;
+    vec4 sa = vec4(0.0), sb = vec4(0.0);
+    for (int i = 0; i < 40; i++) {
+      float k = (float(i) + 0.5) / 40.0, t = float(i) * 2.39996323 + turn;
+      vec2 o = vec2(cos(t) / uAspect, sin(t)) * sqrt(k) * r;
+      sa += texture2D(uFrom, clamp(uv + o, 0.0, 1.0)); sb += texture2D(uTo, clamp(uv + o, 0.0, 1.0));
+    }
+    color = mix(sa, sb, smoothstep(0.3, 0.7, p)) / 40.0;
+  } else if (uType < 8.5) {
+    // whip: a fast pan, smeared along its way by its own speed.
+    float speed = 0.22 * sin(p * 3.14159265), shift = rnd(gl_FragCoord.xy) - 0.5;
+    color = vec4(0.0);
+    for (int i = 0; i < 32; i++) color += pan(uv, clamp(p + ((float(i) + 0.5 + shift) / 32.0 - 0.5) * speed, 0.0, 1.0));
+    color /= 32.0;
+  } else if (uType < 9.5) {
+    // dissolve: eats through the picture in patches.
+    vec2 q = uv * vec2(uAspect, 1.0);
+    float n = cloud(q * 5.0) * 0.55 + cloud(q * 13.0) * 0.3 + cloud(q * 37.0) * 0.15;
+    color = mix(a, b, smoothstep(n - 0.03, n + 0.03, p * 1.1 - 0.05));
+  } else if (uType < 10.5) {
+    // glitch: rows and blocks jump aside, the colours come apart.
+    float much = sin(p * 3.14159265);
+    float row = floor(uv.y * 24.0), wide = floor(uv.y * 5.0 + rnd(vec2(uSeed, 7.0)) * 5.0);
+    float jump = (rnd(vec2(row, uSeed)) - 0.5) * step(0.62, rnd(vec2(row, uSeed + 3.0))) * 0.24 + (rnd(vec2(wide, uSeed + 9.0)) - 0.5) * step(0.7, rnd(vec2(wide, uSeed + 5.0))) * 0.4;
+    vec2 q = vec2(fract(uv.x + jump * much), uv.y), apart = vec2(0.014 * much, 0.0);
+    bool later = rnd(vec2(floor(uv.y * 9.0), uSeed + 11.0)) < smoothstep(0.2, 0.8, p);
+    vec4 r = later ? texture2D(uTo, clamp(q + apart, 0.0, 1.0)) : texture2D(uFrom, clamp(q + apart, 0.0, 1.0));
+    vec4 g = later ? texture2D(uTo, q) : texture2D(uFrom, q);
+    vec4 l = later ? texture2D(uTo, clamp(q - apart, 0.0, 1.0)) : texture2D(uFrom, clamp(q - apart, 0.0, 1.0));
+    color = p <= 0.0 ? a : p >= 1.0 ? b : vec4(r.r, g.g, l.b, max(g.a, max(r.a, l.a)));
+  } else if (uType < 11.5) {
+    // ripple: a ring runs outwards and leaves the new picture behind it.
+    vec2 d = (uv - 0.5) * vec2(uAspect, 1.0);
+    float far = length(d), edge = p * (length(vec2(uAspect, 1.0)) * 0.5 + 0.35) - 0.15, ring = far - edge;
+    vec2 bend = (far > 0.0 ? d / far : vec2(0.0)) / vec2(uAspect, 1.0) * sin(ring * 46.0) * exp(-ring * ring * 70.0) * 0.028 * sin(clamp(p, 0.0, 1.0) * 3.14159265);
+    color = mix(texture2D(uTo, clamp(uv + bend, 0.0, 1.0)), texture2D(uFrom, clamp(uv + bend, 0.0, 1.0)), smoothstep(-0.03, 0.03, ring));
+  } else if (uType < 12.5) {
+    float slat = fract(along * 9.0), late = floor(along * 9.0) / 9.0 * 0.35;
+    color = mix(a, b, smoothstep(-0.02, 0.02, clamp((p - late) / 0.65, 0.0, 1.0) * 1.04 - 0.02 - slat));
+  } else {
+    // clock: a hand turns from the top.
+    vec2 d = (uv - 0.5) * vec2(uAspect, 1.0);
+    float turn = fract(atan(d.x, d.y) / 6.2831853 + 1.0), soft = 0.002 / max(0.02, length(d));
+    color = p <= 0.0 ? a : p >= 1.0 ? b : mix(a, b, smoothstep(turn - soft, turn + soft, p));
   }
   gl_FragColor = color;
 }`;
+
+/** A transition written for gl-transitions.com: the names it expects, around the project's own function. */
+export const broughtTransition = (source: string) => /* glsl */ `
+uniform sampler2D uFrom, uTo;
+uniform float progress, ratio;
+varying vec2 vUv;
+vec4 getFromColor(vec2 uv) { return texture2D(uFrom, clamp(uv, 0.0, 1.0)); }
+vec4 getToColor(vec2 uv) { return texture2D(uTo, clamp(uv, 0.0, 1.0)); }
+${source.replace(/^\s*(precision\s+\w+\s+float|uniform\s+float\s+(progress|ratio))\s*;.*$/gm, '')}
+void main() { gl_FragColor = progress <= 0.0 ? getFromColor(vUv) : progress >= 1.0 ? getToColor(vUv) : transition(vUv); }`;
+
+/** The uniforms of such a shader, at the defaults its comments give: `uniform float size; // = 0.2`. */
+export function uniformsOf(source: string): Record<string, number | boolean | number[]> {
+  const out: Record<string, number | boolean | number[]> = {};
+  // Both ways of writing a default are in use: `size; // = 0.2` and `size /* = 0.2 */;`.
+  for (const [, type, name, inside, after] of source.matchAll(/^\s*uniform\s+(float|int|bool|vec2|vec3|vec4|ivec2)\s+(\w+)\s*(?:\/\*\s*=([^*]*)\*\/)?\s*;[ \t]*(?:\/\/\s*=\s*([^;\n]*))?/gm)) {
+    const note = inside ?? after ?? '';
+    if (name === 'progress' || name === 'ratio') continue;
+    const values = (note.match(/-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/gi) ?? []).map(Number);
+    const size = Number(/\d/.exec(type!)?.[0] ?? 1);
+    // "vec3(1.0)" names its type first.
+    const given = /vec\d\s*\(/.test(note) ? values.slice(1) : values;
+    out[name!] = type === 'bool' ? /true/.test(note) : size === 1 ? given[0] ?? 0 : Array.from({ length: size }, (_, i) => given[i] ?? given[0] ?? 0);
+  }
+  return out;
+}
 
 export const brightFragment = /* glsl */ `
 uniform sampler2D uMap;
@@ -227,34 +339,38 @@ void main() {
 }`;
 
 /**
- * Packs the finished frame (sRGB, 8-bit) into I420 for the video encoder: BT.709 matrix, limited range (16-235), with
- * chroma averaged over each 2x2 block. The target is ceil(W/4) texels wide and 2H rows tall; each texel holds four
- * consecutive samples. Rows [0, H) are Y, [H, 1.5H) are U and [1.5H, 2H) are V, one plane row per target row, so a
- * single readPixels returns a buffer whose planes are found by offset and stride. Row 0 is the top of the picture.
+ * Packs the finished frame (sRGB, 8-bit) into I420 for the video encoder: BT.709 matrix, limited range (16-235). Each
+ * texel of the target holds four consecutive bytes of the picture as an encoder expects it: all of Y, then U, then V,
+ * in rows `uStride` bytes long (chroma rows are half that), the top row of the picture first. One read of the target
+ * is a finished frame. Chroma sits where H.264 puts it, level with the left of each pair of pixels and halfway between
+ * the rows, so colours do not shift against edges.
  */
 export const yuvFragment = /* glsl */ `
 uniform sampler2D uMap;
-uniform vec2 uSize;
-vec3 at(vec2 p) { return texture2D(uMap, vec2(p.x / uSize.x, 1.0 - p.y / uSize.y)).rgb; }
+uniform ivec2 uSize;
+uniform int uStride;
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
-float Y(float x, float y) { return x < uSize.x ? (16.0 + 219.0 * luma(at(vec2(x + 0.5, y + 0.5)))) / 255.0 : 0.0; }
-float C(float x, float y, float u) {
-  if (x >= uSize.x * 0.5) return 0.0;
-  vec3 c = at(vec2(2.0 * x + 1.0, 2.0 * y + 1.0));
-  float l = luma(c);
-  float d = u > 0.5 ? (c.b - l) / 1.8556 : (c.r - l) / 1.5748;
+float bright(int x, int y) {
+  if (x >= uSize.x) return 16.0 / 255.0;
+  return (16.0 + 219.0 * luma(texelFetch(uMap, ivec2(x, uSize.y - 1 - y), 0).rgb)) / 255.0;
+}
+float tint(int i) {
+  int wide = uStride / 2, plane = wide * (uSize.y / 2);
+  bool blue = i < plane;
+  if (!blue) i -= plane;
+  int y = i / wide, x = i - y * wide;
+  if (x * 2 >= uSize.x || y * 2 >= uSize.y) return 128.0 / 255.0;
+  vec2 at = vec2(float(x * 2), float(uSize.y) - float(y * 2 + 1)) / vec2(uSize);
+  vec3 c = 0.5 * (texture2D(uMap, at).rgb + texture2D(uMap, at + vec2(1.0 / float(uSize.x), 0.0)).rgb);
+  float d = blue ? (c.b - luma(c)) / 1.8556 : (c.r - luma(c)) / 1.5748;
   return (128.0 + 224.0 * d) / 255.0;
 }
 void main() {
-  float x = floor(gl_FragCoord.x) * 4.0;
-  float row = floor(gl_FragCoord.y);
-  float h = uSize.y;
-  if (row < h) {
-    gl_FragColor = vec4(Y(x, row), Y(x + 1.0, row), Y(x + 2.0, row), Y(x + 3.0, row));
-  } else {
-    float u = row < h * 1.5 ? 1.0 : 0.0;
-    float y = row - (u > 0.5 ? h : h * 1.5);
-    gl_FragColor = vec4(C(x, y, u), C(x + 1.0, y, u), C(x + 2.0, y, u), C(x + 3.0, y, u));
+  int x = int(gl_FragCoord.x) * 4, row = int(gl_FragCoord.y);
+  if (row < uSize.y) gl_FragColor = vec4(bright(x, row), bright(x + 1, row), bright(x + 2, row), bright(x + 3, row));
+  else {
+    int i = (row - uSize.y) * uStride + x;
+    gl_FragColor = vec4(tint(i), tint(i + 1), tint(i + 2), tint(i + 3));
   }
 }`;
 

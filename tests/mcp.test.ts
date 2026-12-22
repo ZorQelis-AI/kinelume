@@ -31,7 +31,11 @@ createInterface({ input: server.stdout }).on('line', (line) => {
   if (message.id !== undefined && pending.has(message.id)) { pending.get(message.id)!(message); pending.delete(message.id); }
   else unsolicited.push(line);
 });
-server.stderr.resume();
+let complaints = '';
+server.stderr.on('data', (chunk) => { complaints = (complaints + chunk).slice(-2000); });
+// A server that stops would leave every request waiting for ever.
+let closing = false;
+server.on('exit', (code) => { if (!closing) throw new Error(`The MCP server stopped (exit code ${code}): ${complaints}`); });
 let next = 1;
 const request = (method: string, params?: unknown) => new Promise<any>((done) => {
   const id = next++;
@@ -47,6 +51,7 @@ before(async () => {
   server.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
 });
 after(() => {
+  closing = true;
   server.stdin.end();
   server.kill();
   rmSync(folder, { recursive: true, force: true });
@@ -55,7 +60,7 @@ after(() => {
 test('tools are listed with input schemas', async () => {
   const { result } = await request('tools/list');
   const names = result.tools.map((t: { name: string }) => t.name);
-  assert.deepEqual(names, ['kinelume_info', 'kinelume_check', 'kinelume_still', 'kinelume_render', 'kinelume_validate_props']);
+  assert.deepEqual(names, ['kinelume_info', 'kinelume_check', 'kinelume_still', 'kinelume_sheet', 'kinelume_model', 'kinelume_render', 'kinelume_validate_props']);
   for (const tool of result.tools) assert.equal(tool.inputSchema.type, 'object');
 });
 
@@ -73,6 +78,18 @@ test('still returns a PNG image at a cue', { timeout: 120_000 }, async () => {
   const image = still.content.find((c: { type: string }) => c.type === 'image');
   assert.equal(image.mimeType, 'image/png');
   assert.ok(Buffer.from(image.data, 'base64').subarray(1, 4).equals(Buffer.from('PNG')));
+});
+
+test('a sheet of frames and a look at a model come back as pictures', { timeout: 120_000 }, async () => {
+  const picture = (result: any) => { const data = Buffer.from(result.content.find((c: { type: string }) => c.type === 'image').data, 'base64'); return [data.readUInt32BE(16), data.readUInt32BE(20)]; };
+  const sheet = await callTool('kinelume_sheet', { video: project, count: 4, from: 'title.enter', to: 'title.land' });
+  assert.deepEqual(picture(sheet), [2 * 486 - 6, 2 * 276 - 6], JSON.stringify(sheet.content.at(-1)));
+  assert.match((await callTool('kinelume_sheet', { video: project, from: 'nothing.land' })).content[0].text, /Unknown time or cue.*title\.land/);
+  writeFileSync(join(project, 'cube.ts'), "import { defineModel, form, model } from 'kinelume/kiln'; export default defineModel(({ size = 1 }) => model({ cube: form.box(size, 1, 1) }));");
+  const looked = await callTool('kinelume_model', { model: join(project, 'cube.ts'), props: { size: 3 }, glb: join(folder, 'cube.glb') });
+  assert.deepEqual([looked.structuredContent.size, looked.structuredContent.parts[0].name, looked.structuredContent.findings], [[3, 1, 1], 'cube', []]);
+  assert.equal(picture(looked)[0], 3 * 486 - 6);
+  assert.ok(existsSync(join(folder, 'cube.glb')));
 });
 
 test('render writes the format asked for; bad requests and bad props are readable tool errors', { timeout: 180_000 }, async () => {

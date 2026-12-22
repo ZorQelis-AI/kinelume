@@ -1,7 +1,7 @@
 // The command line as a user and an agent meet it: errors are short, JSON is always JSON. Some tests need Chrome.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,4 +59,22 @@ test('a folder is accepted in place of its video.tsx', { timeout: 180_000 }, () 
   const info = JSON.parse(out.stdout);
   assert.equal(info.frames, 10);
   assert.equal(info.scenes[0].id, 'a');
+});
+
+test('still takes a scale, sheet a stretch of time, and model shows a Kiln file', { timeout: 180_000 }, () => {
+  const dir = join(folder, 'looks');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'video.tsx'), `import { Backdrop, Scene, defineVideo } from 'kinelume';
+    export default defineVideo({ width: 320, height: 180, fps: 10, render: () => <Scene id="a" duration={1}><Backdrop type="gradient" /></Scene> });`);
+  writeFileSync(join(dir, 'cube.ts'), "import { defineModel, form, model } from 'kinelume/kiln'; export default defineModel(() => model({ cube: form.box(1, 2, 3) }));");
+  const size = (file: string) => { const png = readFileSync(join(dir, file)); return [png.readUInt32BE(16), png.readUInt32BE(20)]; };
+  const good = (...args: string[]) => { const out = cli(...args); assert.equal(out.status, 0, out.stderr); return out.stdout; };
+  good('still', dir, '--at', '0.5', '--scale', '2', '-o', join(dir, 'big.png'));
+  assert.deepEqual(size('big.png'), [640, 360]);
+  good('sheet', dir, '--count', '2', '--from', 'a.start', '--to', '0.5', '-o', join(dir, 'sheet.png'));
+  assert.deepEqual(size('sheet.png'), [2 * 646 - 6, 360]);
+  const report = JSON.parse(good('model', join(dir, 'cube.ts'), '-o', join(dir, 'cube.glb'), '--json'));
+  assert.deepEqual([report.size, report.triangles, report.parts[0].closed], [[1, 2, 3], 12, true]);
+  assert.equal(readFileSync(join(dir, 'cube.glb')).toString('latin1', 0, 4), 'glTF');
+  for (const wrong of [['still', dir, '--scale', '9'], ['still', dir, '--scale', '2', '--draft'], ['sheet', dir, '--from', '2'], ['model', join(dir, 'cube.ts'), '-o', 'x.obj']]) assert.equal(cli(...wrong).status, 2, wrong.join(' '));
 });

@@ -17,7 +17,7 @@ node <skill>/scripts/verify.mjs out/final.mp4 --expect-duration <s> --expect-siz
 - `--draft` renders at half size and is the default way to iterate; the structure, timing, cues and sound are identical to the full render.
 - `--motion-blur 4` (1 to 32) averages sub-frames for filmic motion; it costs GPU time only. Leave it out for crisp UI-style motion or when time matters.
 - `render` runs the checks first and stops on errors. After a clean `check` use `--no-check` to skip that step. `--force` renders despite errors: only to show the user a known problem.
-- Output defaults to `out/video.mp4` beside the project file; give `-o` to name it. A render is written beside its destination and renamed into place, so a failed or stopped render never damages an earlier file.
+- Output defaults to `out/video.mp4` beside the project file. A path given with `-o` is relative to the folder the command runs in, as usual: run from the project folder, or two projects' `-o out/draft.mp4` overwrite each other. A render is written beside its destination and renamed into place, so a failed or stopped render never damages an earlier file.
 - Progress prints per scene. A first render builds caches; later ones skip unchanged scenes ("cached").
 - The default file is H.264 (hardware-encoded when available) with AAC audio when there is any, tagged BT.709 limited range like any other video. The browser's encoder produces about 13 Mbit/s at 1080p30, so a 52 s film is about 80 MB; `--bitrate 6M` makes it smaller, `--crf 20` (FFmpeg's x264) usually smaller still.
 - On a terminal a progress line shows frames done; `--json` prints a result object (`out`, `format`, `codec`, `frames`, `seconds`, `stats`, `timings`) instead.

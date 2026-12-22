@@ -10,7 +10,7 @@ import { parseCue, planeState, resolveDocument } from '../src/shared/timeline';
 import type { MotionSpec, RawDocument, RawPlane } from '../src/shared/types';
 
 const plane = (id: string, spec: MotionSpec): RawPlane =>
-  ({ id: `a/${id}`, parent: null, isBase: false, spec: { id, ...spec }, rect: [0, 0, 10, 10], box: [0, 0, 10, 10], clip: null, live: false, text: null });
+  ({ id: `a/${id}`, parent: null, isBase: false, spec: { id, ...spec }, rect: [0, 0, 10, 10], box: [0, 0, 10, 10], clips: [], live: false, solid: false, text: null });
 
 const document = (planes: RawPlane[]): RawDocument => ({
   width: 1920, height: 1080, fps: 30, theme: themes.aurora, findings: [], audio: [],
@@ -88,4 +88,23 @@ test('generated sound is audible and repeatable', () => {
   }
   const [left] = music('drive', 2, themes.aurora.sound);
   assert.ok(left.some((v) => Math.abs(v) > 0.1));
+});
+
+test('animations that cannot be evaluated are reported and replaced, wherever they are', () => {
+  const plane = { id: 'p', parent: null, isBase: false, rect: [0, 0, 10, 10], box: [0, 0, 10, 10], clips: [], live: false, solid: true, text: null, spec: {
+    id: 'p', animate: { x: { keys: [[[0, 1], [1, 2]]] }, opacity: { keys: [[0, 0], [1, 1, 'wobble']] }, y: { keys: [[1, 0], [0, 5]] }, scale: { spin: 90, from: 0 } }, until: null,
+  } };
+  const at = { position: [0, null, 0], rotation: [0, 0, 0], scale: 1 };
+  const model = { ...at, type: 'model', src: 'models/car.ts', props: {}, materials: {}, parts: { wheel: { rotation: [0, 0, 'fast'] } } };
+  const spec = { camera: { position: [0, 0, 8], target: [0, 0, 0], fov: null, aperture: 0 }, lighting: 'studio', ground: null, samples: 1, at: 0, look: { tonemap: 'neutral', exposure: 0, glow: 0, flare: 0, streak: 0, ao: 0, aoRadius: 0.5 }, objects: [{ ...at, position: [0, 0, 0], type: 'group', children: [model] }] };
+  const { doc, findings } = resolveDocument({
+    width: 320, height: 180, fps: 30, theme: themes.aurora, audio: [], findings: [],
+    scenes: [{ id: 's', duration: 1, transition: null, effects: {}, camera: { scale: null }, audio: [], layers: [{ kind: 'html', id: 'l', texture: false, planes: [plane] }, { kind: '3d', id: 'd', spec }] }],
+  } as never);
+  const said = findings.map((f) => `${f.element ?? f.scene}: ${f.message}`).join('\n');
+  for (const part of [/camera's scale is not a finite/, /p: The animated x has a point 1 that is not \[time, value\]; write keys/, /animated opacity .*unknown easing "wobble"; use one of: linear/, /animated y .* not in order/,
+    /camera's fov/, /position of models\/car\.ts: y is not a finite/, /rotation of "wheel": z is "fast"/]) assert.match(said, part);
+  assert.equal(findings.length, 7, said);
+  const drawn = doc.scenes[0]!.layers[0]!;
+  assert.deepEqual(drawn.kind === 'html' && drawn.planes[0]!.animate, { x: 0, opacity: 1, y: 0, scale: { spin: 90, from: 0 } });
 });

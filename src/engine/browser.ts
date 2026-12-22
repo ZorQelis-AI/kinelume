@@ -1,6 +1,9 @@
 // Uses the Chrome or Edge already on the machine; nothing is downloaded.
 import { existsSync } from 'node:fs';
-import puppeteer from 'puppeteer-core';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import puppeteer, { type Browser } from 'puppeteer-core';
 
 export function findBrowser(): string {
   const env = process.env;
@@ -54,11 +57,68 @@ export const OFFLINE_FLAGS = [
   '--metrics-recording-only',
 ];
 
+const PROFILE = 'kinelume-chrome-';
+const profiles = new WeakMap<Browser, string>();
+const wait = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms); });
+/** Waits for something, but no longer than `ms`; leaves no timer behind that would keep the process alive. */
+export const within = async (ms: number, ...things: Promise<unknown>[]) => {
+  let timer: ReturnType<typeof setTimeout>;
+  await Promise.race([...things, new Promise<void>((done) => { timer = setTimeout(done, ms); })]).catch(() => {});
+  clearTimeout(timer!);
+};
+
+/**
+ * Deletes a browser's profile, giving a virus scanner or a slow exit a moment to let go of its files. What cannot be
+ * deleted now is left for the next run: retrying inside a recursive delete multiplies, and has kept finished commands
+ * from ending for minutes.
+ */
+async function removeProfile(folder: string) {
+  for (const pause of [0, 100, 400, 1500]) {
+    if (pause) await wait(pause);
+    if (await rm(folder, { recursive: true, force: true, maxRetries: 0 }).then(() => true, () => false)) return;
+  }
+}
+
+let swept = false;
+/** Removes the profiles of processes that ended without cleaning up. Their names carry the process that made them. */
+async function sweepProfiles() {
+  if (swept) return;
+  swept = true;
+  for (const name of await readdir(tmpdir()).catch(() => [])) {
+    const pid = name.startsWith(PROFILE) ? Number(name.slice(PROFILE.length).split('-')[0]) : NaN;
+    if (!Number.isInteger(pid) || pid === process.pid) continue;
+    try { process.kill(pid, 0); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') await removeProfile(join(tmpdir(), name));
+    }
+  }
+}
+
+/** Asks the browser to quit, waits until it has, and removes its profile. Safe to call for one that has crashed. */
+export async function closeBrowser(browser: Browser) {
+  const child = browser.process();
+  const gone = !child || child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise<void>((done) => child.once('exit', () => done()));
+  // Asked directly: the driver's own way of closing falls back to killing the process tree whenever the connection ends
+  // before the answer arrives, which it usually does.
+  await within(3000, gone, new Promise<void>((done) => {
+    const socket = new WebSocket(browser.wsEndpoint());
+    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+    socket.onclose = socket.onerror = () => done();
+  }));
+  await within(5000, gone);
+  await within(5000, browser.close()); // ends it if it did not end by itself
+  const profile = profiles.get(browser);
+  if (profile) await removeProfile(profile);
+}
+
 /** `gpu: true` draws with the graphics card (compositing, WebGL, encoding); `false` draws on the CPU. */
-export function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }) {
+export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }): Promise<Browser> {
   const software = glMode(gl) === 'software';
-  return puppeteer.launch({
-    executablePath: findBrowser(),
+  const executablePath = findBrowser();
+  void sweepProfiles();
+  const profile = await mkdtemp(join(tmpdir(), `${PROFILE}${process.pid}-`));
+  const browser = await puppeteer.launch({
+    executablePath,
+    userDataDir: profile,
     headless: true,
     timeout: 60_000,
     protocolTimeout: 600_000, // long browser calls are made in steps below this
@@ -78,5 +138,7 @@ export function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }) {
           ? ['--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])]
           : ['--disable-gpu']),
     ],
-  });
+  }).catch(async (error: Error) => { await removeProfile(profile); throw error; });
+  profiles.set(browser, profile);
+  return browser;
 }

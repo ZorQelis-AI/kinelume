@@ -1,0 +1,50 @@
+// Makes every picture of brand/images/video.tsx: node brand/images/make.mjs [name ...]
+// First the moments of the two films they are built from, then the pictures. Everything is drawn by KineLume.
+import { execFile } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { Session } from 'kinelume/node';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const examples = join(here, '../../examples');
+const [assets, out] = [join(here, 'assets'), join(here, 'out')];
+mkdirSync(assets, { recursive: true });
+mkdirSync(out, { recursive: true });
+const wanted = process.argv.slice(2);
+
+const jpeg = async (png, file) => {
+  const raw = `${file}.png`;
+  writeFileSync(raw, png);
+  await promisify(execFile)('ffmpeg', ['-v', 'error', '-y', '-i', raw, '-q:v', '2', file]);
+  rmSync(raw);
+};
+/** One session, many frames: `props` for each, the first frame of the video that they give. */
+async function frames(entry, jobs, scale = 1) {
+  let session = null;
+  for (const [props, frame, save] of jobs) {
+    if (session) await session.reload(props);
+    else session = await Session.open(entry, { props, scale, log: () => {} });
+    await save(await session.png(frame));
+    for (const f of session.findings) if (f.level === 'error') throw new Error(f.message);
+  }
+  await session?.close();
+}
+
+if (!wanted.length || wanted.includes('assets')) {
+  const at = (name, second, width = 1200, height = 900) => [{ second, width, height }, 0, (png) => jpeg(png, join(assets, `${name}.jpg`))];
+  await frames(join(examples, 'showcase/stills.tsx'), [
+    at('write', 8), at('photograph', 14.4), at('kiln', 19.5), at('compose', 27.45), at('cache', 32.5), at('deliver', 37.4),
+    at('cover-wide', 20.4, 1920, 1080), at('cover-tall', 20.6, 1080, 1920),
+  ]);
+  await frames(join(examples, 'showcase/clip/video.tsx'), [[{ shape: 'wide', evening: false }, 84, (png) => jpeg(png, join(assets, 'morning.jpg'))]]);
+}
+const SIZES = ['hero', 'architecture', 'social', 'cover-showcase-wide', 'cover-showcase-tall', 'cover-lighthouse-wide', 'cover-lighthouse-tall', 'card-announce', 'card-kiln', 'card-code', 'card-speed', 'avatar', 'avatar-light'];
+const names = wanted.filter((n) => n !== 'assets');
+await frames(join(here, 'video.tsx'), (names.length ? names : wanted.length ? [] : SIZES).map((name) => [{ name }, 0, (png) => writeFileSync(join(out, `${name}.png`), png)]));
+// The README's own copies are kept with the sources.
+for (const name of ['hero', 'architecture', 'cover-lighthouse-wide']) {
+  if (!names.length || names.includes(name)) await jpeg(readFileSync(join(out, `${name}.png`)), join(here, `${name}.jpg`));
+}
+console.log(`Pictures in ${out}`);

@@ -1,7 +1,7 @@
 // The skill's documents and scripts must stay true to the source. These tests need no browser.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,6 +63,36 @@ test('the 3D reference covers every export of Kiln, the modeler', async () => {
   assert.deepEqual(missing, [], 'Kiln exports missing from references/three-d.md');
 });
 
+test('the 3D reference covers every export of the world kit', async () => {
+  const world = await import('../src/world/index');
+  const text = read('references', 'three-d.md');
+  assert.deepEqual(Object.keys(world).filter((name) => !has(text, name)), [], 'world exports missing from references/three-d.md');
+});
+
+test('the doctor looks for browsers where KineLume does, and knows the version the skill describes', () => {
+  const paths = (text: string) => [...text.matchAll(/'(\/[^']+)'/g)].map((m) => m[1]!).filter((p) => /[Cc]hrom|[Ee]dge/.test(p));
+  const engine = paths(source('src/engine/browser.ts')), doctor = paths(read('scripts/doctor.mjs'));
+  assert.ok(engine.length > 5);
+  assert.deepEqual(engine.filter((p) => !doctor.includes(p)), [], 'missing from scripts/doctor.mjs');
+  const { version } = JSON.parse(source('package.json')) as { version: string };
+  const documented = /const DOCUMENTED = '([\d.]+)'/.exec(read('scripts/doctor.mjs'))![1]!;
+  assert.ok(version.startsWith(`${documented}.`), `the doctor says ${documented}, the package is ${version}`);
+  assert.ok(read('SKILL.md').includes(`KineLume ${documented}`));
+});
+
+test('the doctor finds KineLume in the node_modules of the project it is run from', () => {
+  const project = join(folder, 'a-project');
+  mkdirSync(join(project, 'videos'), { recursive: true });
+  mkdirSync(join(project, 'node_modules'), { recursive: true });
+  symlinkSync(root, join(project, 'node_modules', 'kinelume'), 'junction');
+  const alone = join(folder, 'alone', 'kinelume');
+  cpSync(skill, alone, { recursive: true });
+  const out = spawnSync(process.execPath, [join(alone, 'scripts/doctor.mjs'), '--json'], { cwd: join(project, 'videos'), encoding: 'utf8', env: { ...process.env, KINELUME_HOME: '' } });
+  const kinelume = (JSON.parse(out.stdout) as { checks: { name: string; detail: string }[] }).checks.find((c) => c.name === 'kinelume')!;
+  assert.match(kinelume.detail, /found via node_modules/);
+  unlinkSync(join(project, 'node_modules', 'kinelume'));
+});
+
 test('the API reference covers every export of the package', () => {
   const missing = Object.keys(api).filter((name) => name !== 'default' && !has(read('references', 'api.md'), name));
   assert.deepEqual(missing, [], 'exports missing from references/api.md');
@@ -122,6 +152,7 @@ test('every command and option of the command line is documented', () => {
 test('the templates are all there and each direction fits the starter', () => {
   for (const f of ['video.tsx', 'theme.ts', 'style.css']) assert.ok(existsSync(join(skill, 'templates/starter', f)), `starter/${f}`);
   for (const f of ['recipes.tsx', 'recipes.css', 'video.tsx']) assert.ok(existsSync(join(skill, 'templates/recipes', f)), `recipes/${f}`);
+  for (const f of ['video.tsx', 'style.css', 'models/mug.ts', 'worlds/stage.ts']) assert.ok(existsSync(join(skill, 'templates/kiln', f)), `kiln/${f}`);
   const names = readdirSync(join(skill, 'templates/directions'));
   assert.deepEqual(names.sort(), ['mono-night', 'poster', 'print', 'soft-studio']);
   const starter = read('templates/starter/video.tsx');

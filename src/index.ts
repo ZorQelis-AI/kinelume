@@ -1,17 +1,19 @@
 // Public authoring API.
 import type { ReactNode } from 'react';
 import { themes } from './authoring/theme';
-import { checkFormat } from './shared/format';
+import { checkFormat, exactFps } from './shared/format';
 import type { Theme } from './shared/types';
 
 export * from './authoring/components';
 export * from './authoring/three';
+export { Captions, type CaptionsProps } from './authoring/captions';
+export { parseCaptions, splitCaptions, type Caption, type CaptionWord } from './shared/captions';
 export { defineTheme, themes } from './authoring/theme';
 export type { ThemeInput } from './authoring/theme';
 export { useVideo } from './authoring/context';
 export { curve, tween, keys, spin } from './shared/anim';
-export type { Anim, EaseName } from './shared/anim';
-export type { Theme, Effects, PresetName, TransitionName } from './shared/types';
+export type { Anim, EaseName, Easing } from './shared/anim';
+export type { Theme, Effects, PresetName, TransitionName, TransitionSpec } from './shared/types';
 
 /** Props a video can be given from outside: plain JSON values. */
 export type Props = Record<string, unknown>;
@@ -57,6 +59,7 @@ type VideoInput<P extends Props> = Partial<Omit<VideoDefinition<P>, 'render'>> &
 export function defineVideo<P extends Props = Props>(video: VideoInput<P>): VideoDefinition<P> {
   const out = { width: 1920, height: 1080, fps: 30, theme: themes.aurora, props: {} as P, ...video };
   checkFormat(out);
+  out.fps = exactFps(out.fps);
   if (out.props === null || typeof out.props !== 'object' || Array.isArray(out.props)) throw new Error('props must be an object of default values.');
   return out;
 }

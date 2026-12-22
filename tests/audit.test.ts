@@ -34,7 +34,8 @@ test('cues are parsed strictly', () => {
 });
 
 test('impossible frame rates and sizes are refused, bad durations and values are reported', () => {
-  assert.throws(() => resolveDocument(document({ fps: 29.97 })), ValidationError);
+  assert.throws(() => resolveDocument(document({ fps: 29.5 })), ValidationError);
+  assert.equal(resolveDocument(document({ fps: 29.97 })).doc.fps, 30000 / 1001, 'a broadcast rate is its exact fraction');
   assert.throws(() => resolveDocument(document({ fps: 0 })), ValidationError);
   assert.throws(() => resolveDocument(document({ width: 100_000 })), ValidationError);
   const { doc, findings } = resolveDocument(document({}, { duration: -3, transition: { type: 'sparkle' as never, duration: 0.5 } }));
@@ -121,3 +122,4 @@ test('path containment refuses escapes, including through links', async () => {
     assert.equal(await contained(root, 'link/outside.png'), null, 'a link that leaves the root is refused');
   } catch { /* links need extra rights on some systems */ }
 });
+

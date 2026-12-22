@@ -53,6 +53,22 @@ test('the recipes video checks completely clean', { timeout: 180_000 }, async ()
   }
 });
 
+for (const vertical of [false, true]) {
+  test(`the Kiln template checks completely clean, ${vertical ? 'tall' : 'wide'}`, { timeout: 180_000 }, async () => {
+    const dir = join(folder, `kiln-${vertical}`);
+    cpSync(join(templates, 'kiln'), dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{ "private": true }');
+    const session = await Session.open(join(dir, 'video.tsx'), { scale: 0.5, props: { vertical } });
+    try {
+      assert.deepEqual([session.doc.width, session.doc.height], vertical ? [1080, 1920] : [1920, 1080]);
+      const findings = await runChecks(session);
+      assert.equal(findings.length, 0, describe(findings));
+    } finally {
+      await session.close();
+    }
+  });
+}
+
 test('the starter renders to a video that verify.mjs accepts', { timeout: 300_000 }, async () => {
   const entry = project('print');
   const out = join(dirname(entry), 'out.mp4');

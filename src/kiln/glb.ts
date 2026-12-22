@@ -1,14 +1,16 @@
 // A model as a binary glTF (.glb): named nodes, one mesh per part, physically based materials with the extensions
 // three.js, Blender and most engines read (emissive strength, transmission, IOR, clearcoat).
 import * as THREE from 'three';
-import type { Finish, Model, Part } from './index';
+import { asModel, finishKey, Model, Part, type Child, type Finish, type Modelled } from './model';
 
 const linear = (hex: string) => {
   const c = new THREE.Color(hex);
   return [c.r, c.g, c.b];
 };
 
-export function toGLB(root: Model): Uint8Array {
+/** Pictures (`maps`) are left out: a browser cannot hand their files over again. */
+export function toGLB(thing: Modelled): Uint8Array {
+  const root = asModel(thing);
   const json: any = { asset: { version: '2.0', generator: 'KineLume Kiln' }, scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], materials: [], accessors: [], bufferViews: [], buffers: [] };
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -25,7 +27,7 @@ export function toGLB(root: Model): Uint8Array {
     return json.bufferViews.length - 1;
   };
   const material = (look: Finish) => {
-    const key = JSON.stringify(look);
+    const key = finishKey(look);
     if (materials.has(key)) return materials.get(key)!;
     const extensions: Record<string, object> = {};
     const m: any = {
@@ -40,12 +42,16 @@ export function toGLB(root: Model): Uint8Array {
     if (look.ior) extensions.KHR_materials_ior = { ior: look.ior };
     if (look.coat) extensions.KHR_materials_clearcoat = { clearcoatFactor: look.coat, clearcoatRoughnessFactor: 0.1 };
     if ((look.opacity ?? 1) < 1) m.alphaMode = 'BLEND';
+    if (look.double) m.doubleSided = true;
     if (Object.keys(extensions).length) { m.extensions = extensions; for (const k of Object.keys(extensions)) used.add(k); }
     json.materials.push(m);
     materials.set(key, json.materials.length - 1);
     return json.materials.length - 1;
   };
-  const mesh = (part: Part) => {
+  const meshes = new Map<Part, number>();
+  const mesh = (part: Part): number => {
+    const known = meshes.get(part);
+    if (known !== undefined) return known;
     const g = part.geometry();
     const position = g.getAttribute('position') as THREE.BufferAttribute;
     const normal = g.getAttribute('normal') as THREE.BufferAttribute;
@@ -55,23 +61,30 @@ export function toGLB(root: Model): Uint8Array {
       json.accessors.push({ bufferView: view(data, target), componentType, count, type, ...extra });
       return json.accessors.length - 1;
     };
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
     const attributes = {
+      // glTF counts a picture's rows from the top.
+      ...(uv ? { TEXCOORD_0: accessor(Float32Array.from(uv.array, (v, i) => (i % 2 ? 1 - v : v)), 'VEC2', uv.count, 5126, 34962) } : {}),
       POSITION: accessor(new Float32Array(position.array), 'VEC3', position.count, 5126, 34962, { min: box.min.toArray(), max: box.max.toArray() }),
       NORMAL: accessor(new Float32Array(normal.array), 'VEC3', normal.count, 5126, 34962),
     };
     const primitive: any = { attributes, material: material(part.finish) };
     if (g.index) primitive.indices = accessor(new Uint32Array(g.index.array), 'SCALAR', g.index.count, 5125, 34963);
     json.meshes.push({ primitives: [primitive] });
+    meshes.set(part, json.meshes.length - 1);
     return json.meshes.length - 1;
   };
-  const node = (name: string, child: Model | Part): number => {
+  const node = (name: string, child: Child, place?: THREE.Matrix4): number => {
     const n: any = { name };
     json.nodes.push(n);
     const index = json.nodes.length - 1;
-    if ('children' in child) {
-      if (!child.matrix.equals(new THREE.Matrix4())) n.matrix = child.matrix.toArray();
-      n.children = [...child.children].map(([childName, c]) => node(childName, c));
-    } else n.mesh = mesh(child);
+    const own = child instanceof Model ? child.matrix : new THREE.Matrix4();
+    const matrix = place ? place.clone().multiply(own) : own;
+    if (!matrix.equals(new THREE.Matrix4())) n.matrix = matrix.toArray();
+    if (child instanceof Model) n.children = [...child.children].map(([childName, c]) => node(childName, c));
+    else if (child instanceof Part) n.mesh = mesh(child);
+    // Copies share one mesh; each has a node of its own, which every program can read.
+    else n.children = child.places.map((m, i) => node(`${name}.${i + 1}`, child.child, m));
     return index;
   };
   json.scenes[0].nodes.push(node('model', root));

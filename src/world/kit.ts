@@ -29,6 +29,80 @@ vec3 kCurl(vec3 p) {
   return vec3(y.z - z.y, z.x - x.z, x.y - y.x) / (2.0 * e);
 }`;
 
+// ---------- colours that come out as they were chosen ----------
+
+/**
+ * `vec3 kShown(vec3 linear)`: the light that the `neutral` tone curve turns into this colour (compositor/optics.ts has the
+ * curve). The curve holds back everything near white, so a page or a brand colour drawn as it is would come out duller.
+ * It also turns very bright light towards white. A colour too strong or too light for that is shown a little darker (at
+ * most about 5%), never in another hue.
+ */
+export const shownGLSL = /* glsl */ `
+vec3 kShown(vec3 c) {
+  float peak = max(c.r, max(c.g, c.b));
+  if (peak > 0.76) {
+    // The brightest that this hue can be before the curve would grey it.
+    float pure = min(c.r, min(c.g, c.b)) / peak, d = 0.48 + pure / max(1.0 - pure, 1e-4) / 0.15;
+    float most = min(0.96, 1.0 - 0.1152 / (d + sqrt(max(d * d - 0.2304, 0.0))));
+    if (peak > most) { c *= most / peak; peak = most; }
+  }
+  if (peak >= 0.76) {
+    float before = 0.0576 / (1.0 - peak) + 0.52;
+    float grey = 1.0 - 1.0 / (0.15 * (before - peak) + 1.0);
+    c = max((c - peak * grey) / (1.0 - grey), 0.0) * before / peak;
+  }
+  float low = min(c.r, min(c.g, c.b));
+  return c + (low < 0.04 ? sqrt(low / 6.25) - low : 0.04);
+}`;
+
+/** A colour as light, so that the scene's tone curve gives back the colour: backgrounds, fog, unlit brand colours. */
+export function shown(ctx: Pick<WorldContext, 'tonemap'>, color: THREE.ColorRepresentation): THREE.Color {
+  const out = new THREE.Color(color);
+  if (ctx.tonemap !== 'neutral') return out;
+  let c = [out.r, out.g, out.b];
+  let peak = Math.max(...c);
+  if (peak > 0.76) {
+    const pure = Math.min(...c) / peak, d = 0.48 + pure / Math.max(1 - pure, 1e-4) / 0.15;
+    const most = Math.min(0.96, 1 - 0.1152 / (d + Math.sqrt(Math.max(d * d - 0.2304, 0))));
+    if (peak > most) { c = c.map((v) => (v * most) / peak); peak = most; }
+  }
+  if (peak >= 0.76) {
+    const before = 0.0576 / (1 - peak) + 0.52, grey = 1 - 1 / (0.15 * (before - peak) + 1);
+    c = c.map((v) => (Math.max(0, (v - peak * grey) / (1 - grey)) * before) / peak);
+  }
+  const low = Math.min(...c), lift = low < 0.04 ? Math.sqrt(low / 6.25) - low : 0.04;
+  return out.setRGB(c[0]! + lift, c[1]! + lift, c[2]! + lift, THREE.LinearSRGBColorSpace);
+}
+
+/** An unlit material that shows an HTML layer in its own colours, see-through where the page is. */
+export function pageMaterial(ctx: Pick<WorldContext, 'tonemap' | 'screen'>, layer: string, { transparent = false }: { transparent?: boolean } = {}): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ map: ctx.screen(layer), transparent, depthWrite: !transparent });
+  const neutral = ctx.tonemap === 'neutral';
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${shownGLSL}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        // Photographs are stored with their colour multiplied by alpha: undone here, or soft edges would turn dark.
+        if (diffuseColor.a > 0.0 && diffuseColor.a < 1.0) {
+          vec3 flat_ = sRGBTransferOETF(vec4(diffuseColor.rgb, 1.0)).rgb / diffuseColor.a;
+          diffuseColor.rgb = sRGBTransferEOTF(vec4(min(flat_, 1.0), 1.0)).rgb;
+        }
+        ${neutral ? 'diffuseColor.rgb = kShown(diffuseColor.rgb);' : ''}`);
+  };
+  material.customProgramCacheKey = () => `kinelume-page-${neutral}`;
+  return material;
+}
+
+/**
+ * A `<Layer texture>` of the scene as a flat piece of the world, facing +z, in its own colours. `order` above 0 lets
+ * what is behind it show through where the page is transparent; pieces with a higher order are drawn later.
+ */
+export function page(ctx: WorldContext, layer: string, width: number, height: number, { order = 0 }: { order?: number } = {}): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), pageMaterial(ctx, layer, { transparent: order > 0 }));
+  mesh.renderOrder = order;
+  return mesh;
+}
+
 export interface Softbox {
   size: [width: number, height: number];
   color?: string;
@@ -327,6 +401,7 @@ export interface MirrorOptions {
  */
 export function reflection(ctx: WorldContext, object: THREE.Mesh, { scale = 1 }: { scale?: number } = {}) {
   const target = new THREE.WebGLRenderTarget(Math.round(ctx.width * scale), Math.round(ctx.height * scale), { type: THREE.HalfFloatType });
+  ctx.cleanup(() => target.dispose());
   const uniforms = { uMirror: { value: target.texture }, uMatrix: { value: new THREE.Matrix4() } };
   const eye = new THREE.PerspectiveCamera();
   const flip = new THREE.Matrix4();

@@ -1,5 +1,5 @@
 // Reusable, verified pieces. Copy what you need into your own project.
-//   CodeWindow   a code editor that types itself            (Live: photographed each changed frame)
+//   CodeWindow   a code editor that types itself            (Live: drawn again when it changes)
 //   Terminal     command-line output that appears line by line (Live)
 //   Bars         a bar chart whose bars wipe in, from real numbers (GPU only, cheap)
 //   Mark         a simple SVG logo mark

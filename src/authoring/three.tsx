@@ -2,7 +2,7 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import type { Anim } from '../shared/anim';
 import type {
-  CameraSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3,
+  CameraSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, PartMotion, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3,
 } from '../shared/types';
 import { useVideo } from './context';
 
@@ -43,7 +43,9 @@ export const shape = {
     new Shape({ op: 'gear', teeth, module, depth, bore, bevel }),
   /** A round wire through 3D points, capped at both ends. */
   tube: (points: [number, number, number][], radius: number, { sides = 12 }: { sides?: number } = {}) => new Shape({ op: 'tube', points, radius, sides }),
-  text: (text: string, { size = 1, depth = 0.25 } = {}) => new Shape({ op: 'text', text, size, depth }),
+  /** Lettering, centred. `font` is a .ttf, .otf or .woff file of the project; `spacing` a share of the size; `bevel` rounds the edges. */
+  text: (text: string, { size = 1, depth = 0.25, font, spacing, bevel }: { size?: number; depth?: number; font?: string; spacing?: number; bevel?: number } = {}) =>
+    new Shape({ op: 'text', text, size, depth, ...(font ? { font } : {}), ...(spacing ? { spacing } : {}), ...(bevel ? { bevel } : {}) }),
   /** A flat rounded rectangle with texture coordinates, for screens and cards. */
   plane: (width: number, height: number, radius = 0) => new Shape({ op: 'plane', width, height, radius }),
 };
@@ -79,8 +81,8 @@ const descriptor = <P,>(toObject: (props: P) => ObjectSpec): Descriptor<P> =>
 export const Mesh = descriptor<Placement & { geo: Shape; material: MaterialSpec }>((p) =>
   ({ type: 'mesh', geo: p.geo.spec, material: p.material, ...place(p) }));
 
-export const Text3D = descriptor<Placement & { text: string; size?: number; depth?: number; material: MaterialSpec }>((p) =>
-  ({ type: 'mesh', geo: shape.text(p.text, { size: p.size, depth: p.depth }).spec, material: p.material, ...place(p) }));
+export const Text3D = descriptor<Placement & { text: string; size?: number; depth?: number; font?: string; spacing?: number; bevel?: number; material: MaterialSpec }>((p) =>
+  ({ type: 'mesh', geo: shape.text(p.text, p).spec, material: p.material, ...place(p) }));
 
 /** Where problems found while reading children are reported (set by the enclosing Scene3D). */
 let notes: string[] = [];
@@ -102,7 +104,7 @@ function objectsOf(children: ReactNode): ObjectSpec[] {
     }
     const toObject = (child.type as Partial<Descriptor<unknown>>).toObject;
     if (toObject) out.push(toObject(child.props));
-    else notes.push(`<${nameOf(child.type)}> inside <Scene3D> is not a 3D object, so it is ignored. Use Mesh, Group, Text3D, Instances, Gltf or World.`);
+    else notes.push(`<${nameOf(child.type)}> inside <Scene3D> is not a 3D object, so it is ignored. Use Mesh, Group, Text3D, Instances, Model, Gltf or World.`);
   });
   return out;
 }
@@ -114,9 +116,18 @@ export const Group = descriptor<Placement & { children?: ReactNode }>((p) =>
 export const Gltf = descriptor<Placement & { src: string; animation?: string }>((p) =>
   ({ type: 'gltf', src: p.src, animation: p.animation, ...place(p) }));
 
+const projectPath = (path: string) => path.replace(/\\/g, '/').replace(/^\.?\//, '');
+
+/**
+ * A model written with Kiln: `src` is a project file that default-exports `defineModel(...)`, `props` is plain JSON for
+ * it. `parts` moves its named parts: `parts={{ wheel: { rotation: [0, 0, spin(40)] }, 'door/handle': { ... } }}`.
+ */
+export const Model = descriptor<Placement & { src: string; props?: unknown; parts?: Record<string, PartMotion>; materials?: Record<string, MaterialSpec> }>((p) =>
+  ({ type: 'model', src: projectPath(p.src), props: p.props ?? {}, parts: p.parts ?? {}, materials: p.materials ?? {}, ...place(p) }));
+
 /** A 3D scene written in three.js: `src` is a project file that default-exports `defineWorld(...)`. `props` is plain JSON. */
 export const World = descriptor<Placement & { src: string; props?: unknown }>((p) =>
-  ({ type: 'world', src: p.src.replace(/\\/g, '/').replace(/^\.?\//, ''), props: p.props ?? {}, ...place(p) }));
+  ({ type: 'world', src: projectPath(p.src), props: p.props ?? {}, ...place(p) }));
 
 export const Instances = descriptor<Placement & {
   geo: Shape; material: MaterialSpec; count: number;

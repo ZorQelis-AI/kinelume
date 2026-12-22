@@ -32,8 +32,8 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 | Code | Level | Cause | Fix |
 |---|---|---|---|
 | `unknown-cue` | error | a cue names an element that does not exist, depends on itself, or is malformed | use a number, or `<id>.land`, `<scene>.start`, `beat.N`; check the `id` spelling with `kinelume info video.tsx` (it lists every cue) |
-| `invalid-value` | error | a bad number or name: a duration of 0 or less, an unknown transition, preset, backdrop or particle type, a tempo that is not positive, a non-number `at` | use the value the message names; the engine uses a safe default in the meantime |
-| `reading-time` | warning | text is fully visible for less than 0.25 s a word (minimum 0.8 s) | lengthen the scene, enter the text earlier, or cut words |
+| `invalid-value` | error | a bad number or name: a duration of 0 or less, an unknown transition, preset, easing, backdrop or particle type, a tempo that is not positive, a non-number `at`, an animation with keys that are not `[time, value]` or not in order | use the value the message names; the engine uses a safe default in the meantime |
+| `reading-time` | warning | text is fully visible for less than 0.25 s a word (minimum 0.8 s); captions are left out, they go at the speed of speech | lengthen the scene, enter the text earlier, or cut words |
 | `sound-after-end` | warning | a sound starts after the video ends | move it earlier or lengthen the video |
 
 ## Text and layout
@@ -52,10 +52,11 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 
 | Code | Level | Cause | Fix |
 |---|---|---|---|
-| `scene3d` | warning | a `Scene3D` has a child that is not a Mesh, Group, Text3D, Instances, Gltf or World, or an `Instances` count outside 1 to 50 000 | remove or replace it |
-| `world` | error | a `World` file failed while it was being built: no `export default defineWorld(...)`, a file it loads is missing, or an exception | read the message; check the file and the paths given to `ctx.gltf`, `ctx.texture` and `ctx.json` |
-| `model` | error | a shape could not be built (empty result, bad boolean) | check sizes and boolean order; a flat `plane` cannot be used in a boolean |
-| `heavy-model` | warning | a mesh has more than 300 000 triangles | simplify it |
+| `scene3d` | warning | a `Scene3D` has a child that is not a Mesh, Group, Text3D, Instances, Model, Gltf or World, or an `Instances` count outside 1 to 50 000 | remove or replace it |
+| `world` | error | a `World` or `Model` file failed while it was being built: no default export, a file it loads is missing, a part or finish that is not there (the message lists those that are), or an exception. Reported when its scene is first drawn | read the message; check the file and the paths given to `ctx.gltf`, `ctx.texture` and `ctx.json` |
+| `model-defect` | warning | a part of a Kiln model has gaps, faces turned inside out, or edges where more than two faces meet; `element` names the file and the part | do what the fix says; look at it with `kinelume model <file>` |
+| `model` | error | a shape could not be built (empty result, bad boolean, a font without the letters), or `kinelume model` could not build the file | check sizes and boolean order; a flat `plane` cannot be used in a boolean; give `Text3D` a `font` that has the letters |
+| `heavy-model` | warning | a mesh or a model has more than 300 000 triangles; the message names the largest part | fewer segments, less `detail`, or `.simplify(tolerance)` |
 | `gpu` | error | a shader failed to compile or the graphics context was lost | close other graphics-heavy programs and render again; if it persists, report the message |
 
 ## Sound

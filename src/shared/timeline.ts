@@ -1,7 +1,8 @@
 // Turns the raw scene report into a timed scene document: presets, cues, plane state.
-import { evaluate, type Anim, type EaseName, type Key } from './anim';
+import { animProblem, easingProblem, evaluate, type Anim, type Easing, type Key } from './anim';
+import { exactFps, fpsProblem } from './format';
 import type {
-  Finding, PlaneDoc, PresetName, Prop, RawDocument, RawPlane, SceneDoc, Theme, Tracks, VideoDoc,
+  Finding, ObjectSpec, PlaneDoc, PresetName, Prop, RawDocument, RawPlane, SceneDoc, Theme, Tracks, Vec3, VideoDoc,
 } from './types';
 
 /** "Stays until the end". The document crosses into the browser as JSON, which cannot hold Infinity. */
@@ -12,10 +13,10 @@ export function preset(
   name: PresetName,
   duration: number,
   distance: number,
-  easing: EaseName,
+  easing: Easing,
   out: boolean,
 ): Tracks {
-  const run = (from: number, rest: number, e: EaseName = easing, d = duration): Anim => {
+  const run = (from: number, rest: number, e: Easing = easing, d = duration): Anim => {
     const keys: Key[] = out ? [[0, rest], [d, from, 'inCubic']] : [[0, from], [d, rest, e]];
     return { keys };
   };
@@ -63,18 +64,54 @@ export function planeState(p: PlaneDoc, t: number): PlaneState | null {
   };
 }
 
-/** Largest size a plane reaches on screen (its own scale and the camera's), so it is captured sharp enough. */
-export function peakScale(p: PlaneDoc, duration: number, camera: SceneDoc['camera'] = {}): number {
-  let peak = 1;
-  const step = Math.max(0.05, duration / 400);
-  for (let t = Math.max(0, p.start); t <= duration + 1e-6; t += step) {
-    const s = planeState(p, t);
-    const zoom = 1 + (evaluate(camera.scale, t, 1) - 1) * (1 + p.depth);
-    if (s) peak = Math.max(peak, Math.max(s.scaleX, s.scaleY) * zoom);
+/** Largest photograph the GPU can be asked to hold: a safe side for most graphics cards, and about 130 MB with its mipmaps. */
+const MAX_TEXTURE = 8192;
+const MAX_PIXELS = 24e6;
+
+/**
+ * How many pixels per CSS pixel a plane is photographed at. Always a whole number, so that texels and pixels line up:
+ * 1 for an element that comes to rest at its own size (it is then exactly what Chrome draws, and a short overshoot is
+ * not worth softening the rest for), otherwise the next whole number above its largest size on screen, at least 2,
+ * because an element that keeps moving, turning or zooming is resampled in every frame. `parents` are the moving
+ * elements it is inside of, whose scale it shares.
+ */
+export function photographScale(p: PlaneDoc, parents: PlaneDoc[], scene: Pick<SceneDoc, 'duration' | 'camera'>, height: number, tail = 0): number {
+  const { camera } = scene;
+  const end = Math.min(p.end, scene.duration + tail);
+  const from = Math.max(0, p.start);
+  const step = Math.max(1 / 120, (end - from) / 300);
+  let peak = 0, seen = 0, large = 0, aligned = 0;
+  let before = '';
+  for (let t = from; t <= end + 1e-6; t += step) {
+    let scale = 1 + (evaluate(camera.scale, t, 1) - 1) * (1 + p.depth);
+    let x = evaluate(camera.x, t, 0) * (1 + p.depth), y = evaluate(camera.y, t, 0) * (1 + p.depth), z = 0;
+    let turned = Math.abs(evaluate(camera.rotate, t, 0));
+    let hidden = false;
+    for (const q of [p, ...parents]) {
+      const s = planeState(q, t);
+      if (!s || s.opacity <= 0.001) { hidden = true; break; }
+      scale *= Math.max(Math.abs(s.scaleX), Math.abs(s.scaleY));
+      x += s.x; y += s.y; z += s.z;
+      turned += Math.abs(s.rotate) + Math.abs(s.rotateX) + Math.abs(s.rotateY);
+      // The near edge of a tilted element is closer to the lens than its middle.
+      z += Math.abs(Math.sin((s.rotateX * Math.PI) / 180)) * q.box[3] / 2 + Math.abs(Math.sin((s.rotateY * Math.PI) / 180)) * q.box[2] / 2;
+    }
+    if (hidden) { before = ''; continue; }
+    scale *= (2 * height) / Math.max(height / 5, 2 * height - z);
+    const now = [scale, x, y, z, turned].map((v) => v.toFixed(3)).join();
+    seen++;
+    peak = Math.max(peak, scale);
+    if (scale > 1.0005) large++;
+    // At rest, unturned and on whole pixels: every texel falls on a pixel.
+    if (now === before && turned < 0.001 && Math.abs(x - Math.round(x)) < 0.01 && Math.abs(y - Math.round(y)) < 0.01 && Math.abs(scale - 1) < 0.0005) aligned++;
+    before = now;
   }
-  const wanted = Math.min(3, Math.ceil(peak * 50 - 1e-6) / 50);
-  // A photograph larger than the GPU's texture limit cannot be drawn.
-  return Math.max(0.25, Math.min(wanted, MAX_TEXTURE / Math.max(1, p.rect[2], p.rect[3])));
+  const settles = seen === 0 || (aligned / seen >= 0.4 && large / seen < 0.25 && peak <= 1.35);
+  const small = seen > 0 && peak < 0.9; // only ever shown shrunk
+  const wanted = settles || small ? 1 : Math.max(2, Math.ceil(peak - 0.02));
+  // As sharp as wanted, or as sharp as fits: still whole while possible.
+  const fits = Math.min(MAX_TEXTURE / Math.max(1, p.rect[2], p.rect[3]), Math.sqrt(MAX_PIXELS / Math.max(1, p.rect[2] * p.rect[3])));
+  return fits >= 1 ? Math.min(wanted, Math.floor(fits)) : Math.max(0.25, Math.floor(fits * 4) / 4);
 }
 
 const CUE = /^\s*([A-Za-z_][\w.-]*?)\s*(?:([+-])\s*(\d+(?:\.\d+)?|\.\d+))?\s*$/;
@@ -87,18 +124,29 @@ export function parseCue(value: string): { name: string; offset: number } | null
   return Number.isFinite(offset) ? { name: m[1]!, offset } : null;
 }
 
+/** Seconds from the start of the video for a number of seconds or a cue such as "title.land+0.5"; throws when there is no such cue. */
+export function momentOf(doc: Pick<VideoDoc, 'cues'>, value: number | string): number {
+  if (typeof value === 'number') return value;
+  if (/^\s*(\d+(\.\d+)?|\.\d+)\s*$/.test(value)) return Number(value);
+  const cue = parseCue(value);
+  const base = cue ? doc.cues[cue.name] : undefined;
+  if (base === undefined) throw new Error(`Unknown time or cue "${value}". Known cues: ${Object.keys(doc.cues).filter((k) => !k.startsWith('beat.')).join(', ')}, beat.<n>`);
+  return base + cue!.offset;
+}
+
 export class ValidationError extends Error {
   constructor(readonly findings: Finding[]) {
     super(findings.map((f) => f.message).join('\n'));
   }
 }
 
-const TRANSITIONS = ['fade', 'dip', 'wipe', 'push', 'zoom', 'iris'];
+/** In the order the compositor's shader numbers them. */
+export const TRANSITIONS = ['fade', 'dip', 'wipe', 'push', 'zoom', 'iris', 'slide', 'blur', 'whip', 'dissolve', 'glitch', 'ripple', 'blinds', 'clock'];
+/** Properties that do nothing at 1; the others do nothing at 0. */
+const ONES: readonly Prop[] = ['scale', 'scaleX', 'scaleY', 'opacity', 'reveal'];
 const PRESETS = ['none', 'fade', 'rise', 'drop', 'left', 'right', 'scale', 'pop', 'blur', 'reveal', 'tilt'];
 const BACKDROPS = ['gradient', 'aurora', 'grid', 'spotlight'];
 const PARTICLES = ['dust', 'bokeh', 'confetti', 'sparks'];
-/** Largest photograph the GPU can be asked to hold (a safe limit for most graphics cards). */
-const MAX_TEXTURE = 8192;
 
 export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Finding[] } {
   const findings: Finding[] = [...raw.findings];
@@ -107,26 +155,66 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
   const theme: Theme = raw.theme;
   const cues: Record<string, number> = {};
 
-  if (!Number.isInteger(raw.fps) || raw.fps < 1 || raw.fps > 240) {
-    throw new ValidationError([{ level: 'error', code: 'invalid-value', message: `fps must be a whole number from 1 to 240, not ${raw.fps}.` }]);
-  }
+  const badFps = fpsProblem(raw.fps);
+  if (badFps) throw new ValidationError([{ level: 'error', code: 'invalid-value', message: badFps }]);
+  const fps = exactFps(raw.fps);
   if (![raw.width, raw.height].every((n) => Number.isInteger(n) && n >= 16 && n <= MAX_TEXTURE)) {
     throw new ValidationError([{ level: 'error', code: 'invalid-value', message: `The video size must be whole pixels from 16 to ${MAX_TEXTURE}, not ${raw.width}×${raw.height}.` }]);
   }
+  const wrongEase = easingProblem(theme.motion.ease);
+  if (wrongEase) { bad(`The theme has an ${wrongEase}.`); theme.motion.ease = 'outExpo'; }
   const bpm = Number.isFinite(theme.sound.bpm) && theme.sound.bpm > 0 ? theme.sound.bpm : 100;
   if (bpm !== theme.sound.bpm) bad(`The theme's bpm must be a positive number, not ${theme.sound.bpm}; 100 is used instead.`);
 
+  /** Replaces an animation that cannot be evaluated, and says so. */
+  const checked = <T extends object>(holder: T | undefined, key: keyof T, otherwise: number, what: string, scene: string, element?: string) => {
+    if (!holder || holder[key] === undefined) return;
+    const why = animProblem(holder[key]);
+    if (!why) return;
+    bad(`${what} ${why}.`, scene, element);
+    holder[key] = otherwise as T[keyof T];
+  };
+  const triple = (v: Vec3 | undefined, what: string, scene: string, element: string) => {
+    if (v) for (const k of [0, 1, 2] as const) checked(v, k, 0, `${what} ${'xyz'[k]}`, scene, element);
+  };
+  const object3d = (o: ObjectSpec, scene: string, element: string) => {
+    const name = o.type === 'model' || o.type === 'world' || o.type === 'gltf' ? o.src : `a ${o.type}`;
+    triple(o.position, `The position of ${name}:`, scene, element);
+    triple(o.rotation, `The rotation of ${name}:`, scene, element);
+    checked(o, 'scale', 1, `The scale of ${name}`, scene, element);
+    if ('material' in o) checked(o.material, 'intensity', 2, `The intensity of ${name}`, scene, element);
+    if (o.type === 'group') for (const child of o.children) object3d(child, scene, element);
+    if (o.type !== 'model') return;
+    for (const [part, motion] of Object.entries(o.parts)) {
+      triple(motion.position, `The position of "${part}":`, scene, element);
+      triple(motion.rotation, `The rotation of "${part}":`, scene, element);
+      for (const key of ['scale', 'glow', 'visible'] as const) checked(motion, key, 1, `The ${key} of "${part}"`, scene, element);
+    }
+    for (const [finish, look] of Object.entries(o.materials)) checked(look, 'intensity', 2, `The intensity of "${finish}"`, scene, element);
+  };
+
+  // Scenes begin on whole frames: a cut between two frames has no picture of its own, and a scene's pictures must not
+  // depend on where in the video it stands. The authored clock keeps running underneath, so rounding never adds up.
   let clock = 0;
+  let edge = 0;
+  const spans: { first: number; frames: number }[] = [];
   const starts = raw.scenes.map((s) => {
     if (!Number.isFinite(s.duration) || s.duration <= 0) {
       bad(`Scene "${s.id}" needs a duration above zero, not ${s.duration}; 1 second is used instead.`, s.id);
       s.duration = 1;
     }
-    if (s.transition && !TRANSITIONS.includes(s.transition.type)) {
+    if (s.transition?.type === 'glsl' && !/\bvec4\s+transition\s*\(\s*vec2/.test(s.transition.glsl ?? '')) {
+      bad('A glsl transition needs `glsl` with a function `vec4 transition(vec2 uv)`.', s.id, undefined, 'Import the shader: import melt from "./melt.glsl"; transition={{ type: "glsl", glsl: melt }}.');
+      s.transition = null;
+    }
+    const wrongEase = easingProblem(s.transition?.ease);
+    if (wrongEase) { bad(`The transition has an ${wrongEase}.`, s.id); delete s.transition!.ease; }
+    if (s.transition && s.transition.type !== 'glsl' && !TRANSITIONS.includes(s.transition.type)) {
       bad(`Unknown transition "${s.transition.type}".`, s.id, undefined, `Use one of: ${TRANSITIONS.join(', ')}.`);
       s.transition = null;
     }
     if (s.transition && !(s.transition.duration > 0)) s.transition.duration = 0.6;
+    for (const key of ['x', 'y', 'scale', 'rotate'] as const) checked(s.camera, key, key === 'scale' ? 1 : 0, `The camera's ${key}`, s.id);
     for (const layer of s.layers) {
       if (layer.kind === 'backdrop' && !BACKDROPS.includes(layer.type)) bad(`Unknown backdrop "${layer.type}".`, s.id, layer.id, `Use one of: ${BACKDROPS.join(', ')}.`);
       if (layer.kind === 'particles' && !PARTICLES.includes(layer.type)) bad(`Unknown particle type "${layer.type}".`, s.id, layer.id, `Use one of: ${PARTICLES.join(', ')}.`);
@@ -136,17 +224,28 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
       if (layer.kind === '3d') {
         for (const note of layer.spec.notes ?? []) findings.push({ level: 'warning', code: 'scene3d', scene: s.id, element: layer.id, message: note });
         layer.spec.samples = Math.max(1, Math.min(64, Math.round(layer.spec.samples) || 1));
+        const { camera, look, objects } = layer.spec;
+        triple(camera.position, 'The camera position:', s.id, layer.id);
+        triple(camera.target, 'The camera target:', s.id, layer.id);
+        for (const key of ['radius', 'height', 'azimuth'] as const) checked(camera.orbit, key, key === 'radius' ? 8 : 0, `The camera's ${key}`, s.id, layer.id);
+        checked(camera, 'fov', 35, "The camera's fov", s.id, layer.id);
+        for (const key of ['exposure', 'glow', 'flare', 'streak'] as const) checked(look, key, 0, `The look's ${key}`, s.id, layer.id);
+        for (const o of objects) object3d(o, s.id, layer.id);
       }
     }
-    const start = clock;
+    const first = edge;
     clock += s.duration;
-    cues[`${s.id}.start`] = start;
-    cues[`${s.id}.end`] = clock;
-    return start;
+    edge = Math.max(first + 1, Math.round(clock * fps));
+    spans.push({ first, frames: edge - first });
+    s.duration = (edge - first) / fps;
+    cues[`${s.id}.start`] = first / fps;
+    cues[`${s.id}.end`] = edge / fps;
+    return first / fps;
   });
+  const total = edge / fps;
   // Music gives the video a beat that anything can be placed on.
   const beat = 60 / bpm;
-  for (let i = 0; i * beat < clock && i < 20000; i++) cues[`beat.${i}`] = i * beat;
+  for (let i = 0; i * beat < total && i < 20000; i++) cues[`beat.${i}`] = i * beat;
 
   // Staggered elements are offset by their position in document order within their group.
   const seen = new Map<string, number>();
@@ -180,7 +279,12 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
             delete m[key];
           }
         }
-        if (typeof m.at === 'number' && !Number.isFinite(m.at)) { bad(`"at" is not a number.`, scene.id, m.id ?? p.id); m.at = 0; }
+        for (const key of Object.keys(m.animate ?? {}) as Prop[]) checked(m.animate, key, ONES.includes(key) ? 1 : 0, `The animated ${key}`, scene.id, m.id ?? p.id);
+        if (m.until === null) delete m.until; // Infinity: never
+        for (const key of ['offset', 'until', 'distance', 'depth'] as const) {
+          if (m[key] !== undefined && !Number.isFinite(m[key])) { bad(`"${key}" is not a number.`, scene.id, m.id ?? p.id); delete m[key]; }
+        }
+        if (m.at === null || (typeof m.at === 'number' && !Number.isFinite(m.at))) { bad(`"at" is not a number.`, scene.id, m.id ?? p.id); m.at = 0; }
         for (const kind of ['enter', 'exit'] as const) {
           const name = m[kind];
           if (name !== undefined && !PRESETS.includes(name)) {
@@ -203,7 +307,7 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
       const { p, scene } = item;
       const at = p.spec.at ?? 0;
       let start: number;
-      if (typeof at === 'number') start = at;
+      if (typeof at === 'number') start = at - (p.spec.clock === 'video' ? starts[scene]! : 0);
       else {
         const cue = parseCue(at);
         const when = cue ? cues[cue.name] : undefined;
@@ -236,36 +340,45 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
     id: s.id,
     start: starts[i]!,
     duration: s.duration,
+    ...spans[i]!,
     transition: i === 0 ? null : s.transition,
     effects: { ...theme.effects, ...s.effects },
     camera: s.camera,
     layers: s.layers.map((layer) => {
       if (layer.kind !== 'html') return layer;
-      return {
-        ...layer,
-        planes: layer.planes.map((p): PlaneDoc => {
-          const m = p.spec;
-          const duration = m.duration ?? theme.motion.duration;
-          const exitDuration = m.exitDuration ?? Math.min(0.45, duration * 0.6);
-          const distance = m.distance ?? theme.motion.distance;
-          const start = resolved.get(p) ?? 0;
-          const until = m.until ?? (m.exit ? s.duration : FOREVER);
-          const plane: PlaneDoc = {
-            id: p.id, parent: p.parent, isBase: p.isBase, rect: p.rect, box: p.box, clip: p.clip,
-            live: p.live, text: p.text, start,
-            end: until,
-            enter: preset(m.enter ?? 'none', duration, distance, theme.motion.ease, false),
-            animate: m.animate ?? {},
-            exit: m.exit ? preset(m.exit, exitDuration, distance, theme.motion.ease, true) : {},
-            exitStart: m.exit ? until - exitDuration : FOREVER,
-            blend: m.blend ?? 'normal',
-            depth: m.depth ?? 0,
-            capture: { key: null, scale: 1 },
-          };
-          plane.capture.scale = peakScale(plane, s.duration, s.camera);
-          return plane;
-        }),
-      };
+      const elsewhere = (p: RawPlane) => p.spec.clock === 'video' && (resolved.get(p)! >= s.duration || (p.spec.until ?? FOREVER) - starts[i]! <= 0);
+      const planes = layer.planes.filter((p) => !elsewhere(p)).map((p): PlaneDoc => {
+        const m = p.spec;
+        const duration = m.duration ?? theme.motion.duration;
+        const exitDuration = m.exitDuration ?? Math.min(0.45, duration * 0.6);
+        const distance = m.distance ?? theme.motion.distance;
+        const start = resolved.get(p) ?? 0;
+        const until = m.until === undefined ? (m.exit ? s.duration : FOREVER) : m.until - (m.clock === 'video' ? starts[i]! : 0);
+        return {
+          id: p.id, parent: p.parent, isBase: p.isBase, rect: p.rect, box: p.box, clips: p.clips,
+          live: p.live, solid: p.solid, text: p.text, ...(m.spoken ? { spoken: m.spoken } : {}), start,
+          end: until,
+          enter: preset(m.enter ?? 'none', duration, distance, theme.motion.ease, false),
+          animate: m.animate ?? {},
+          exit: m.exit ? preset(m.exit, exitDuration, distance, theme.motion.ease, true) : {},
+          exitStart: m.exit ? until - exitDuration : FOREVER,
+          blend: m.blend ?? 'normal',
+          depth: m.depth ?? 0,
+          capture: { key: null, scale: 1 },
+        };
+      });
+      const byId = new Map(planes.map((p) => [p.id, p]));
+      const raws = new Map(layer.planes.map((p) => [p.id, p]));
+      // An element inside a nearer or farther one moves with it.
+      for (const p of planes) if (p.parent && raws.get(p.id)!.spec.depth === undefined) p.depth = byId.get(p.parent)?.depth ?? 0;
+      const tail = raw.scenes[i + 1]?.transition?.duration ?? 0;
+      for (const p of planes) {
+        const parents: PlaneDoc[] = [];
+        for (let q = p.parent ? byId.get(p.parent) : undefined; q; q = q.parent ? byId.get(q.parent) : undefined) parents.push(q);
+        // A device screen is seen from any distance and angle: photograph it twice as fine where that is cheap.
+        p.capture.scale = layer.texture ? (p.rect[2] * p.rect[3] * 4 <= 9e6 ? 2 : 1) : photographScale(p, parents, s, raw.height, tail);
+      }
+      return { ...layer, planes };
     }),
   }));
 
@@ -274,13 +387,20 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
     gain: Number.isFinite(a.gain) ? Math.max(0, Math.min(4, a.gain)) : 1,
   }));
   return {
-    doc: { width: raw.width, height: raw.height, fps: raw.fps, duration: clock, theme, scenes, audio, cues },
+    doc: { width: raw.width, height: raw.height, fps, duration: total, theme, scenes, audio, cues },
     findings,
   };
 }
 
-/** Index of the scene on screen at frame time `t`. */
-export function sceneAt(doc: VideoDoc, t: number): number {
-  for (let i = doc.scenes.length - 1; i >= 0; i--) if (t >= doc.scenes[i]!.start - 1e-6) return i;
+/** Index of the scene that frame number `frame` belongs to. */
+export function sceneOf(doc: VideoDoc, frame: number): number {
+  for (let i = doc.scenes.length - 1; i > 0; i--) if (frame >= doc.scenes[i]!.first) return i;
   return 0;
+}
+
+/** A small whole number from a name: the same scene gets the same grain and random numbers wherever it stands. */
+export function seedOf(name: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) h = Math.imul(h ^ name.charCodeAt(i), 0x01000193);
+  return (h ^ (h >>> 15)) >>> 0;
 }
