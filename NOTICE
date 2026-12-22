@@ -1,5 +1,5 @@
 KineLume
-Copyright 2026 KineLume authors
+Copyright 2026 ZorQelis AI
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 Third-party packages (installed by the package manager, under their own licences):
@@ -12,6 +12,9 @@ Third-party packages (installed by the package manager, under their own licences
   opentype.js                 MIT
   @fontsource-variable/inter, @fontsource-variable/space-grotesk,
   @fontsource/space-grotesk   OFL-1.1 (fonts)
+
+The built files in dist/ contain code of some of these packages and of those they depend on; dist/THIRD-PARTY.txt
+lists them with their licences.
 
 Optional, used by the examples and tests only:
 

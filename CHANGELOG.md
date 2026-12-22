@@ -2,7 +2,75 @@
 
 KineLume follows semantic versioning. Before 1.0, a minor version (0.x) may contain breaking changes; each is listed with how to migrate.
 
-## Unreleased
+## 0.4.0
+
+An audit of the whole engine and of Kiln: every defect below was reproduced on the earlier code first, fixed, and measured again.
+
+### Sharper and truer pictures
+
+- **Text at rest is what Chrome paints.** Settled text differed from Chrome's own rendering (35.6 dB, a slight softness); it is now identical to the pixel. Photographs are taken at whole-number scales and drawn with an area filter, so shrinking text stays crisp too; nested scaled text went from 31 to 48 dB, an 8× zoom from 33 to 36.8 dB.
+- **Clipping moves with its element.** `overflow: hidden` inside a moving element was cut where the element had been laid out; rounded corners were not cut at all. Against Chrome: 11 to 24 dB before, 59 to 67 dB now. Up to three nested boxes are kept.
+- **Footage shows the right frame.** `<Video>` was one frame late at most frame rates, and MP4 files with their index at the end (most phone and screen recordings) timed out on every frame. Every tested frame is now exact.
+- CSS-animated content that belongs to a layer itself (not to a `Motion`) was frozen; it moves now. An `HtmlClip` in a second scene could show the first one's picture.
+- A bevelled plate, gear or letter showed faint streaks across its flat face: normals now count a triangle for the whole flat face it belongs to.
+- **HTML on a 3D screen keeps its own colours.** The tone curve made pages on devices duller (white came out light grey). `material.screen` now works the curve backwards; worlds have `page(ctx, layer, width, height)` for the same, and `shown(ctx, color)` for a background or a brand colour that has to match.
+- `ctx.screen(layer)` gave worlds a picture that was upside down on ordinary geometry; it is the right way up.
+- **Pictures are always there.** Images brought in by CSS (`background`, masks) and by SVG were not waited for, so a large one could be missing from a photograph; and a page that needed a moment longer to get ready (large images, fonts) could keep a video from opening.
+
+### Faster
+
+Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in turn, a 52-second film as a draft:
+
+| | 0.3 (with live drawing) | 0.4 |
+|---|---|---|
+| Empty cache | 23.4 s | 12.5 s |
+| Nothing changed | 10.8 s | 1.5 s |
+| One scene edited | 15.3 s | 5.7 s |
+
+- **Nothing is made before it is needed.** Opening a video only lays it out. A still builds one scene; a render of an unchanged video builds none. Scenes are loaded one at a time and dropped when they are over, so memory depends on the largest scene, not on the length of the video.
+- **A scene's cache belongs to the scene.** Making an earlier scene longer used to re-render everything after it. Scenes longer than 15 s are kept in pieces, so a stopped render resumes.
+- The sound is mixed on a thread of its own while the pictures are drawn, and kept; so are the checks' verdicts, scene by scene, and the encoder's probe. Joining the finished file takes 0.13 s instead of 1.36 s.
+- **A quicker start.** KineLume's own page loads while the project is bundled; imports are checked after bundling instead of one by one; photographs are drawn at once and saved on other threads; the program itself starts in 0.15 s instead of 0.34 s. A 10-second clip takes 3.8 s from command to file instead of 4.5 s.
+- Rebuilding KineLume while it runs is safe: new files are moved in one by one instead of emptying `dist/` first.
+- Closing no longer hangs under load: each browser has its own profile folder and is asked to quit (the old way could retry for minutes on Windows).
+
+### Kiln
+
+- **`<Model src="models/x.ts" parts={...} />`** puts a model straight into a `Scene3D`: no world needed. `parts` moves, turns, scales, lights and hides its parts by name; `materials` replaces finishes by name, live screens included.
+- **`kinelume model models/x.ts`** shows a model from six sides, lists its parts and names its defects; `-o x.glb` exports it. Agents have `kinelume_model`. `check` reports `model-defect`.
+- **Outlines are cut properly.** A hole in one of two plates, a hole across an edge and overlapping holes gave broken meshes (up to 512 open edges), and overlapping plates were counted twice. Now they are real cuts and unions; also `intersect`, `offset`, `frame`, `slot`, `center`, `fit`.
+- **New ways to make shapes:** lettering from any font (`typeface`), SVG paths for logos (`outline.path`), `form.sweep` and `form.hull`, twisted and tapered plates, `sdf` shapes that melt into each other; and to change them: `bend`, `twist`, `taper`, `shell` (open on a side), `round`, `fillet`, `smooth`, `cut`, `simplify`, `slice`.
+- `repeat` stores and draws a part once for many places. Finishes take pictures (`maps`, with `uv`), wear, and two sides. `inspect(model)` gives the report in code.
+- `Text3D` takes a `font` file, `spacing` and a `bevel`. Letters a font does not have are an error instead of empty boxes.
+- **A bevel may be wider than a detail.** Fine teeth, thin strokes and thin walls broke the mesh open (432 open edges on a small knob); they are taken away at the edge now, and the solid stays closed.
+- `standardMaterial(finish)` returned one shared material, so changing it for one part changed every part of that finish. It returns a new one; parts still share by default.
+- `cells` takes one number, `form.polygon` takes flat points, and points that are not numbers, or a part without forms, are named instead of failing deep inside.
+
+### New
+
+- **`<Captions>`** from SubRip, WebVTT or a speech tool's JSON: by line, word by word, karaoke or build-up, across scenes, in lines of even length. Each is a photograph, so minutes of them cost next to nothing.
+- **Eight more transitions** (`slide blur whip dissolve glitch ripple blinds clock`), `direction` and `ease` for all, and **your own as GLSL** in the form published on gl-transitions.com.
+- **Twelve more easings** and `[x1, y1, x2, y2]` for any cubic-bezier.
+- **The preview is a real one**: plays in time with the sound, follows edits, shows errors and findings where they happen, with a timeline, cues and a props editor.
+- `--scale 2` renders a 1080p video in 4K, text and 3D drawn at that size. `sheet` labels its frames and takes `--from` and `--to`.
+- Broadcast frame rates (23.976, 29.97, 59.94 and so on) as exact fractions.
+- `<Video sound>`; `from`, `duration`, `loop`, `fadeIn` and `fadeOut` for every sound file.
+- Animations that cannot be evaluated (a value that is not a number, keys out of order, an unknown easing) are findings that name the element; they used to draw nonsense or stop the page.
+- Agents: `kinelume_sheet` and `kinelume_model`. Node: `viewModel`, `startPreview`, `Session.refresh()`, `sheet()`, `image()`.
+
+### Sound that keeps its shape
+
+- **The drop stays a drop.** Soundtracks were matched to -14 LUFS with FFmpeg's `loudnorm`, which turned quiet passages up and loud ones down whenever a peak came close to the limit. Now one steady gain is applied and only peaks are held (by 6 dB at most). A film with loud effects over quiet music ends a little under -14 LUFS.
+
+### Changed: how to migrate
+
+- **Every scene renders once more**, and film grain looks different in detail: it is now counted from the start of its scene.
+- **Problems inside a world are reported when its scene is first drawn** (by `check`, `still` or `render`), not by `Session.open`.
+- In the Node API, `session.liveMode` and `session.encoder` are known after `await session.resolveLive()` and `await session.resolveEncoder()`.
+- `outline.hole` and `outline.add` with crossing shapes, lettering and `sdf` need the geometry kernel: worlds and models have it; a Node script calls `await ready()` once (as for booleans before).
+- Music longer than the video now fades out at the end instead of being cut.
+
+## Also in 0.4.0: worlds, Kiln and live drawing
 
 ### 3D that looks like film
 
@@ -10,12 +78,11 @@ KineLume follows semantic versioning. Before 1.0, a minor version (0.x) may cont
 - **A real camera**: `samples` now cover the lens, the shutter, soft light and sub-pixel edges at once. Motion blur and depth of field average light before tone mapping, so a moving spark is a bright streak, and `--motion-blur` costs nothing extra once `samples` is higher.
 - **`look`** on `Scene3D`: tone mapping (`neutral`, `agx`, `aces`), exposure, glow, flares, streaks and contact shading.
 - `lighting="none"`, and `curve(...)` for smooth paths through points.
-- `examples/first-light`: a 48-second film made with all of this.
+- Two films made with all of this: `examples/showcase` and `examples/lighthouse`. The earlier examples are gone.
 
 ### Kiln, the modeler
 
 - **`kinelume/kiln`** models in TypeScript, built in the render page when a world loads: no other program, no export step, no model file. Outlines (circles, rounded rectangles, polygons, stars, involute gears that mesh, spoke windows) with holes and circular fillets become plates with rounded edges; profiles are turned; wires follow paths without twisting; terrain rises from a height function; surfaces are lofted, patched, roughened with noise and thickened; closed forms are joined, cut and intersected (manifold, loaded on demand). Parts carry finishes (metal, plastic, matte, enamel, glass, glow) and crease-aware, area-weighted normals; models name their parts for worlds to animate, become three.js objects, and write `.glb` files. Seeded noise and random numbers make every model the same on every machine.
-- First Light's projector and island are now Kiln models (`assets/machine.ts`, `assets/island.ts`) instead of Blender scripts and the `.glb` files they wrote: the projector, 209 000 triangles, builds in 0.3 s and the island with every house, tree and rock placed in 0.7 s (Node, Ryzen-class desktop). The island's noise differs from Blender's, so its coast and village are laid out a little differently.
 - `shape` (for `<Mesh>`) gains `shape.gear`, `shape.tube`, plates with `holes` and `bevel` in `shape.extrude`, and `smooth` profiles in `shape.revolve`, built by Kiln. Meshes for `<Mesh>` are shaded with Kiln's normals (area-weighted; edges over 35° stay crisp).
 
 ### Faster
@@ -23,7 +90,7 @@ KineLume follows semantic versioning. Before 1.0, a minor version (0.x) may cont
 - **Live content is drawn, not photographed.** Elements whose pixels change every frame (`Live`, `Gsap`, `HtmlClip`, `Video`) were photographed through Chrome's screenshot pipeline, 15 to 20 a second whatever the number of tabs. The compositor now holds a copy of the stage page in a drawable frame and draws each live element straight into its texture with Chrome's HTML-in-canvas, at the photograph's scale. The live benchmark scene (10 s, 1080p, a full-frame live layer) went from 27.0 s to 9.2 to 9.7 s from command to file, its frames from 14 to 73 to 90 a second. Against photographs over 300 frames: mean SSIM 0.998, lowest 0.997, PSNR 43.4 dB. Where Chrome lacks the API, or a live layout depends on the window size (`vw`, `vh`, media queries; checked when the video opens), KineLume photographs as before. `KINELUME_LIVE=screenshot` or `canvas` chooses.
 - **Exports through FFmpeg are about 13 times faster** (`--crf`, H.265, VP9, AV1, ProRes, transparent video). Every raw frame went to FFmpeg as an HTTP request, and Chrome's request interception (what keeps renders off the network) streamed each body through the debugging connection: 0.25 to 0.6 s for a 1080p frame. Frames now travel over a WebSocket to the session's own server, which interception does not touch and the content policy already keeps local; it takes only the session's token. Opaque 4:2:0 output (H.264, H.265, VP9, AV1) also gets I420 converted on the GPU, the conversion the browser's encoder already used, 3 MB a frame instead of 8. The next frame is drawn while the last one travels. A 4-second 1080p test clip: 75.8 s to 5.6 s of rendering. PSNR against the earlier RGBA path 44 dB (different chroma filter); the I420 path itself is repeatable bit for bit.
 - `--timings` lists the checks before a render as `before render`; they used to be counted as `encoder probe`.
-- `mirror(ctx, { scale: 0.5 })` draws a floor's reflection at half resolution. A blurred floor looks the same (First Light's title: 44 dB once the floor's grain is averaged out) and the title scene renders a fifth faster. First Light now renders in 16 minutes instead of 19 on an RTX 5060 Ti, measured before this change.
+- `mirror(ctx, { scale: 0.5 })` draws a floor's reflection at half resolution. A blurred floor looks the same (a mirrored title: 44 dB once the floor's grain is averaged out) and the title scene renders a fifth faster. First Light now renders in 16 minutes instead of 19 on an RTX 5060 Ti, measured before this change.
 
 ### Fixed
 
@@ -93,7 +160,7 @@ An engineering pass driven by the audit in `../kinelume-audit-and-roadmap.md`, w
 | `Session.encoder` is known after `await session.resolveEncoder()` (render calls it) instead of right after `open` | Call `resolveEncoder()` before reading it |
 | `--encoder webcodecs` on a browser that cannot encode H.264 fails when rendering, not when opening | Nothing |
 | Usage errors exit with code 2 (was 1) | Scripts that test for 1 should test for non-zero |
-| `kinelume init` creates the starter, not the showcase | The showcase is still in `examples/showcase` |
+| `kinelume init` creates the starter, not the showcase | Finished films are in `examples/` |
 | The `kinelume` package's `exports["."]` points to `dist/index.mjs` with types | Inside KineLume's own renders nothing changes: the bundler still uses the sources |
 
 ## 0.2.0

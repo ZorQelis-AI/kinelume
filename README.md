@@ -1,22 +1,63 @@
-# KineLume
+<p align="center"><img src="brand/images/hero.jpg" alt="KineLume: video, written as code" width="100%"></p>
 
-A code-to-video framework for people and AI agents. **React + TypeScript** says what exists and when, **HTML + CSS** says how it looks, the **GPU** moves it, and **GSAP, frame-driven React or plain HTML** takes over when motion has to change the pixels themselves. Built in: 3D modelling (Kiln: models written in TypeScript, from gears that mesh to whole islands), generated music and sound effects, and a checker that measures rendered frames and tells an agent what is wrong before it renders.
+KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music and sound effects are generated, captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
 
-Version 0.3. Apache 2.0, no telemetry. Not yet published to npm.
+It is made for people who write code and for AI agents that write it for them.
 
-## Requirements
+```tsx
+export default defineVideo({
+  render: () => (
+    <Scene id="morning" duration={3}>
+      <Layer className="sky">
+        <Motion id="title" enter="rise">Good morning.</Motion>
+      </Layer>
+      <Scene3D camera={camera.orbit({ radius: 5, height: 1 })} ground={0}>
+        <Model src="models/teapot.ts" />
+      </Scene3D>
+      <Sfx sound="shimmer" at="title.land" />
+    </Scene>
+  ),
+});
+```
 
-- Node.js 22 or newer
-- Chrome or Edge (the installed one is used; set `KINELUME_BROWSER` to choose)
-- FFmpeg on the PATH (a full build for H.265, VP9, AV1 and ProRes output)
-- A GPU with WebGL2, or `--gl software` to draw on the CPU (much slower)
+Version 0.4, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine. Not yet on npm.
 
-Developed and tested on Windows 11 with an NVIDIA GPU. Linux and macOS paths exist (browser discovery, a CI workflow) but have not been run; see "Platforms" below.
+## How it works
+
+<p align="center"><img src="brand/images/architecture.jpg" alt="Write, photograph, Kiln, compose, cache, deliver" width="100%"></p>
+
+Most code-to-video tools take a screenshot of the whole page for every frame. KineLume photographs each moving element **once**. From then on the GPU moves the photographs, draws the 3D, adds light and focus, converts the frame to video colour and encodes it. The browser is asked again only for elements whose pixels really change (typing, footage, GSAP, canvas), and those are drawn straight into the picture. Finished scenes are kept, so a change renders one scene.
+
+Contracts and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Reasons: [DESIGN.md](DESIGN.md).
+
+## Kiln
+
+<p align="center"><img src="brand/images/cover-lighthouse-wide.jpg" alt="A lighthouse at dusk: this lighthouse is a text file" width="100%"></p>
+
+This lighthouse is [one TypeScript file](examples/lighthouse/models/lighthouse.ts): 38 parts, 200,000 triangles, no 3D software. Kiln has outlines, lettering and SVG logos, plates with rounded edges, turned and swept forms, gears that mesh, terrain, soft shapes that melt together, true booleans, shells and fillets. It names what is wrong with a model before you film it.
+
+```ts
+const wall = form.lathe(profile, { closed: true }).subtract(door, ...windows);
+const railing = post.radial(24);
+const gull = sdf.blend(0.06, body, head, ...wings).mesh();
+
+export default defineModel(() => model({ wall: part(wall, white), railing: part(railing, iron), gull: part(gull, white) }));
+```
+
+```powershell
+node bin/kinelume.mjs model examples/lighthouse/models/lighthouse.ts
+```
 
 ## Start
 
+You need Node.js 22 or newer, Chrome or Edge, and FFmpeg on the PATH. A graphics card helps; `--gl software` works without one, much slower.
+
 ```powershell
 pnpm install
+```
+
+```powershell
+pnpm run build
 ```
 
 ```powershell
@@ -24,10 +65,23 @@ node bin/kinelume.mjs init my-video
 ```
 
 ```powershell
+node bin/kinelume.mjs preview my-video
+```
+
+```powershell
 node bin/kinelume.mjs render my-video
 ```
 
-`init` creates a project from the starter (three scenes, music, sound effects) with `tsconfig.json` so your editor has types, and `render` writes `my-video/out/video.mp4`. `examples/first-light` is a 48-second 3D film (every model written with Kiln, particles, light beams, an original score); `examples/film` is a 52-second launch film; `examples/showcase` shows every feature.
+`init` writes a starter with three scenes, music and sound effects, and a `tsconfig.json` so your editor knows the types. `preview` plays it with sound and follows your edits. `render` writes `my-video/out/video.mp4`.
+
+## Examples
+
+| | |
+|---|---|
+| [examples/showcase](examples/showcase) | 48 s. KineLume's architecture as an optical bench: the page comes apart into photographs, a kiln fires a teapot, a lens lines it all up |
+| [examples/lighthouse](examples/lighthouse) | 34 s. A lighthouse built one Kiln call per beat, then lit |
+
+Each renders in 16:9 and, with `--props '{"vertical":true}'`, in 9:16 from the same file.
 
 ## Commands
 
@@ -36,10 +90,11 @@ node bin/kinelume.mjs render my-video
 | `init <folder>` | Starts a project in an empty folder |
 | `check <video>` | Finds defects; `--json` for agents; exit code 1 on errors |
 | `still <video> --at <s or cue>` | One frame as a PNG |
-| `sheet <video>` | Contact sheet |
+| `sheet <video>` | Contact sheet, each frame labelled with its time; `--from` and `--to` for one movement |
+| `model <model.ts>` | A Kiln model from six sides, its parts and its defects; `-o x.glb` exports it |
 | `info <video>` | Size, scenes, cues, what needs the browser |
-| `render <video>` | Renders (formats below). `--draft`, `--motion-blur 4`, `--no-cache`, `--no-check`, `--force`, `--workers 2` |
-| `preview <video>` | Scrubbable preview in your browser (random local port) |
+| `render <video>` | Renders (formats below). `--draft`, `--motion-blur 4`, `--scale 2` (4K), `--no-cache`, `--no-check`, `--force`, `--workers 2` |
+| `preview <video>` | Plays the video with its sound in your browser and follows your edits; cues, findings and props beside it |
 | `clean <video>` | Deletes the project's cache |
 | `mcp` | A local MCP server for agents (below) |
 
@@ -83,32 +138,30 @@ node bin/kinelume.mjs render video.tsx --batch rows.json -o "out/{index}-{name}.
 
 ## For agents and programs
 
-- **The agent skill** in [skills/kinelume](skills/kinelume) teaches an agent the whole workflow (brief, storyboard, compose, check, look, render, verify, deliver), the API, art direction and every checker message; it ships a starter, four art directions, verified recipes and scripts (`doctor`, `verify`, `install`). Install it for Claude Code with `node skills/kinelume/scripts/install.mjs`. Tests tie its documents to the source, so it cannot drift silently.
-- **MCP**: `node bin/kinelume.mjs mcp` serves `kinelume_info`, `kinelume_check`, `kinelume_still` (returns the image), `kinelume_render` (every format and setting) and `kinelume_validate_props` over stdio. Register that command with any MCP client.
-- **Node**: `import { renderVideo, renderStill, checkVideo, validateProps, Session } from 'kinelume/node'`. Renders take an `AbortSignal` and report progress; `session.reload(props)` reuses one session for many props.
-
-## How it renders
-
-Screenshot-based renderers photograph the whole page for every frame. KineLume photographs each moving element **once**, then the GPU moves those photographs, draws backgrounds, particles and 3D, applies effects, converts the frame to video colour and encodes it. The browser is asked again only for elements whose pixels really change ("live" elements: GSAP, frame-driven React, footage, canvas, CSS animation). Architecture and contracts: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); reasons: [DESIGN.md](DESIGN.md).
+- **The agent skill** in [skills/kinelume](skills/kinelume) teaches an agent the whole workflow (brief, storyboard, compose, check, look, render, verify, deliver), the API, art direction and every checker message; it ships a starter, four art directions, verified recipes, a Kiln template in two shapes, and scripts (`doctor`, `verify`, `install`). Install it for Claude Code with `node skills/kinelume/scripts/install.mjs`. Tests tie its documents to the source, so it cannot drift silently.
+- **MCP**: `node bin/kinelume.mjs mcp` serves `kinelume_info`, `kinelume_check`, `kinelume_still` and `kinelume_sheet` (return the image), `kinelume_model`, `kinelume_render` (every format and setting) and `kinelume_validate_props` over stdio. Register that command with any MCP client.
+- **Node**: `import { renderVideo, renderStill, checkVideo, validateProps, viewModel, startPreview, Session } from 'kinelume/node'`. Renders take an `AbortSignal` and report progress; `session.reload(props)` reuses one session for many props.
 
 ## Measured
 
 All on one machine (RTX 5060 Ti, i5-14400F, Windows 11, Chrome 159, FFmpeg 2026-02), 10 s of 1080p at 30 fps, wall time from command to file. Other programs were running; swings of ±20% and more are normal here, so read these as indications, not a verdict.
 
-**Against other tools** (0.2 engine; the series in `bench/`, fastest of three runs; the rivals at their best-tuned setting):
+**Against other tools** (22 December 2026, version 0.4; the two scenes in `bench/`; four rounds, one tool at a time, in a rotating order; median, fastest in brackets; each rival at the better of two settings):
 
-| Scene | KineLume 0.2 | Remotion 4.0.550 | HyperFrames 0.10.46 |
+| Scene | KineLume 0.4 | Remotion 4.0.551 | HyperFrames 0.10.60 |
 |---|---|---|---|
-| Moving elements over steady content ("cards") | 4.9 s | 10.7 s | 17.8 s |
-| Content that changes every frame ("live") | 24.2 s | 10.3 s | 16.9 s |
+| Moving elements over steady content ("cards") | **3.8 s** (3.6) | 10.5 s (10.3) | 16.9 s (15.6) |
+| Content that changes every frame ("live") | **4.4 s** (4.4) | 10.7 s (10.0) | 16.3 s (15.5) |
+| Processor time, cards | 11 s | 24 s | 58 s |
+| Peak memory, cards | 2.1 GB | 2.7 GB | 4.4 GB |
 
-In 0.2 and 0.3 KineLume was **slower** on the second kind, where Chrome's screenshot pipeline (15 to 20 captures a second) was the limit. Since then live elements are drawn straight into the compositor's canvas (Chrome's HTML-in-canvas): the live scene takes 9.2 to 9.7 s from command to file on the same machine (27.0 s photographed, measured alongside). Remotion and HyperFrames were **not** re-measured with it, so the table above still shows the older KineLume. The benchmark scenes were written by KineLume's author and suit its design; a fair public benchmark does not exist yet.
+What this does not say: both scenes were written by KineLume's author and suit its design; the files are not of equal size (KineLume 9.6 MB, Remotion 2.6 MB, HyperFrames 5.4 MB: each at its own default quality); and it is one machine, with a graphics card. A fair public benchmark does not exist yet.
 
-**0.3 against 0.2** (`node bench/versus.mjs`, five interleaved runs, `--no-cache --no-check`): cards 4.4 s fastest, 7.4 s median (0.2: 5.0 s, 8.2 s); live 16.6 s, 28.6 s (0.2: 16.8 s, 27.4 s). The new colour conversion costs no measurable time; startup is shorter (the command line no longer compiles TypeScript at launch, and the encoder probe no longer blocks).
+**0.4 against 0.3** (the same machine, in turn; a 52-second film as a draft): empty cache 12.5 s instead of 23.4 s, nothing changed 1.5 s instead of 10.8 s, one scene edited 5.7 s instead of 15.3 s.
 
 ## Caching
 
-Photographs, scenes, meshes and generated music are stored under `.kinelume/` by a hash of everything that shapes them. Change one scene and only that scene renders again. A damaged cache file is rebuilt, never trusted; two renders of one project at once are safe; a failed or cancelled render never damages an earlier output.
+Photographs, scenes, meshes, the sound mix and the checks' verdicts are stored under `.kinelume/` by a hash of everything that shapes them. Change one scene and only that scene renders again, also when it gets longer. A damaged cache file is rebuilt, never trusted; two renders of one project at once are safe; a failed or cancelled render never damages an earlier output.
 
 ## Safety
 
@@ -124,7 +177,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-93 tests: unit tests; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; props, batch and the Node API; the MCP server; the installed package in npm's layout; end-to-end renders with real Chrome and FFmpeg; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+168 tests: unit tests; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 
@@ -132,13 +185,13 @@ pnpm test
 |---|---|
 | Windows 11, NVIDIA GPU | Developed and tested |
 | Windows, no GPU (`--gl software`) | Tested here by forcing SwiftShader: works, about 13 times slower |
-| Linux, macOS | Not run. Browser discovery covers the usual paths; `.github/workflows/ci.yml` is ready but has not run |
+| Linux, macOS | The whole test suite passes in CI (Ubuntu, macOS; WebGL on the CPU) as of 18 December 2026, before the 0.4 changes. Not tried on a graphics card there |
 
 ## Not in this version
 
-Distributed rendering, an embeddable player or editor, HDR, captions and speech, Remotion or HyperFrames project compatibility, deformers, custom shader packages, live (changing) content inside a 3D screen texture. 3D text uses one bundled Latin font. The music and effects have been checked by measurement, not by ear.
+Distributed rendering, an embeddable player, a visual editor, HDR, transcription and text-to-speech (captions come from a file), a library of ready-made blocks, Lottie as a component (use `HtmlClip`), Remotion or HyperFrames project compatibility, skeletons and rigging for Kiln models, live (changing) content inside a 3D screen texture. The music and effects have been checked by measurement, not by ear.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.3 and how to migrate.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.4 and how to migrate.
 
 ## Licences
 
