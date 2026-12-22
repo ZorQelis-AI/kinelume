@@ -212,7 +212,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-184 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+185 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 

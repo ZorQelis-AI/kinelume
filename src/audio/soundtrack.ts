@@ -14,7 +14,7 @@ import { soundArgs } from '../engine/output';
 import { inside } from '../engine/server';
 import { mediaFile } from '../shared/media';
 import type { VideoDoc } from '../shared/types';
-import type { SoundRoots } from './mix';
+import { loudness, type SoundRoots } from './mix';
 
 export interface Soundtrack {
   /** 48 kHz stereo, at streaming loudness. */
@@ -83,14 +83,25 @@ export async function soundtrack(doc: VideoDoc, roots: SoundRoots, cache: string
   }
 }
 
-/** The soundtrack compressed for a format, made once; it can run while the pictures are rendered. */
+/** No peak of a finished file may be louder, in dB: what sites compress once more would clip above it. */
+const HIGHEST = -1;
+
+/**
+ * The soundtrack compressed for a format, made once; it can run while the pictures are rendered. Compressing moves peaks,
+ * by 2 dB at times, so the result is measured, and made again that much quieter if one stands out.
+ */
 export async function compressed({ file }: Soundtrack, codec: 'aac' | 'opus'): Promise<string> {
   // Named by its settings too, so that a change of them is not hidden by an older file.
-  const out = `${file}.${createHash('sha256').update(soundArgs(codec).join(' ')).digest('hex').slice(0, 6)}.${codec === 'aac' ? 'm4a' : 'webm'}`;
+  const out = `${file}.${createHash('sha256').update([HIGHEST, ...soundArgs(codec)].join(' ')).digest('hex').slice(0, 6)}.${codec === 'aac' ? 'm4a' : 'webm'}`;
   if (existsSync(out)) return out;
   const partial = unfinished(out);
   try {
-    await run('ffmpeg', ['-v', 'error', '-y', '-i', file, ...soundArgs(codec), '-f', codec === 'aac' ? 'ipod' : 'webm', partial], { windowsHide: true, maxBuffer: 1 << 24 });
+    for (let quieter = 0, round = 0; round < 4; round++) {
+      await run('ffmpeg', ['-v', 'error', '-y', '-i', file, '-af', `volume=${(-quieter).toFixed(2)}dB`, ...soundArgs(codec), '-f', codec === 'aac' ? 'ipod' : 'webm', partial], { windowsHide: true, maxBuffer: 1 << 24 });
+      const over = (await loudness(partial)).peak - HIGHEST;
+      if (!(over > 0)) break;
+      quieter += over + 0.2;
+    }
     await publish(partial, out);
     return out;
   } catch (error) {

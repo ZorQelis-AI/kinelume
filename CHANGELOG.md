@@ -68,6 +68,7 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - **`kinelume/score`**: a score says who plays what and when, as plain data. 59 instruments worked out from how the real ones sound (plucked and bowed strings, piano, bars and bells, voices, brass, flutes, reeds, synthesisers, drums), recordings and sound effects as players, written lines (`'C4 E4:2 . [G4 B4]!'`) and rhythms (`'x..xo.X.'`), chords laid out by voice leading, sections with a tempo and metre of their own, echo, ducking, automation and one shared room. `times(score, track)` hands the picture the beats.
 - **`Music style`** had one chord sequence and one arrangement for every video. It now writes a piece: harmony, groove, melody and players follow a `seed`, which by default belongs to the theme. Five new styles: `minimal`, `acoustic`, `lofi`, `orchestral`, `electronic`.
 - **46 sound effects** instead of 12, among them places that last as long as a scene (`rain`, `sea`, `wind`, `fire`, `projector`, `night`). Every use is another take. `pitch`, `pan` and `volume` over time for every sound.
+- Compressing the sound could push single peaks over full scale (by 4 dB in one film). The compressed sound is measured now and stays below -1 dB; AAC has 256 kbit/s.
 - A new reverb, stable filters, and band-limited oscillators. Existing videos with generated sound will sound different.
 
 ### Files from anywhere

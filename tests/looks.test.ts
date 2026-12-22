@@ -146,3 +146,14 @@ test('loudness matching keeps the dynamics: one gain for quiet and loud alike, p
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('compressing the sound does not let a peak out over the mix', { timeout: 120_000 }, async () => {
+  const { compressed } = await import('../src/audio/soundtrack'), { loudness } = await import('../src/audio/mix');
+  // Edges are what an encoder cannot keep: at the ceiling of a mix, -2 dB, this one comes back 1.5 dB louder.
+  const file = join(folder, 'edges.wav');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', "aevalsrc=exprs='0.88*sgn(sin(2*PI*180*t))':s=48000:d=3", '-ac', '2', '-c:a', 'pcm_s16le', file]);
+  for (const codec of ['aac', 'opus'] as const) {
+    const { peak } = await loudness(await compressed({ file, peak: 0.88 }, codec));
+    assert.ok(peak <= -1 && peak > -4, `${codec}: ${peak} dB`);
+  }
+});

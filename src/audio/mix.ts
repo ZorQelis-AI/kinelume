@@ -141,7 +141,7 @@ const LOUDNESS = -14, CEILING = -2;
 /** Peaks are lowered by this much at most; a mix whose peaks stand out further stays quieter instead of being squashed. */
 const MOST_LIMITING = 6;
 
-async function loudness(file: string) {
+export async function loudness(file: string) {
   const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { maxBuffer: 1 << 26, windowsHide: true });
   const last = (pattern: RegExp) => { const all = [...stderr.matchAll(pattern)]; return all.length ? Number(all[all.length - 1]![1]!.replace('inf', 'Infinity')) : NaN; };
   const integrated = last(/\bI:\s+(-?[\d.]+|-inf)\s+LUFS/g), peak = last(/\bPeak:\s+(-?[\d.]+|-inf)\s+dBFS/g);
