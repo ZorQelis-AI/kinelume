@@ -6,7 +6,7 @@
 // Project code runs only inside the browser (the Chrome renderer sandbox), never in this Node process.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { runChecks } from './checks/checks';
+import { audioChecks, checksBeforeRender, runChecks } from './checks/checks';
 import { Session, SessionError, type RenderOptions, type RenderResult, type SessionOptions } from './engine/session';
 import type { Finding } from './shared/types';
 
@@ -34,11 +34,13 @@ export async function renderVideo(entry: string, out: string, options: RenderVid
   signal?.throwIfAborted();
   const video = await Session.open(entry, { ...session, transparent });
   try {
-    const findings = check ? await runChecks(video) : video.findings;
+    const findings = check ? await checksBeforeRender(video) : video.findings;
     const errors = findings.filter((f) => f.level === 'error');
     if (errors.length && !force) throw new SessionError(errors, 'Fix these errors, or pass force: true to render anyway.');
     const result = await video.render(out, { signal, onProgress, format, codec, transparent, crf, bitrate, encoder: session.encoder });
-    return { ...result, findings };
+    // By now the soundtrack is done, so what there is to say about it is known.
+    const sound = check ? (await audioChecks(video)).filter((f) => !findings.some((g) => g.code === f.code)) : [];
+    return { ...result, findings: [...findings, ...sound] };
   } finally {
     await video.close();
   }

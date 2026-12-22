@@ -1,4 +1,5 @@
 // Regression tests for the defects found in the audit. These need no browser.
+import type { RawDocument } from '../src/shared/types';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
@@ -6,10 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { defineTheme, themes } from '../src/authoring/theme';
-import { music, sfxStereo } from '../src/audio/synth';
 import { contained, inside, serve } from '../src/engine/server';
 import { parseCue, resolveDocument, ValidationError } from '../src/shared/timeline';
-import type { RawDocument, SfxName } from '../src/shared/types';
 
 const document = (patch: Partial<RawDocument> = {}, scene: Partial<RawDocument['scenes'][number]> = {}): RawDocument => ({
   width: 1920, height: 1080, fps: 30, theme: themes.aurora, findings: [], audio: [],
@@ -52,30 +51,6 @@ test('a partial theme keeps the defaults for everything left out', () => {
   const theme = defineTheme({ colors: { accent: '#ff0000' } });
   assert.equal(theme.colors.accent, '#ff0000');
   assert.ok(theme.colors.text && theme.colors.bg && theme.motion.duration > 0 && theme.sound.bpm > 0);
-});
-
-test('music of zero or negative length is empty, and the arranged track follows its energy curve', () => {
-  assert.equal(music('ambient', -2, themes.aurora.sound)[0].length, 0);
-  assert.equal(music('cinematic', 0, themes.aurora.sound)[0].length, 0);
-  const sound = { bpm: 120, root: 45, tone: 'soft' as const };
-  const [left] = music('cinematic', 24, sound, { arc: [[0, 0.15], [0.45, 0.15], [0.5, 1], [1, 1]] });
-  const rms = (from: number, to: number) => {
-    let sum = 0;
-    for (let i = Math.floor(from * left.length); i < to * left.length; i++) sum += left[i]! ** 2;
-    return Math.sqrt(sum / ((to - from) * left.length));
-  };
-  assert.ok(rms(0.75, 1) > rms(0, 0.4) * 1.6, 'the loud half should be clearly louder than the quiet half');
-  assert.ok(left.every((v) => Math.abs(v) <= 1), 'no sample may pass full scale');
-});
-
-test('every sound effect stays under full scale, so a gain of 1 is safe', () => {
-  const names: SfxName[] = ['whoosh', 'impact', 'click', 'pop', 'riser', 'shimmer', 'tick', 'sparkle', 'swell', 'glitch', 'boom', 'stinger'];
-  for (const name of names) {
-    const [l, r] = sfxStereo(name, 'soft');
-    let peak = 0;
-    for (let i = 0; i < l.length; i++) peak = Math.max(peak, Math.abs(l[i]!), Math.abs(r[i]!));
-    assert.ok(peak > 0.05 && peak <= 0.95, `${name} peak ${peak}`);
-  }
 });
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-audit-'));

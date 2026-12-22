@@ -2,7 +2,7 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 import type { Anim } from '../shared/anim';
 import type {
-  CameraSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, PartMotion, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3,
+  CameraSpec, EnvironmentSpec, LightingName, Look3D, MaterialSpec, ObjectSpec, PartMotion, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3,
 } from '../shared/types';
 import { useVideo } from './context';
 
@@ -113,17 +113,30 @@ function objectsOf(children: ReactNode): ObjectSpec[] {
 export const Group = descriptor<Placement & { children?: ReactNode }>((p) =>
   ({ type: 'group', children: objectsOf(p.children), ...place(p) }));
 
-export const Gltf = descriptor<Placement & { src: string; animation?: string }>((p) =>
-  ({ type: 'gltf', src: p.src, animation: p.animation, ...place(p) }));
+interface ImportedProps extends Placement {
+  src: string;
+  /** Plays one of its animations, by name; the default is the first. */
+  animation?: string;
+  /** Makes its longest side this long, whatever units it was made in, and stands it on its position. */
+  fit?: number;
+  /** With `fit`: which point of it is placed (default its foot). */
+  anchor?: 'floor' | 'center';
+  parts?: Record<string, PartMotion>;
+  materials?: Record<string, MaterialSpec>;
+}
+/** A model from another program: .glb, .gltf, .fbx, .obj, .stl, .ply or .usdz. `parts` and `materials` work as in `Model`. */
+export const Gltf = descriptor<ImportedProps>((p) =>
+  ({ type: 'gltf', src: p.src, animation: p.animation, fit: p.fit, anchor: p.anchor, parts: p.parts, materials: p.materials, ...place(p) }));
 
-const projectPath = (path: string) => path.replace(/\\/g, '/').replace(/^\.?\//, '');
+/** Tidied, not judged: a path that leads nowhere, or out of the project, is reported when the file is looked for. */
+const projectPath = (path: string) => path.replace(/\\/g, '/').replace(/^\/project\//, '').replace(/^(\.?\/)+/, '');
 
 /**
  * A model written with Kiln: `src` is a project file that default-exports `defineModel(...)`, `props` is plain JSON for
- * it. `parts` moves its named parts: `parts={{ wheel: { rotation: [0, 0, spin(40)] }, 'door/handle': { ... } }}`.
+ * it; a .glb or any other file `Gltf` reads works too. `parts` moves its named parts: `parts={{ wheel: { rotation: [0, 0, spin(40)] }, 'door/handle': { ... } }}`.
  */
-export const Model = descriptor<Placement & { src: string; props?: unknown; parts?: Record<string, PartMotion>; materials?: Record<string, MaterialSpec> }>((p) =>
-  ({ type: 'model', src: projectPath(p.src), props: p.props ?? {}, parts: p.parts ?? {}, materials: p.materials ?? {}, ...place(p) }));
+export const Model = descriptor<ImportedProps & { props?: unknown }>((p) =>
+  !/\.[cm]?[jt]sx?$/.test(p.src) ? Gltf.toObject(p) : ({ type: 'model', src: projectPath(p.src), props: p.props ?? {}, parts: p.parts ?? {}, materials: p.materials ?? {}, ...place(p) }));
 
 /** A 3D scene written in three.js: `src` is a project file that default-exports `defineWorld(...)`. `props` is plain JSON. */
 export const World = descriptor<Placement & { src: string; props?: unknown }>((p) =>
@@ -149,10 +162,12 @@ const instances = (p: Placement & {
 const TONEMAPS: readonly string[] = ['neutral', 'agx', 'aces'] satisfies ToneMapName[];
 const LOOK: Look3D = { tonemap: 'neutral', exposure: 0, glow: 0, flare: 0, streak: 0, ao: 0, aoRadius: 0.5 };
 
-export function Scene3D({ id = 'scene3d', camera: cam, lighting, ground, samples = 1, at = 0, look, children }: {
+export function Scene3D({ id = 'scene3d', camera: cam, lighting, environment, ground, samples = 1, at = 0, look, children }: {
   id?: string;
   camera?: CameraSpec;
   lighting?: LightingName;
+  /** Lights the scene by a panorama of the project (.hdr, .exr or a picture) in place of the built-in studio. */
+  environment?: string | EnvironmentSpec;
   /** Height of an invisible floor that receives shadows. */
   ground?: number;
   /** Samples per frame, for depth of field, soft shadows and smooth edges (1 to 64). */
@@ -172,6 +187,7 @@ export function Scene3D({ id = 'scene3d', camera: cam, lighting, ground, samples
     notes,
     camera: cam ?? camera.orbit(),
     lighting: lighting ?? theme.lighting,
+    environment: typeof environment === 'string' ? { src: environment } : environment ?? null,
     ground: ground ?? null,
     samples,
     at,

@@ -1,20 +1,21 @@
 // A lighthouse, from a text file: what Kiln, KineLume's modeler, does. 34 seconds, in both shapes from this one file:
-//   kinelume render examples/lighthouse --motion-blur 4
-//   kinelume render examples/lighthouse --motion-blur 4 --props '{"vertical":true}' -o examples/lighthouse/out/lighthouse-9x16.mp4
+//   kinelume render films/lighthouse --motion-blur 4
+//   kinelume render films/lighthouse --motion-blur 4 --props '{"vertical":true}' -o films/lighthouse/out/lighthouse-9x16.mp4
 // models/lighthouse.ts is the whole model; the code on screen is the call that makes each part, shortened to fit.
 import { Layer, Motion, Music, Scene, Scene3D, Sfx, World, defineVideo } from 'kinelume';
+import score from './score';
 import theme from './theme';
 import './style.css';
 
 /** One step of the building per bar: what it is, and the call that makes it. */
 const STEPS = [
-  { id: 'land', head: 'Raise the land.', code: 'form.grid(14, 12, { height })', sound: 'boom', gain: 0.42 },
-  { id: 'tower', head: 'Turn the tower.', code: 'form.lathe(profile)', sound: 'whoosh', gain: 0.5 },
-  { id: 'windows', head: 'Cut the windows.', code: 'wall.subtract(...holes)', sound: 'click', gain: 0.9 },
-  { id: 'railing', head: 'Repeat a railing.', code: 'post.radial(24)', sound: 'tick', gain: 0.6 },
-  { id: 'lens', head: 'Stack a lens.', code: 'form.lathe(prism)', sound: 'shimmer', gain: 0.5 },
-  { id: 'gulls', head: 'Blend a gull.', code: 'sdf.blend(0.06, ...bird)', sound: 'whoosh', gain: 0.4 },
-  { id: 'path', head: 'Lay a path.', code: 'repeat(stone, path)', sound: 'pop', gain: 0.6 },
+  { id: 'land', head: 'Raise the land.', code: 'form.grid(14, 12, { height })', sound: 'rumble', gain: 0.7 },
+  { id: 'tower', head: 'Turn the tower.', code: 'form.lathe(profile)', sound: 'ratchet', gain: 0.6 },
+  { id: 'windows', head: 'Cut the windows.', code: 'wall.subtract(...holes)', sound: 'knock', gain: 0.8 },
+  { id: 'railing', head: 'Repeat a railing.', code: 'post.radial(24)', sound: 'clank', gain: 0.22 },
+  { id: 'lens', head: 'Stack a lens.', code: 'form.lathe(prism)', sound: 'chime', gain: 0.6 },
+  { id: 'gulls', head: 'Blend a gull.', code: 'sdf.blend(0.06, ...bird)', sound: 'gull', gain: 0.75 },
+  { id: 'path', head: 'Lay a path.', code: 'repeat(stone, path)', sound: 'thud', gain: 0.55 },
 ] as const;
 
 /** Function names in the accent, the rest in cream. */
@@ -26,7 +27,7 @@ function Film({ vertical }: { vertical: boolean }) {
   );
   return (
     <>
-      <Music style="cinematic" gain={0.95} arc={[[0, 0.3], [0.11, 0.3], [0.125, 0.55], [0.3, 0.62], [0.5, 0.72], [0.53, 0.6], [0.64, 0.5], [0.7, 0.55], [0.71, 1], [0.82, 1], [0.84, 0.7], [1, 0.25]]} />
+      <Music score={score} gain={1} />
 
       <Scene id="hook" duration={4}>
         {sea(0)}
@@ -34,7 +35,8 @@ function Film({ vertical }: { vertical: boolean }) {
           <Motion id="hook-a" className="head" enter="rise" at={0.2}>This lighthouse</Motion>
           <Motion id="hook-b" className="head" enter="rise" at={0.45}>is a text file.</Motion>
         </Layer>
-        <Sfx sound="swell" at={2.5} gain={0.5} />
+        <Sfx sound="sea" at={0} duration={34} gain={0.4} fadeIn={0.8} fadeOut={2.4} volume={[[0, 1], [4, 0.6], [21, 0.5], [23, 1.1], [28, 0.45], [31, 0.8]]} />
+        <Sfx sound="gull" at={1.3} gain={0.5} pan={0.5} />
       </Scene>
 
       {STEPS.map(({ id, head, code, sound, gain }, i) => (
@@ -44,10 +46,10 @@ function Film({ vertical }: { vertical: boolean }) {
             <Motion id={`${id}-head`} className="head" enter="rise" at={0.05} duration={0.5}>{head}</Motion>
             <Motion id={`${id}-code`} className="code" enter="fade" at={0.12} duration={0.3}><Code text={code} /></Motion>
           </Layer>
-          {id === 'railing' ? Array.from({ length: 10 }, (_, k) => <Sfx key={k} sound={sound} at={0.15 + k * 0.125} gain={gain} />)
+          {id === 'railing' ? Array.from({ length: 10 }, (_, k) => <Sfx key={k} sound={sound} at={0.15 + k * 0.125} gain={gain} pitch={5 + (k % 5)} pan={k * 0.16 - 0.72} />)
             : id === 'windows' ? [0.4, 0.56, 0.72, 0.88, 1.04].map((at) => <Sfx key={at} sound={sound} at={at} gain={gain} />)
             : id === 'path' ? [0.3, 0.55, 0.8, 1.05].map((at) => <Sfx key={at} sound={sound} at={at} gain={gain} />)
-            : <Sfx sound={sound} at={0.1} gain={gain} />}
+            : <Sfx sound={sound} at={0.1} gain={gain} duration={id === 'land' ? 1.7 : undefined} />}
         </Scene>
       ))}
 
@@ -63,9 +65,9 @@ function Film({ vertical }: { vertical: boolean }) {
       <Scene id="light" duration={6}>
         {sea(22, 32)}
         <Layer className="copy"><Motion id="light-head" className="head" enter="rise" exit="fade" at={0.3} until={3.2}>Now light it.</Motion></Layer>
-        <Sfx sound="swell" at={0.5} gain={0.7} />
-        <Sfx sound="boom" at={2} gain={0.55} />
-        <Sfx sound="riser" at={4.4} gain={0.55} />
+        <Sfx sound="wind" at={0} duration={2.6} gain={0.3} />
+        <Sfx sound="switch" at={1.93} gain={0.9} pitch={-4} />
+        <Sfx sound="foghorn" at={2.9} gain={0.42} pan={-0.5} />
       </Scene>
 
       <Scene id="end" duration={6} effects={{ vignette: 0.04 }}>
@@ -75,8 +77,8 @@ function Film({ vertical }: { vertical: boolean }) {
           <Motion id="what" className="what" enter="rise" at={0.95}>3D models, written as code.<br />Built into KineLume.</Motion>
           <Motion id="by" className="by" enter="fade" at={1.6}>by ZorQelis AI</Motion>
         </Layer>
-        <Sfx sound="impact" at={0} gain={0.5} />
-        <Sfx sound="stinger" at={0.55} gain={0.7} />
+        <Sfx sound="thud" at={0} gain={0.5} />
+        <Sfx sound="gull" at={3.6} gain={0.4} pan={0.6} />
       </Scene>
     </>
   );

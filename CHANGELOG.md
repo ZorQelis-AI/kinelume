@@ -31,6 +31,9 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - **A scene's cache belongs to the scene.** Making an earlier scene longer used to re-render everything after it. Scenes longer than 15 s are kept in pieces, so a stopped render resumes.
 - The sound is mixed on a thread of its own while the pictures are drawn, and kept; so are the checks' verdicts, scene by scene, and the encoder's probe. Joining the finished file takes 0.13 s instead of 1.36 s.
 - **A quicker start.** KineLume's own page loads while the project is bundled; imports are checked after bundling instead of one by one; photographs are drawn at once and saved on other threads; the program itself starts in 0.15 s instead of 0.34 s. A 10-second clip takes 3.8 s from command to file instead of 4.5 s.
+- `ease` and `evaluate` are exported from `kinelume` too, for `Live` elements.
+- Rendering from `node --input-type=module -e ...` works: the sound mixer's thread took over flags it cannot have.
+- A closed browser's folder that Windows still holds is deleted as soon as it lets go, instead of being left for the next run.
 - Rebuilding KineLume while it runs is safe: new files are moved in one by one instead of emptying `dist/` first.
 - Closing no longer hangs under load: each browser has its own profile folder and is asked to quit (the old way could retry for minutes on Windows).
 
@@ -43,6 +46,8 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - `repeat` stores and draws a part once for many places. Finishes take pictures (`maps`, with `uv`), wear, and two sides. `inspect(model)` gives the report in code.
 - `Text3D` takes a `font` file, `spacing` and a `bevel`. Letters a font does not have are an error instead of empty boxes.
 - **A bevel may be wider than a detail.** Fine teeth, thin strokes and thin walls broke the mesh open (432 open edges on a small knob); they are taken away at the edge now, and the solid stays closed.
+- **Limbs without seams.** `sdf.limb`, `blend` and `union` jumped where parts met inside one another, which left rings on creatures as soon as they were blended or roughened.
+- `form.warp` also takes a returned point; a function that returned one used to change nothing, silently.
 - `standardMaterial(finish)` returned one shared material, so changing it for one part changed every part of that finish. It returns a new one; parts still share by default.
 - `cells` takes one number, `form.polygon` takes flat points, and points that are not numbers, or a part without forms, are named instead of failing deep inside.
 
@@ -57,6 +62,23 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - `<Video sound>`; `from`, `duration`, `loop`, `fadeIn` and `fadeOut` for every sound file.
 - Animations that cannot be evaluated (a value that is not a number, keys out of order, an unknown easing) are findings that name the element; they used to draw nonsense or stop the page.
 - Agents: `kinelume_sheet` and `kinelume_model`. Node: `viewModel`, `startPreview`, `Session.refresh()`, `sheet()`, `image()`.
+
+### Music written as code, and no two films alike
+
+- **`kinelume/score`**: a score says who plays what and when, as plain data. 59 instruments worked out from how the real ones sound (plucked and bowed strings, piano, bars and bells, voices, brass, flutes, reeds, synthesisers, drums), recordings and sound effects as players, written lines (`'C4 E4:2 . [G4 B4]!'`) and rhythms (`'x..xo.X.'`), chords laid out by voice leading, sections with a tempo and metre of their own, echo, ducking, automation and one shared room. `times(score, track)` hands the picture the beats.
+- **`Music style`** had one chord sequence and one arrangement for every video. It now writes a piece: harmony, groove, melody and players follow a `seed`, which by default belongs to the theme. Five new styles: `minimal`, `acoustic`, `lofi`, `orchestral`, `electronic`.
+- **46 sound effects** instead of 12, among them places that last as long as a scene (`rain`, `sea`, `wind`, `fire`, `projector`, `night`). Every use is another take. `pitch`, `pan` and `volume` over time for every sound.
+- Compressing the sound could push single peaks over full scale (by 4 dB in one film). The compressed sound is measured now and stays below -1 dB; AAC has 256 kbit/s.
+- A new reverb, stable filters, and band-limited oscillators. Existing videos with generated sound will sound different.
+
+### Files from anywhere
+
+- **`kinelume add`** brings sounds, footage, pictures, 3D models with their textures, fonts, looks and captions into a project, and says what each is and how to use it: also the tempo and first beat of a song.
+- **`Video`** plays whatever FFmpeg reads. ProRes, HEVC, camera files, AVI, MKV, GIF and numbered pictures are converted once, transparency included; HDR is brought to normal colours. `chromaKey` takes out a green screen, whose colour it finds by itself.
+- **`Gltf`** and `Model` read FBX, OBJ, STL, PLY and USDZ as well, and glTF packed with Draco, meshopt or KTX2; `fit` sizes a model whatever its units, and `parts` and `materials` work on imported models too. PLY faces may have any number of corners.
+- **`environment`** lights a scene by an HDR, EXR or ordinary panorama. **`effects.lut`** grades it with a `.cube` file. **`Lottie`** plays After Effects animations.
+- Every `src` takes a path, `asset(...)` or an import. A file outside the project or on the internet is refused with what to do about it.
+- Chrome that ends while it starts, as happens on a busy machine, is started again.
 
 ### Sound that keeps its shape
 
@@ -78,7 +100,7 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 - **A real camera**: `samples` now cover the lens, the shutter, soft light and sub-pixel edges at once. Motion blur and depth of field average light before tone mapping, so a moving spark is a bright streak, and `--motion-blur` costs nothing extra once `samples` is higher.
 - **`look`** on `Scene3D`: tone mapping (`neutral`, `agx`, `aces`), exposure, glow, flares, streaks and contact shading.
 - `lighting="none"`, and `curve(...)` for smooth paths through points.
-- Two films made with all of this: `examples/showcase` and `examples/lighthouse`. The earlier examples are gone.
+- Eight films made with all of this: four examples (`examples/`: showcase, and First Light, Descent and Astra made anew) and four for social media (`films/`).
 
 ### Kiln, the modeler
 

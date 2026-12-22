@@ -10,7 +10,8 @@
     "skipLibCheck": true,
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": ["node"],
-    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"], "kinelume/kiln": ["./src/kiln/index.ts"] }
+    "resolveJsonModule": true,
+    "paths": { "kinelume": ["./src/index.ts"], "kinelume/world": ["./src/world/index.ts"], "kinelume/kiln": ["./src/kiln/index.ts"], "kinelume/score": ["./src/score/index.ts"] }
   },
-  "include": ["src", "examples", "tests"]
+  "include": ["src", "examples", "films", "brand", "tests"]
 }

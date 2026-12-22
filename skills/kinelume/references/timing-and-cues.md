@@ -85,4 +85,4 @@ Place sound on cues, not on numbers:
 - Entrances of a group: `Sfx sound="click"` (or `pop`) at `"<id>.enter+0.15"` for each item.
 - Typing: a `tick` every 3 characters (see templates/recipes).
 - Scene starts: a `whoosh` at `"<scene>.start"` for a wipe or push.
-- Music: one `Music` outside any scene with an `arc` that follows the story (sound.md).
+- Music: one `Music` outside any scene with a `score` written along the storyboard (sound.md section 2). `m.at(seconds)` puts a note on something seen; `times(score, 'kick')` gives the picture the beats of a player.

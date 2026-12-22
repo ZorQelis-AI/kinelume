@@ -1,13 +1,13 @@
 // KineLume 3D renderer: physically based, rendered on the same GPU context as the 2D compositor.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { gltfLoader, importModel, panorama } from './models';
+import { mediaUrl } from '../shared/media';
 import { normals } from '../kiln/mesh';
 import type { ModelContext, ModelFactory, Modelled } from '../kiln/model';
 import { defineTheme } from '../authoring/theme';
 import { evaluate, type Anim } from '../shared/anim';
-import type { MaterialSpec, ModelReport, ObjectSpec, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3 } from '../shared/types';
+import type { EnvironmentSpec, MaterialSpec, ModelReport, ObjectSpec, PartMotion, Scene3DSpec, ShapeSpec, Theme, ToneMapName, Vec3 } from '../shared/types';
 import type { Sample, View, World, WorldContext, WorldFactory } from '../world';
 import { pageMaterial } from '../world/kit';
 import type { DevelopSettings, Optics } from './optics';
@@ -147,9 +147,26 @@ function lights(scene: THREE.Scene, spec: Scene3DSpec, context: Scene3DContext) 
   }
 }
 
+/** Lights a scene by a panorama, and shows it behind the scene when asked. */
+async function surround(scene: THREE.Scene, { src, intensity = 1, rotate = 0, show }: EnvironmentSpec, context: Scene3DContext, cleanup: (() => void)[]) {
+  const picture = await panorama(projectUrl(src), src), maker = new THREE.PMREMGenerator(context.renderer), map = maker.fromEquirectangular(picture).texture;
+  maker.dispose();
+  scene.environment = map;
+  scene.environmentIntensity = intensity;
+  scene.environmentRotation.set(0, rotate * RAD, 0);
+  if (show !== undefined && show !== false) {
+    const soft = show === true ? 0 : show;
+    scene.background = soft ? map : picture;
+    scene.backgroundBlurriness = soft;
+    scene.backgroundIntensity = intensity;
+    scene.backgroundRotation.set(0, rotate * RAD, 0);
+  } else picture.dispose();
+  cleanup.push(() => { map.dispose(); picture.dispose(); });
+}
+
 type Updater = (t: number, sample: Sample) => void;
 
-const projectUrl = (path: string) => `/project/${path.replace(/^\/?project\//, '').replace(/^\.?\//, '')}`;
+const projectUrl = (path: string) => mediaUrl(path);
 
 /** Bundled world and model files, by path; each was loaded as a script before the scene is built (see engine/session.ts). */
 const worldFiles = () => ((window as any).__klWorlds ?? {}) as Record<string, { default?: unknown }>;
@@ -214,6 +231,11 @@ async function buildModel(spec: Extract<ObjectSpec, { type: 'model' }>, root: TH
   const object = kiln.asModel(made).toObject();
   stage.models.push({ src: spec.src, inspect: () => kiln.inspect(made) });
   root.add(object);
+  return articulated(object, spec, context);
+}
+
+/** Moves the parts of a model by their names, and replaces its materials. */
+function articulated(object: THREE.Object3D, spec: { src: string; parts: Record<string, PartMotion>; materials: Record<string, MaterialSpec> }, context: Scene3DContext): Updater {
   const lamps: { material: THREE.MeshStandardMaterial; intensity: Anim | undefined; otherwise: number }[] = [];
 
   for (const [name, look] of Object.entries(spec.materials)) {
@@ -221,7 +243,9 @@ async function buildModel(spec: Extract<ObjectSpec, { type: 'model' }>, root: TH
     const replacement = Object.assign(materialFor(look, context), { name });
     object.traverse((child) => {
       const mesh = child as THREE.Mesh;
-      if (!mesh.isMesh || (mesh.material as THREE.Material).name !== name) return;
+      if (!mesh.isMesh) return;
+      if (Array.isArray(mesh.material)) { if (mesh.material.some((m) => m.name === name)) { mesh.material = mesh.material.map((m) => (m.name === name ? replacement : m)); found = true; } return; }
+      if (mesh.material.name !== name) return;
       if (look.type === 'screen' && !mesh.geometry.getAttribute('uv')) {
         throw new Error(`"${name}" of ${spec.src} cannot show a screen: its part has no texture coordinates. Add { uv: 'plane' } to it.`);
       }
@@ -286,17 +310,17 @@ async function buildWorld(spec: Extract<ObjectSpec, { type: 'world' }>, root: TH
   const world = await factory({
     scene: stage.scene, root, renderer, theme: context.theme, tonemap: context.tonemap, width: context.width, height: context.height,
     uniforms: stage.uniforms,
-    gltf: (path) => new GLTFLoader().loadAsync(url(path)),
+    gltf: (path) => gltfLoader(renderer).loadAsync(url(path)),
+    model: (path) => importModel(url(path), path, renderer),
     texture, json,
     screen: context.screen,
     async environment(source, { intensity = 1, blur = 0 } = {}) {
       const maker = new THREE.PMREMGenerator(renderer);
       let map: THREE.Texture;
       if (typeof source === 'string') {
-        const panorama = await new HDRLoader().loadAsync(url(source));
-        panorama.mapping = THREE.EquirectangularReflectionMapping;
-        map = maker.fromEquirectangular(panorama).texture;
-        panorama.dispose();
+        const picture = await panorama(url(source), source);
+        map = maker.fromEquirectangular(picture).texture;
+        picture.dispose();
       } else map = maker.fromScene(source, blur, 0.1, 1000).texture;
       maker.dispose();
       stage.cleanup.push(() => map.dispose());
@@ -332,16 +356,21 @@ async function build(object: ObjectSpec, scene: THREE.Object3D, context: Scene3D
     const world = await buildWorld(object, root, stage, context);
     extra = (t, sample) => world.update?.(t, sample);
   } else if (object.type === 'gltf') {
-    const gltf = await new GLTFLoader().loadAsync(`/project/${object.src.replace(/^\.?\//, '')}`);
-    node = new THREE.Group().add(gltf.scene);
-    gltf.scene.traverse((child) => { child.castShadow = true; child.receiveShadow = true; });
-    const clip = object.animation ? THREE.AnimationClip.findByName(gltf.animations, object.animation) : gltf.animations[0];
-    if (object.animation && !clip) throw new Error(`${object.src} has no animation "${object.animation}"`);
-    if (clip) {
-      const mixer = new THREE.AnimationMixer(gltf.scene);
-      mixer.clipAction(clip).play();
-      extra = (t) => mixer.setTime(t);
+    const made = await importModel(projectUrl(object.src), object.src, context.renderer), holder = new THREE.Group().add(made.scene);
+    node = new THREE.Group().add(holder);
+    const clip = object.animation ? THREE.AnimationClip.findByName(made.animations, object.animation) : made.animations[0];
+    if (object.animation && !clip) throw new Error(`${object.src} has no animation "${object.animation}". It has ${made.animations.map((a) => `"${a.name}"`).join(', ') || 'none'}.`);
+    const mixer = clip ? new THREE.AnimationMixer(made.scene) : null;
+    if (mixer) { mixer.clipAction(clip!).play(); mixer.setTime(0); }
+    if (object.fit) {
+      made.scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(made.scene, true), size = box.getSize(new THREE.Vector3()), middle = box.getCenter(new THREE.Vector3()), k = object.fit / Math.max(size.x, size.y, size.z, 1e-9);
+      if (box.isEmpty()) throw new Error(`${object.src} has nothing to see in it.`);
+      holder.scale.setScalar(k);
+      holder.position.set(-middle.x * k, -(object.anchor === 'center' ? middle.y : box.min.y) * k, -middle.z * k);
     }
+    const move = object.parts || object.materials ? articulated(made.scene, { src: object.src, parts: object.parts ?? {}, materials: object.materials ?? {} }, context) : null;
+    extra = (t, sample) => { mixer?.setTime(t); move?.(t, sample); };
   } else {
     const geometry = await geometryFor(object.geo, object.mesh);
     const material = materialFor(object.material, context);
@@ -436,6 +465,7 @@ export async function createScene3D(spec: Scene3DSpec, shared: Omit<Scene3DConte
     },
   };
   lights(scene, spec, context);
+  if (spec.environment) await surround(scene, spec.environment, context, stage.cleanup);
   if (spec.ground !== null) {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.45 }));
     ground.rotation.x = -Math.PI / 2;

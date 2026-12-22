@@ -312,7 +312,8 @@ void main() {
 
 export const postFragment = /* glsl */ `
 uniform sampler2D uMap, uBloom1, uBloom2, uBloom3;
-uniform float uBloom, uGrain, uVignette, uAberration, uExposure, uContrast, uSaturation, uTemperature, uSeed, uAspect, uTransparent;
+uniform float uBloom, uGrain, uVignette, uAberration, uExposure, uContrast, uSaturation, uTemperature, uSeed, uAspect, uTransparent, uLutAmount, uLutSize;
+uniform highp sampler3D uLut;
 varying vec2 vUv;
 // Even noise for whole pixel coordinates (Dave Hoskins); simpler hashes leave a visible weave on flat areas.
 float film(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -332,6 +333,7 @@ void main() {
   c = (c - 0.5) * (1.0 + uContrast) + 0.5;
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + uSaturation);
   c *= vec3(1.0 + 0.08 * uTemperature, 1.0, 1.0 - 0.08 * uTemperature);
+  if (uLutAmount > 0.0) c = mix(c, texture(uLut, clamp(c, 0.0, 1.0) * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize).rgb, uLutAmount);
   c *= 1.0 - uVignette * smoothstep(0.35, 0.95, length(d * vec2(uAspect, 1.0)) / length(vec2(uAspect, 1.0)) * 2.0);
   c += (film(gl_FragCoord.xy + uSeed * 61.0) + film(gl_FragCoord.xy + uSeed * 61.0 + 311.0) - 1.0) * 0.75 * uGrain;
   c += (film(gl_FragCoord.xy + 17.0) - 0.5) / 255.0;

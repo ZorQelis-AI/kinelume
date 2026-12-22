@@ -341,3 +341,22 @@ test('parts with one finish share a material, but a material asked for is the ca
   assert.equal(a!.material, b!.material);
   assert.notEqual(standardMaterial(look), standardMaterial(look), 'changing one must not change the other');
 });
+
+test('soft shapes have no jumps where the parts of a limb meet, so blends and ripples leave no seams', () => {
+  const limb = sdf.limb([[-0.49, 0.8, 0], [-0.18, 0.815, 0], [0.18, 0.755, 0], [0.36, 0.78, 0]], [0.135, 0.13, 0.19, 0.175]);
+  const creature = sdf.blend(0.055, limb, sdf.limb([[0.34, 0.74, 0.09], [0.23, 0.5, 0.105], [0.32, 0.24, 0.105]], [0.098, 0.058, 0.035]));
+  for (const [name, field] of Object.entries({ limb, creature })) for (const [a, b] of [[[-0.6, 0.93, 0], [0.5, 0.93, 0]], [[-0.6, 0.8, 0.13], [0.5, 0.8, 0.13]], [[0.23, 0.6, 0.16], [0.28, 0.3, 0.16]]] as const) {
+    const n = 20000, step = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / n;
+    let last = field.at(...(a as unknown as [number, number, number])), worst = 0;
+    for (let i = 1; i <= n; i++) { const v = field.at(a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n, a[2] + ((b[2] - a[2]) * i) / n); worst = Math.max(worst, Math.abs(v - last) / step); last = v; }
+    assert.ok(worst < 1.6, `${name}: a distance cannot change faster than the way (${worst.toFixed(1)})`);
+  }
+  const rough = inspect(model({ m: part(creature.ripple(0.012, (x, y, z) => 0.012 * Math.sin(x * 60) * Math.sin(y * 60 + z * 60)).mesh({ detail: 120 }), finish.matte('#888')) })).parts[0]!;
+  assert.ok(rough.closed && !rough.tangledEdges && !rough.openEdges, JSON.stringify(rough));
+});
+
+test('warp moves points in place or to a returned point', () => {
+  const a = form.box(1, 1, 1).warp((p) => { p.y *= 2; }), b = form.box(1, 1, 1).warp(({ x, y, z }) => [x, y * 2, z]);
+  assert.deepEqual(a.bounds, b.bounds);
+  assert.ok(Math.abs(b.bounds.max[1] - 1) < 1e-6);
+});

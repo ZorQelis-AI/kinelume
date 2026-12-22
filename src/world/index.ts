@@ -70,13 +70,15 @@ export interface WorldContext {
   };
   /** Loads a .glb or .gltf from the project. */
   gltf(path: string): Promise<GLTF>;
+  /** Loads a model of any kind `Gltf` takes (.glb, .fbx, .obj, .stl, .ply, .usdz), with its animations. */
+  model(path: string): Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>;
   /** Loads an image from the project. `srgb` for colour (default), not for roughness or normal maps. */
   texture(path: string, options?: { srgb?: boolean; repeat?: number }): Promise<THREE.Texture>;
   /** Loads JSON from the project. */
   json<T = unknown>(path: string): Promise<T>;
   /** A `<Layer texture>` of the same scene, as a texture. */
   screen(layer: string): THREE.Texture;
-  /** Lights the scene by a small scene of bright shapes, or by a panorama (.hdr) from the project. */
+  /** Lights the scene by a small scene of bright shapes, or by a panorama (.hdr, .exr or a picture) from the project. */
   environment(source: THREE.Scene | string, options?: { intensity?: number; blur?: number }): Promise<THREE.Texture>;
   /** Numbers from 0 to 1 that are the same in every render. */
   random(seed: number): () => number;

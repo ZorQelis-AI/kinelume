@@ -34,7 +34,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run build
-      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts
+      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts tests/sound.test.ts
 
   # The whole suite, rendering with real Chrome and FFmpeg. Runners have no usable GPU, so WebGL runs on SwiftShader.
   render:

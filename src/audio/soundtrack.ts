@@ -12,7 +12,9 @@ import { Worker } from 'node:worker_threads';
 import { atomicWrite, publish } from '../engine/fsutil';
 import { soundArgs } from '../engine/output';
 import { inside } from '../engine/server';
+import { mediaFile } from '../shared/media';
 import type { VideoDoc } from '../shared/types';
+import { loudness, type SoundRoots } from './mix';
 
 export interface Soundtrack {
   /** 48 kHz stereo, at streaming loudness. */
@@ -26,27 +28,30 @@ let serial = 0;
 /** A name for a file that is still being written, unique to this process and call. */
 const unfinished = (file: string) => `${file}.${process.pid}-${++serial}.tmp`;
 
-export interface MixRequest { doc: VideoDoc; project: string; out: string; cache: string }
+export interface MixRequest { doc: VideoDoc; roots: SoundRoots; out: string; cache: string }
 export interface MixReply { peak?: number; note?: string; error?: string }
 
 /** Everything that shapes the sound, so that an unchanged soundtrack is not mixed again. */
-function key(doc: VideoDoc, project: string) {
-  const files = [...new Set(doc.audio.flatMap((a) => (a.src ? [a.src] : [])))].sort().map((src) => {
-    const file = inside(project, src.replace(/^\.?[\\/]/, ''));
+function key(doc: VideoDoc, roots: SoundRoots) {
+  const files = [...new Set(doc.audio.flatMap((a) => [...(a.src ? [a.src] : []), ...(a.score?.tracks.flatMap((t) => (t.sample ? [t.sample.src] : [])) ?? [])]))].sort().map((src) => {
+    let file: string | null = null;
+    try { const { root, path } = mediaFile(src); file = roots[root] ? inside(roots[root], path) : null; } catch { /* the mixer says what is wrong with it */ }
     if (!file || !existsSync(file)) return src;
     const { size, mtimeMs } = statSync(file);
     return `${src}:${size > 64e6 ? `${size}@${mtimeMs}` : createHash('sha256').update(readFileSync(file)).digest('hex')}`;
   });
   const cues = Object.fromEntries(doc.audio.flatMap((a) => (typeof a.at === 'string' ? [[a.at, Object.entries(doc.cues).filter(([name]) => String(a.at).trim().startsWith(name))]] : [])));
   const scenes = doc.scenes.map(({ id, start, duration }) => [id, start, duration]);
-  return createHash('sha256').update(JSON.stringify(['mix4', doc.audio, cues, scenes, doc.duration, doc.theme.sound, files])).digest('hex').slice(0, 24);
+  return createHash('sha256').update(JSON.stringify(['mix5', doc.audio, cues, scenes, doc.duration, [doc.theme.name, doc.theme.colors, doc.theme.sound], files])).digest('hex').slice(0, 24);
 }
 
 /** Runs the mixer (mixer.ts) in a worker thread; from the sources it needs the TypeScript loader. */
 function mixInWorker(request: MixRequest): Promise<MixReply> {
   const source = import.meta.url.endsWith('.ts');
   const worker = new Worker(new URL(source ? './mixer.ts' : './mixer.mjs', import.meta.url), {
-    workerData: request, ...(source ? { execArgv: ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href] } : {}),
+    workerData: request,
+    // Its own flags, not the program's: `node --input-type=module -e ...` would be refused by a worker that has a file.
+    execArgv: source ? ['--import', pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href] : [],
   });
   return new Promise((done, fail) => {
     worker.once('message', done);
@@ -55,8 +60,8 @@ function mixInWorker(request: MixRequest): Promise<MixReply> {
   });
 }
 
-export async function soundtrack(doc: VideoDoc, project: string, cache: string, useCache: boolean, log: (message: string) => void): Promise<Soundtrack> {
-  const file = join(cache, `mix-${key(doc, project)}.wav`);
+export async function soundtrack(doc: VideoDoc, roots: SoundRoots, cache: string, useCache: boolean, log: (message: string) => void): Promise<Soundtrack> {
+  const file = join(cache, `mix-${key(doc, roots)}.wav`);
   if (useCache) {
     try {
       const { peak, bytes } = JSON.parse(await readFile(`${file}.json`, 'utf8')) as { peak: number; bytes: number };
@@ -66,7 +71,7 @@ export async function soundtrack(doc: VideoDoc, project: string, cache: string, 
   await mkdir(cache, { recursive: true });
   const partial = unfinished(file);
   try {
-    const reply = await mixInWorker({ doc, project, out: partial, cache });
+    const reply = await mixInWorker({ doc, roots, out: partial, cache });
     if (reply.error !== undefined) throw new Error(reply.error);
     if (reply.note) log(reply.note);
     const bytes = statSync(partial).size;
@@ -78,13 +83,25 @@ export async function soundtrack(doc: VideoDoc, project: string, cache: string, 
   }
 }
 
-/** The soundtrack compressed for a format, made once; it can run while the pictures are rendered. */
+/** No peak of a finished file may be louder, in dB: what sites compress once more would clip above it. */
+const HIGHEST = -1;
+
+/**
+ * The soundtrack compressed for a format, made once; it can run while the pictures are rendered. Compressing moves peaks,
+ * by 2 dB at times, so the result is measured, and made again that much quieter if one stands out.
+ */
 export async function compressed({ file }: Soundtrack, codec: 'aac' | 'opus'): Promise<string> {
-  const out = `${file}.${codec === 'aac' ? 'm4a' : 'webm'}`;
+  // Named by its settings too, so that a change of them is not hidden by an older file.
+  const out = `${file}.${createHash('sha256').update([HIGHEST, ...soundArgs(codec)].join(' ')).digest('hex').slice(0, 6)}.${codec === 'aac' ? 'm4a' : 'webm'}`;
   if (existsSync(out)) return out;
   const partial = unfinished(out);
   try {
-    await run('ffmpeg', ['-v', 'error', '-y', '-i', file, ...soundArgs(codec), '-f', codec === 'aac' ? 'ipod' : 'webm', partial], { windowsHide: true, maxBuffer: 1 << 24 });
+    for (let quieter = 0, round = 0; round < 4; round++) {
+      await run('ffmpeg', ['-v', 'error', '-y', '-i', file, '-af', `volume=${(-quieter).toFixed(2)}dB`, ...soundArgs(codec), '-f', codec === 'aac' ? 'ipod' : 'webm', partial], { windowsHide: true, maxBuffer: 1 << 24 });
+      const over = (await loudness(partial)).peak - HIGHEST;
+      if (!(over > 0)) break;
+      quieter += over + 0.2;
+    }
     await publish(partial, out);
     return out;
   } catch (error) {

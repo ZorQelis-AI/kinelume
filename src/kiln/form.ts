@@ -124,11 +124,11 @@ export class Form {
    * Moves every point: `change(p, i)` may modify `p` (a vector in model space). Vertices at the same place are one
    * point, moved once, so random changes cannot open seams.
    */
-  warp(change: (p: THREE.Vector3, index: number) => void) {
+  warp(change: (p: THREE.Vector3, index: number) => unknown) {
     const g = weld(this.geometry);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const p = new THREE.Vector3();
-    for (let i = 0; i < pos.count; i++) { p.fromBufferAttribute(pos, i); change(p, i); pos.setXYZ(i, p.x, p.y, p.z); }
+    for (let i = 0; i < pos.count; i++) { p.fromBufferAttribute(pos, i); const to = change(p, i); if (Array.isArray(to)) p.set(...(to as Vec3)); pos.setXYZ(i, p.x, p.y, p.z); }
     return new Form(g);
   }
   /** Splits edges longer than `length`, without changing the shape: bends and noise need points to move. */

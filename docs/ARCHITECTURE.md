@@ -58,7 +58,7 @@ join (bytes or concat list) ─▶ + soundtrack (mixed on a thread meanwhile, ca
 | `kiln/*` | browser (in worlds) and Node | `kinelume/kiln`: the modeler. `outline.ts`, `path.ts`, `text.ts` (2D), `form.ts` (3D), `sdf.ts` (soft shapes), `model.ts` (finishes, parts, models), `inspect.ts`, `glb.ts`; `kernel.ts` holds the geometry kernel and `mesh.ts` what needs none, also used by the compositor | three.js, manifold-3d (loaded by `ready()`), opentype.js (loaded by `typeface()`) |
 | `compositor/*` | browser (GPU) | `main.ts` draws frames from scenes it loads and drops; `planes.ts` textures and clipping, `live.ts` elements drawn in the page, `encode.ts` the YUV conversion, the browser encoder and the uplink, `scene3d.ts` samples 3D scenes over lens and shutter, `optics.ts` turns their light into a picture, `sheet.ts` contact sheets | three.js |
 | `world/*` | browser (GPU), bundled with a project's worlds | `kinelume/world`: the contract and building blocks for scenes written in three.js | three.js (the compositor's copy) |
-| `audio/*` | Node | sound effects, music (`synth.ts`, `score.ts`), mixing (`mix.ts`), loudness; `soundtrack.ts` runs it on a worker thread (`mixer.ts`) and caches the result | FFmpeg (decode, loudness) |
+| `audio/*` | Node | instruments (`voices.ts`), scores played (`perform.ts`), effects (`effects.ts`), mixing (`mix.ts`), loudness; `soundtrack.ts` runs it on a worker thread (`mixer.ts`) and caches the result | FFmpeg (decode, loudness) |
 | `checks/checks.ts` | Node | findings from the document, the mix and drawn frames | session |
 | `cli.ts`, `node.ts`, `mcp.ts` | Node | the three front ends: command line, library, agent server | session, checks, output |
 
@@ -90,7 +90,8 @@ Dependencies point downwards: front ends → session → (bundle, server, browse
 | `cache/planes/<key>.png` | the scene's own markup and styles (not its place in the video), hashes of every project file it refers to, the plane, its capture scale, the draft scale, the engine version |
 | `cache/<key>.mesh` | the shape description, the modelling library, the font files it uses |
 | `cache/worlds/<key>.json` | which project files a scene's worlds and models loaded, so that its key is known without building it |
-| `cache/audio/*` | generated music by style, arc, length and theme; the finished mix by every sound, its file and its place; the mix as AAC or Opus |
+| `cache/footage/*` | footage converted for the browser, by file, size, time and treatment |
+| `cache/audio/*` | music by its score and length; the finished mix by every sound, its file and its place; the mix as AAC or Opus |
 | `cache/checks/<key>.json` | a scene's pictures and the version of the checks: its findings |
 | `cache/encoder-<key>.json` | browser, size, frame rate and GL mode: what the encoder probe found |
 | `segments/<key>.{h264,mkv}` + `.json` | the scene (and the one it transitions from) as data without its position, their markup keys, meshes, worlds and the files those loaded, scale, motion blur, encoder, output plan, GL mode, the compositor code; for scenes with live elements also the stage code and the props |

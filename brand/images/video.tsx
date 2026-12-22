@@ -6,7 +6,7 @@ import { colours, mark } from '../mark';
 import './style.css';
 
 export const SIZES = {
-  hero: [2400, 960], architecture: [2400, 880], social: [1280, 640],
+  hero: [2400, 960], architecture: [2400, 880], films: [2400, 1040], social: [1280, 640],
   'cover-showcase-wide': [1920, 1080], 'cover-showcase-tall': [1080, 1920], 'cover-lighthouse-wide': [1920, 1080], 'cover-lighthouse-tall': [1080, 1920],
   'card-announce': [1080, 1350], 'card-kiln': [1080, 1350], 'card-code': [1080, 1350], 'card-speed': [1080, 1350],
   avatar: [1024, 1024], 'avatar-light': [1024, 1024],
@@ -51,6 +51,7 @@ const PICTURES: Record<Name, () => ReactNode> = {
       <div className="captions">{STATIONS.map(([id, name, text]) => <div key={id}><h2>{name}</h2><p>{text}</p></div>)}</div>
     </Layer>
   ),
+  films: () => <Layer className="films">{(['astra', 'descent', 'first-light', 'showcase'] as const).map((name) => <img key={name} className={name} src={asset(`assets/film-${name}.jpg`)} />)}</Layer>,
   'cover-showcase-wide': () => <Layer className="cover"><img className="full" src={asset('assets/cover-wide.jpg')} /><div className="title"><Name /><p>Video, written as code.</p></div></Layer>,
   'cover-showcase-tall': () => <Layer className="cover tall"><img className="full" src={asset('assets/cover-tall.jpg')} /><div className="title"><Name /><p>Video, written as code.</p></div></Layer>,
   'cover-lighthouse-wide': () => <><Lighthouse second={2.9} /><Layer className="night"><h1>This lighthouse<br />is a text file.</h1></Layer></>,

@@ -69,14 +69,18 @@ export const within = async (ms: number, ...things: Promise<unknown>[]) => {
 
 /**
  * Deletes a browser's profile, giving a virus scanner or a slow exit a moment to let go of its files. What cannot be
- * deleted now is left for the next run: retrying inside a recursive delete multiplies, and has kept finished commands
- * from ending for minutes.
+ * deleted now is tried again for as long as this process lives anyway, without keeping it alive, and after that is left
+ * for the next run: retrying inside a recursive delete multiplies, and has kept finished commands from ending for minutes.
  */
 async function removeProfile(folder: string) {
-  for (const pause of [0, 100, 400, 1500]) {
+  const gone = () => rm(folder, { recursive: true, force: true, maxRetries: 0 }).then(() => true, () => false);
+  for (const pause of [0, 100, 400]) {
     if (pause) await wait(pause);
-    if (await rm(folder, { recursive: true, force: true, maxRetries: 0 }).then(() => true, () => false)) return;
+    if (await gone()) return;
   }
+  let tries = 30;
+  const again = () => setTimeout(async () => { if (!(await gone()) && --tries) again(); }, 1000).unref();
+  again();
 }
 
 let swept = false;
@@ -116,7 +120,7 @@ export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }
   const executablePath = findBrowser();
   void sweepProfiles();
   const profile = await mkdtemp(join(tmpdir(), `${PROFILE}${process.pid}-`));
-  const browser = await puppeteer.launch({
+  const start = () => puppeteer.launch({
     executablePath,
     userDataDir: profile,
     headless: true,
@@ -138,7 +142,9 @@ export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }
           ? ['--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])]
           : ['--disable-gpu']),
     ],
-  }).catch(async (error: Error) => { await removeProfile(profile); throw error; });
+  });
+  // On a busy machine Chrome sometimes ends while it starts; the second time it does not.
+  const browser = await start().catch(async () => { await wait(1500); return start(); }).catch(async (error: Error) => { await removeProfile(profile); throw error; });
   profiles.set(browser, profile);
   return browser;
 }

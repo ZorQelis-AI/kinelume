@@ -4,16 +4,16 @@ import {
   type CSSProperties, type ElementType, type ReactNode, type Ref,
 } from 'react';
 import type { AudioSpec, Effects, MotionSpec, MusicStyle, PresetName, SceneDoc, SfxName, TransitionName, TransitionSpec } from '../shared/types';
+import type { Score } from '../score';
+import { EFFECTS } from '../score/effects';
+import { STYLES } from '../score/instruments';
+import { mediaUrl } from '../shared/media';
 import { SceneContext, StaggerContext, liveClock, seekers, useVideo } from './context';
 
 const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
 /** URL of a file inside the project folder. */
-export const asset = (path: string) => {
-  const clean = path.replace(/\\/g, '/').replace(/^\.?\//, '');
-  if (clean.split('/').includes('..')) throw new Error(`asset("${path}") points outside the project folder.`);
-  return `/project/${clean.split('/').map(encodeURIComponent).join('/')}`;
-};
+export const asset = (path: string) => mediaUrl(path);
 
 export function Scene({ id, duration, transition, effects, camera, children }: {
   id: string;
@@ -195,9 +195,28 @@ export function HtmlClip({ src, timelineAt = 0, style, ...motion }: MotionProps 
   );
 }
 
-/** Footage. It is seeked to the exact time of every frame, so playback is frame-accurate. */
-export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, style, className, ...motion }: MotionProps & {
+/** Takes a colour out of footage, as with a green screen. */
+export interface KeySpec {
+  /** Left out, it is read from the corners of the picture. */
+  color?: string;
+  /** How far from the colour still counts as it (default 0.14), and how soft the edge is (0.08). */
+  similarity?: number;
+  blend?: number;
+}
+
+/**
+ * Footage: a video of any kind FFmpeg reads (with transparency, if it has some), a GIF, or numbered pictures
+ * ("smoke/%04d.png"). It is seeked to the exact time of every frame, so playback is frame-accurate. `blend="screen"` lays
+ * fire, smoke or light leaks filmed on black over what is below.
+ */
+export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, chromaKey, fps, fit = 'cover', style, className, ...motion }: MotionProps & {
   src: string;
+  /** Makes a green or blue screen transparent: `true` finds its colour by itself. */
+  chromaKey?: boolean | string | KeySpec;
+  /** Pictures a second, for numbered pictures (default 30). */
+  fps?: number;
+  /** How the picture fills its box. */
+  fit?: 'cover' | 'contain' | 'fill';
   /** Where in the file to start, in seconds. */
   from?: number;
   loop?: boolean;
@@ -208,16 +227,45 @@ export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, 
 }) {
   const scene = useContext(SceneContext);
   const end = Math.min(scene?.duration ?? Infinity, motion.until ?? Infinity);
+  const key: KeySpec | null = !chromaKey ? null : chromaKey === true ? {} : typeof chromaKey === 'string' ? { color: chromaKey } : chromaKey;
+  const query = new URLSearchParams({ footage: '1', ...(key ? { key: key.color ?? 'auto', ...(key.similarity === undefined ? {} : { similarity: String(key.similarity) }), ...(key.blend === undefined ? {} : { blend: String(key.blend) }) } : {}), ...(fps ? { fps: String(fps) } : {}) });
   return (
     <Motion {...motion} live style={style} className={className}>
       <video
-        src={asset(src)} muted playsInline preload="auto" data-kl-video=""
+        src={`${asset(src)}?${query}`} muted playsInline preload="auto" data-kl-video=""
         data-kl-from={from} data-kl-at={timelineAt} data-kl-loop={loop ? '1' : '0'}
-        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        style={{ width: '100%', height: '100%', objectFit: fit, display: 'block' }}
       />
       {sound ? <AudioMarker type="sfx" src={src} at={timelineAt} from={from} loop={loop} gain={Number(sound)} fadeIn={0.02} fadeOut={0.05} duration={Number.isFinite(end) ? Math.max(0, end - timelineAt) : undefined} /> : null}
     </Motion>
   );
+}
+
+interface LottiePlayer { loadAnimation(options: Record<string, unknown>): { goToAndStop(time: number, frames?: boolean): void; destroy(): void } }
+/**
+ * An animation exported from After Effects as Lottie JSON. The player is yours to install: `import lottie from
+ * 'lottie-web'`, then `<Lottie player={lottie} data={logo} />`.
+ */
+export function Lottie({ player, data, src, from = 0, speed = 1, timelineAt = 0, style, ...motion }: MotionProps & {
+  player: LottiePlayer;
+  /** The animation itself (`import logo from './logo.json'`), or `src`, its file. */
+  data?: unknown;
+  src?: string;
+  /** Seconds into the animation. */
+  from?: number;
+  speed?: number;
+  timelineAt?: number;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current!;
+    const animation = player.loadAnimation({ container: element, renderer: 'svg', loop: false, autoplay: false, ...(data ? { animationData: structuredClone(data) } : { path: asset(src!) }) });
+    const seeker = { element, seek: (t: number) => animation.goToAndStop((from + Math.max(0, t - timelineAt) * speed) * 1000) };
+    seekers.add(seeker);
+    seeker.seek(0);
+    return () => { seekers.delete(seeker); animation.destroy(); };
+  }, []);
+  return <Motion {...motion} style={style} live elementRef={ref} />;
 }
 
 export function Backdrop({ id = 'backdrop', type = 'aurora', colors, speed = 1, intensity = 1 }: {
@@ -253,6 +301,7 @@ function AudioMarker(spec: Omit<AudioSpec, 'scene'>) {
 }
 
 interface FileSound {
+  /** A sound or video file: "audio/hit.wav", or an imported one. */
   src?: string;
   /** For files: where in the file to start, in seconds. */
   from?: number;
@@ -263,18 +312,40 @@ interface FileSound {
   /** Seconds of fading at the start and at the end. */
   fadeIn?: number;
   fadeOut?: number;
+  /** Semitones up or down (a file gets shorter or longer with it, like a record). */
+  pitch?: number;
+  /** -1 left to 1 right. */
+  pan?: number;
+  /** Level over time, on top of `gain`: [seconds from its start, level] points. */
+  volume?: [seconds: number, level: number][];
   at?: number | string;
   gain?: number;
 }
 
-export const Sfx = ({ at = 0, gain = 1, ...sound }: { sound?: SfxName } & FileSound) => <AudioMarker type="sfx" at={at} gain={gain} {...sound} />;
+const known = (what: string, name: string, names: readonly string[]) => { if (!names.includes(name)) throw new Error(`There is no ${what} "${name}". Use ${names.join(', ')}.`); };
 
-/** Generated music in a `style`, or your own file. It ends with its scene (or the video) and fades by itself. */
-export const Music = ({ style = 'ambient', arc, src, at = 0, gain = 0.5, ...file }: {
+/** A sound effect by name, or your own file. Every use of a name is another take of it; `seed` picks one. */
+export const Sfx = ({ at = 0, gain = 1, ...sound }: { sound?: SfxName; seed?: number } & FileSound) => {
+  if (sound.sound !== undefined) known('sound effect', sound.sound, Object.keys(EFFECTS));
+  return <AudioMarker type="sfx" at={at} gain={gain} {...sound} />;
+};
+
+/**
+ * Music: a score written with `kinelume/score`, your own file, or a piece that KineLume writes in a `style`. It ends with
+ * its scene (or the video) and fades by itself.
+ */
+export const Music = ({ style = 'ambient', arc, seed, score, src, at = 0, gain = 0.5, ...file }: {
+  score?: Score;
   style?: MusicStyle;
-  /** How intense the music is over its length, as [position 0–1, energy 0–1] pairs (for `cinematic`). */
-  arc?: [number, number][];
-} & FileSound) => <AudioMarker type="music" style={src ? undefined : style} arc={src ? undefined : arc} src={src} at={at} gain={gain} {...file} />;
+  /** How intense a style is over its length, as [position 0-1, energy 0-1] pairs. */
+  arc?: [position: number, energy: number][];
+  /** Another number, another piece in the same style. Left out, the piece belongs to the theme. */
+  seed?: number;
+} & FileSound) => {
+  const written = !src && !score;
+  if (written) known('music style', style, STYLES);
+  return <AudioMarker type="music" {...(written ? { style, arc, seed } : { score, src })} at={at} gain={gain} {...file} />;
+};
 
 /** A recording of someone speaking. Music plays quieter under it. */
 export const Voice = ({ at = 0, gain = 1, ...file }: FileSound & { src: string }) => <AudioMarker type="voice" at={at} gain={gain} {...file} />;

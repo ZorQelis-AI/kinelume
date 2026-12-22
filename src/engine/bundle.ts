@@ -10,7 +10,8 @@ import { FRAMEWORK, FRAMEWORK_MODULES, packageDir } from './paths';
 export { FRAMEWORK } from './paths';
 
 const FILES: Record<string, esbuild.Loader> = Object.fromEntries(
-  ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.mp4', '.webm'].map((x) => [x, 'file' as const]),
+  ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.avif', '.apng', '.bmp', '.woff', '.woff2', '.ttf', '.otf', '.mp4', '.m4v', '.mov', '.webm', '.mkv', '.wav', '.mp3', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.aif', '.aiff',
+    '.glb', '.gltf', '.fbx', '.obj', '.stl', '.ply', '.usdz', '.hdr', '.exr', '.cube'].map((x) => [x, 'file' as const]),
 );
 
 const shared: esbuild.BuildOptions = {
@@ -19,7 +20,7 @@ const shared: esbuild.BuildOptions = {
   platform: 'browser',
   jsx: 'automatic',
   nodePaths: FRAMEWORK_MODULES,
-  define: { 'process.env.NODE_ENV': '"production"' },
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': 'document.baseURI' },
   logLevel: 'silent',
 };
 
@@ -201,6 +202,7 @@ export async function bundleStage(entry: string, outdir: string, options: Bundle
       outfile: join(outdir, 'stage.js'),
       alias: {
         kinelume: join(FRAMEWORK, 'src/index.ts'),
+        'kinelume/score': join(FRAMEWORK, 'src/score/index.ts'),
         // One React for KineLume and the project, wherever the package manager put it.
         react: packageDir('react'),
         'react-dom': packageDir('react-dom'),
@@ -278,7 +280,7 @@ export async function bundleWorld(project: string, src: string, file: string, op
         resolveDir: project,
         loader: 'ts',
       },
-      alias: { 'kinelume/world': join(FRAMEWORK, 'src/world/index.ts'), 'kinelume/kiln': join(FRAMEWORK, 'src/kiln/index.ts') },
+      alias: { 'kinelume/world': join(FRAMEWORK, 'src/world/index.ts'), 'kinelume/kiln': join(FRAMEWORK, 'src/kiln/index.ts'), 'kinelume/score': join(FRAMEWORK, 'src/score/index.ts') },
       // The geometry kernel's Node-only branch (it loads its WebAssembly from disk there) is never run in the page.
       external: ['node:*'],
       loader: { '.glsl': 'text', '.vert': 'text', '.frag': 'text' },

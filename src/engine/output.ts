@@ -188,7 +188,8 @@ export function segmentEncoder(plan: OutputPlan, available: string, fps: number,
 }
 
 /** How the soundtrack is compressed. */
-export const soundArgs = (codec: 'aac' | 'opus') => ['-ar', '48000', ...(codec === 'opus' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '192k'])];
+// Without temporal noise shaping: FFmpeg's encoder now and then lets a peak out with it that is 4 dB over the mix.
+export const soundArgs = (codec: 'aac' | 'opus') => ['-ar', '48000', ...(codec === 'opus' ? ['-c:a', 'libopus', '-b:a', '160k'] : ['-c:a', 'aac', '-b:a', '256k', '-aac_tns', '0'])];
 
 /**
  * Arguments that turn the joined scenes (input 0) and the soundtrack (input 1, if any) into the final file. `compressed`

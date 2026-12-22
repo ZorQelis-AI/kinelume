@@ -27,3 +27,7 @@ its code, the plates carry its layers, the strip carries its frames, and the scr
 | 42-48 | mark | KineLume / Video, written as code. Now with Kiln, its own 3D modeler. / by ZorQelis AI | the mark, modelled in Kiln, assembles; its upper beam lights | stinger |
 
 Both shapes come from one file: `--props '{"vertical":true}'` turns the frame and moves the camera and the words.
+
+**Sound** (`score.ts`). Small wooden and metal parts that interlock, five beats to a bar of two seconds, one player more with
+every part of the machine. At 28 s, when the lens lines everything up, they all play together. Switches, keys, shutters and
+the fire of the kiln are effects at the moment they are seen.

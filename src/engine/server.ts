@@ -2,11 +2,12 @@
 // own address, serves a fixed set of file types, and accepts writes only with this session's token.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
+import { NUMBERED, isFootage, playable, type Treatment } from './footage';
 import { atomicWrite, publish } from './fsutil';
 import { acceptUplink, type Receive } from './uplink';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -15,6 +16,8 @@ const TYPES: Record<string, string> = {
   '.ttf': 'font/ttf', '.otf': 'font/otf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
   '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream', '.hdr': 'application/octet-stream',
   '.wasm': 'application/wasm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.mesh': 'application/octet-stream',
+  '.apng': 'image/apng', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.m4v': 'video/mp4', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.opus': 'audio/ogg',
+  ...Object.fromEntries(['.fbx', '.obj', '.mtl', '.stl', '.ply', '.usdz', '.exr', '.cube', '.ktx2', '.tga'].map((e) => [e, 'application/octet-stream'])),
 };
 
 /** JSON that is safe inside a <script> element: no "</script>", no line separators that end a JS string. */
@@ -117,7 +120,7 @@ async function readBody(request: IncomingMessage, limit = MAX_BODY) {
   return Buffer.concat(parts);
 }
 
-export async function serve(roots: ServerRoots) {
+export async function serve(roots: ServerRoots, log: (message: string) => void = () => {}) {
   const token = randomBytes(24).toString('hex');
   const live = new Map<string, Buffer>();
   const sinks = new Map<string, (data: Buffer) => Promise<void>>();
@@ -134,6 +137,23 @@ export async function serve(roots: ServerRoots) {
   };
   let port = 0;
   let props: unknown;
+  /** Footage that could not be made playable, and why. */
+  const problems = new Map<string, string>();
+
+  /** The file to send for a piece of footage (footage.ts), or null when there is none. */
+  const footage = async (mount: string, path: string, query: URLSearchParams): Promise<string | null> => {
+    const folder = mount === '/build/' ? roots.build : roots.project, name = basename(path);
+    if (!isFootage(path) || hidden(path)) return null;
+    const home = NUMBERED.test(name) ? (dirname(path) === '.' ? await realpath(folder) : await contained(folder, dirname(path))) : null;
+    const file = home ? join(home, name) : await contained(folder, path);
+    if (!file) return null;
+    const number = (key: string) => (query.has(key) && Number.isFinite(Number(query.get(key))) ? Number(query.get(key)) : undefined);
+    const treatment: Treatment = { key: query.get('key') ?? undefined, similarity: number('similarity'), blend: number('blend'), fps: number('fps') };
+    try { return await playable(file, JSON.parse(JSON.stringify(treatment)), join(roots.cache, 'footage'), log); } catch (error) {
+      problems.set(path, String((error as Error).message));
+      return null;
+    }
+  };
 
   const mounts: [string, string[], boolean][] = [
     ['/build/', [roots.build], false],
@@ -200,12 +220,15 @@ export async function serve(roots: ServerRoots) {
       }
       for (const [prefix, folders, strict] of mounts) {
         if (!path.startsWith(prefix)) continue;
-        const relative = path.slice(prefix.length);
+        let relative = path.slice(prefix.length);
         if (strict && hidden(relative)) return send(response, 404);
+        const ready = url.searchParams.has('footage') && (prefix === '/project/' || prefix === '/build/') ? await footage(prefix, relative, url.searchParams) : null;
+        if (url.searchParams.has('footage') && !ready) return send(response, 404);
+        if (ready) relative = basename(ready);
         const type = TYPES[extname(relative).toLowerCase()];
         if (strict && !type) return send(response, 404);
         for (const folder of folders) {
-          const file = await contained(folder, relative);
+          const file = ready ?? await contained(folder, relative);
           const info = file ? await stat(file).catch(() => null) : null;
           if (!file || !info?.isFile()) continue;
           // Footage is read from the middle, and most MP4 files keep their index at the end: both need byte ranges.
@@ -252,6 +275,8 @@ export async function serve(roots: ServerRoots) {
     onRaw(segment: string, sink: ((data: Buffer) => Promise<void>) | null) { if (sink) sinks.set(segment, sink); else sinks.delete(segment); },
     /** Props for stage pages loaded from now on (undefined: the video's defaults). */
     setProps(value: unknown) { props = value === undefined ? undefined : JSON.parse(JSON.stringify(value)); },
+    /** What went wrong with footage since this was last asked. */
+    footageProblems() { const found = [...problems]; problems.clear(); return found; },
     /** Hands a freshly photographed live plane to the compositor page. */
     putLive(key: string, data: Buffer) { live.set(key, data); },
     releaseLive(key: string) { live.delete(key); },

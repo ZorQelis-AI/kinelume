@@ -142,11 +142,9 @@ export default defineWorld<{ from: number; vertical: boolean }>(async (ctx, { fr
   // ---- the film: five lengths, one of them replaced ----
   const CELL = 1.5, CELLS = 3, LENGTH = CELL * CELLS, CELL_H = CELL * 0.5625;
   const lengths: { group: THREE.Object3D; i: number }[] = [];
-  let evening: Awaited<ReturnType<typeof clip>> | null = null;
   // The camera of the lens scene stands where the film hangs.
   if (shows(0, 34) && from !== 24) {
     const [day, night] = await Promise.all([clip(ctx, 'wide', { repeat: CELLS }), clip(ctx, 'evening', { repeat: CELLS })]);
-    evening = night;
     day.at(0.8, 9);
     night.at(0.8, 9);
     for (let i = 0; i < 5; i++) {

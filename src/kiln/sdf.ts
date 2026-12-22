@@ -42,9 +42,9 @@ export class Field {
   union(other: Field, blend = 0): Field {
     const [a, b, box, k] = [this.at, other.at, other.box, blend];
     return new Field((x, y, z) => {
-      const p = a(x, y, z);
-      // Far from the other one it cannot matter.
-      if (toBox(box, x, y, z) > p + k) return p;
+      const p = a(x, y, z), away = toBox(box, x, y, z);
+      // Far from the other one it cannot matter. Within its box it can, however deep inside this one the point is.
+      if (away > 0 && away > p + k) return p;
       const q = b(x, y, z), h = k > 0 ? Math.max(0, k - Math.abs(p - q)) / k : 0;
       return Math.min(p, q) - (h * h * k) / 4;
     }, grown(around(this.box, box), blend / 4));
