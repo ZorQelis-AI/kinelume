@@ -1,0 +1,4 @@
+.line { position: absolute; left: 96px; top: 92px; font: 600 76px/1.05 var(--kl-display); letter-spacing: -0.035em; color: #eef6f4; width: fit-content; padding-right: 10px; }
+.metres { position: absolute; left: 96px; bottom: 84px; width: 420px; height: 90px; font: 600 72px/1.1 var(--kl-display); letter-spacing: -0.03em; color: #eef6f4; font-variant-numeric: tabular-nums; }
+.metres span { font-size: 40px; letter-spacing: 0; opacity: 0.75; }
+.by { position: absolute; left: 0; width: 1920px; bottom: 170px; text-align: center; font: 500 32px/1 var(--kl-body); color: #a9c4ca; }
