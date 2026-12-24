@@ -1,0 +1,30 @@
+name: Something is wrong
+description: A picture, a sound, a command or a message that is not what it should be
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what should have happened?
+      description: A picture of the frame helps. For a security problem use "Report a vulnerability" on the Security tab instead.
+    validations: { required: true }
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest video.tsx or model that shows it
+      render: tsx
+    validations: { required: true }
+  - type: textarea
+    id: command
+    attributes:
+      label: The command, and everything it printed
+      description: With --timings if it is about speed.
+      render: shell
+    validations: { required: true }
+  - type: textarea
+    id: machine
+    attributes:
+      label: The computer
+      description: What `node node_modules/kinelume/skills/kinelume/scripts/doctor.mjs` prints (in a checkout, `node skills/kinelume/scripts/doctor.mjs`). It names your system, graphics card, Node, browser and FFmpeg, and nothing about you except folder names, which you can shorten.
+      render: text
+    validations: { required: true }

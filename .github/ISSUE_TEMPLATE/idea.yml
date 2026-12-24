@@ -1,0 +1,15 @@
+name: An idea
+description: Something KineLume should be able to do
+labels: [idea]
+body:
+  - type: textarea
+    id: film
+    attributes:
+      label: What are you trying to make?
+      description: The video or the object, not the feature. There may be a way already.
+    validations: { required: true }
+  - type: textarea
+    id: how
+    attributes:
+      label: How would you like to write it?
+      render: tsx
