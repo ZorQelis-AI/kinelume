@@ -60,7 +60,11 @@ export function toOBJ(thing: Modelled, { up = 'y', materials = 'model.mtl' }: Fi
   for (const { name, finish, positions: p, normals: n, index } of pieces(thing, up)) {
     const key = JSON.stringify([finish.name, finish.color, finish.metal, finish.rough, finish.opacity, finish.glow]);
     if (!looks.has(key)) {
-      const called = safe(finish.name ?? `finish_${looks.size + 1}`), rgb = (hex: string) => new THREE.Color(hex).toArray().map(number).join(' ');
+      // Other programs know a material by its name alone: another look under the same name gets a number.
+      const wanted = safe(finish.name ?? `finish_${looks.size + 1}`), taken = new Set(looks.values());
+      let called = wanted;
+      for (let n = 2; taken.has(called); n++) called = `${wanted}_${n}`;
+      const rgb = (hex: string) => new THREE.Color(hex).toArray().map(number).join(' ');
       looks.set(key, called);
       mtl.push(`newmtl ${called}`, `Kd ${rgb(finish.color)}`, `Pr ${number(finish.rough)}`, `Pm ${number(finish.metal)}`, `d ${number(finish.opacity ?? 1)}`, ...(finish.glow ? [`Ke ${rgb(finish.glow)}`] : []));
     }

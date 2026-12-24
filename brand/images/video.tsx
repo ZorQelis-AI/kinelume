@@ -68,7 +68,7 @@ const PICTURES: Record<Name, () => ReactNode> = {
       <h1>The code. The picture.</h1>
     </Layer>
   ),
-  'card-speed': () => <Layer className="card speed"><h1>10 seconds<br />of video.<br />Rendered in</h1><b>3.8<i>s</i></b><p>KineLume 0.4. 1080p30, median of four runs, RTX 5060 Ti.</p></Layer>,
+  'card-speed': () => <Layer className="card speed"><h1>10 seconds<br />of video.<br />Rendered in</h1><b>3.9<i>s</i></b><p>KineLume 0.5, 1080p. Median of three rounds on an RTX 5060 Ti.</p></Layer>,
   avatar: () => <Layer className="avatar"><Logo dark /></Layer>,
   'avatar-light': () => <Layer className="avatar light"><Logo /></Layer>,
 };

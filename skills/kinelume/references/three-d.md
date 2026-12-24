@@ -250,7 +250,7 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 | `cage.box(w, h, d, { cells })`, `cage.cylinder(r, h, { sides, rings, top })`, `cage.sheet(w, d, { cells })`, `cage.from(points, faces)`, `cage.of(form)` | a `Cage`: points and faces to pull on |
 | `.extrude(pick, distance, { scale, turn, towards, each, tag })`, `.inset(pick, amount)`, `.remove(pick)`, `.bridge(from, to)`, `.slice(axis, at)` | `pick` chooses faces: `'+y'` (those that look that way), `'new'` (those the last step made), a name given with `tag`, `'all'`, or a function of the face |
 | `.move(pick, [x, y, z])` or `.move((p) => [...])`, `.scale(pick, size)`, `.rotate(pick, x, y, z)`, `.mirror(axis)`, `.merge(other)`, `.tag(pick, name)`, `.crease(pick, sharpness)`, `.creaseAbove(angle)` | shaping; creases stay sharp when it is smoothed |
-| `.smooth(levels)`, `.form()` | Catmull-Clark subdivision; a `Form` for everything above |
+| `.smooth(levels)` or `.form()` | the end of a cage: either gives a `Form` for everything above, `smooth` rounded by Catmull-Clark subdivision, `form` with its sides flat |
 
 | Lines and places | |
 |---|---|

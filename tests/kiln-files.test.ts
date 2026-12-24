@@ -102,6 +102,10 @@ test('STL, PLY, OBJ and 3MF hold the whole model, closed, the right way up and t
   assert.equal(lines[0], 'mtllib thing.mtl'); assert.match(new TextDecoder().decode(mtl), /newmtl steel\n/); assert.deepEqual(lines.filter((l) => l.startsWith('o ')), ['o plate', 'o pegs.1', 'o pegs.2']);
   const o = solid(lines.filter((l) => l.startsWith('v ')).map((l) => l.split(' ').slice(1).map(Number)), lines.filter((l) => l.startsWith('f ')).map((l) => l.split(' ').slice(1).map((c) => parseInt(c, 10) - 1)));
   near(o.volume, VOLUME); assert.equal(o.open, 0); assert.deepEqual(o.size, [4, 2, 2]);
+  // Two finishes of one name and different colours stay two.
+  const two = toOBJ(model({ a: part(form.box(1, 1, 1), finish.metal('#ff0000', { name: 'steel' })), b: part(form.box(1, 1, 1).move(2, 0, 0), finish.metal('#0000ff', { name: 'steel' })), c: part(form.box(1, 1, 1).move(4, 0, 0), finish.metal('#ff0000', { name: 'steel' })) }));
+  assert.deepEqual([...new TextDecoder().decode(two.mtl).matchAll(/newmtl (\S+)\nKd (.*)/g)].map((m) => [m[1], m[2]]), [['steel', '1 0 0'], ['steel_2', '0 0 1']]);
+  assert.deepEqual([...new TextDecoder().decode(two.obj).matchAll(/usemtl (\S+)/g)].map((m) => m[1]), ['steel', 'steel_2', 'steel']);
   const ply = toPLY(thing()), head = new TextDecoder().decode(ply.slice(0, 600)), [, vertices] = /element vertex (\d+)/.exec(head)!, [, faces] = /element face (\d+)/.exec(head)!; assert.equal(ply.length, head.indexOf('end_header\n') + 11 + Number(vertices) * 27 + Number(faces) * 13);
   const listed = unzipped(to3MF(thing(), { unit: 'centimeter' }))['3D/3dmodel.model']!;
   assert.match(listed, /unit="centimeter"/); assert.equal((listed.match(/<object /g) ?? []).length, 3); assert.equal((listed.match(/<item /g) ?? []).length, 3);
