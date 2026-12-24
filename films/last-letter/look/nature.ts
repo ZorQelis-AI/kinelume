@@ -177,11 +177,12 @@ export function flowers(look: Look, o: FlowerOptions): THREE.Mesh {
           stemH = bladeA.w * (year.x + year.w * 0.8 + year.y * 0.55);
           float gust = kNoise(vec3(bladeA.xz * 0.22 - uTime * vec2(0.85, 0.12), 1.0)) - 0.42;
           vec2 lean = vec2(cos(bladeB.x), sin(bladeB.x)) * 0.1 + vec2(0.95, 0.12) * (gust * 0.42 + sin(uTime * 2.1 + bladeB.x * 3.0) * 0.035) * uWind;
-          // Where it looks of its own accord, and where the light is. The nearest turn first.
+          // Where it looks of its own accord, and where the light is. The nearest turn first. They turn most of the way, not
+          // all of it: seen from in front, a flower that looks at him is a line.
           vec3 own = normalize(vec3(cos(bladeB.x * 2.0) * bladeB.y, 0.7, sin(bladeB.x * 2.0) * bladeB.y) + uFace);
           vec3 to = uTurnTo.xyz - bladeA.xyz; float far = length(to.xz);
           float when = smoothstep(0.0, 0.42, uTurnTo.w * 1.45 - clamp(far * 0.12, 0.0, 0.75) - bladeB.z * 0.22);
-          headway = normalize(mix(own, normalize(to + vec3(0.0, 0.25, 0.0)), when * 0.97));
+          headway = normalize(mix(own, normalize(to + vec3(0.0, 0.25, 0.0)), when * 0.62));
           lean += normalize(to.xz) * when * 0.16;
           headAt = bladeA.xyz + vec3(lean.x, 1.0 - 0.3 * dot(lean, lean), lean.y) * stemH;
         }

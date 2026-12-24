@@ -20,6 +20,19 @@ export const settle = (since: number, size: number, pace = 9) => (since < 0 ? 0 
 
 /** How things along the way are painted: old, sun-bleached and rusty. */
 export const WEATHER: Record<string, PaintOptions & { color?: string }> = {
+  // The bird. Its head looks along -x; positions are its own, in metres.
+  titface: { patch: 0.02, stray: 0.05, shine: 0.1, extra: `
+    { vec3 q = vPaint; q.y += (fine - 0.5) * 0.0011; vec3 ink = vec3(0.028, 0.045, 0.075), blue = vec3(0.075, 0.215, 0.37) * (0.75 + 0.5 * blotch);
+      float brow = 0.0262 - 0.10 * (q.x + 0.022), middle = 0.0188 - 0.05 * (q.x + 0.025), half_ = mix(-0.0012, 0.0033, smoothstep(-0.029, -0.004, q.x));
+      diffuseColor.rgb = mix(diffuseColor.rgb, blue, smoothstep(-0.0005, 0.0009, q.y - brow - 0.0022));
+      diffuseColor.rgb = mix(diffuseColor.rgb, ink, smoothstep(0.0005, -0.0004, abs(q.y - middle) - half_));
+      diffuseColor.rgb = mix(diffuseColor.rgb, blue * 0.7, smoothstep(0.011, 0.015, q.x + (blotch - 0.5) * 0.004));
+      diffuseColor.rgb = mix(diffuseColor.rgb, ink, smoothstep(0.0085, 0.0065, length((q - vec3(-0.0235, -0.0062, 0.0)) * vec3(0.8, 1.0, 0.8)))); }` },
+  tit: { patch: 0.03, stray: 0.06, shine: 0.08, extra: `
+    { vec3 q = vPaint; float back = (q.y - 0.0635) + (q.x + 0.004) * 0.62 + (blotch - 0.5) * 0.008;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.60, 0.46), smoothstep(0.034, 0.018, q.y) * 0.8);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.27, 0.155) * (0.8 + 0.4 * fine), smoothstep(-0.002, 0.003, back));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.075, 0.11), smoothstep(0.0026, 0.0012, abs(q.z) + (fine - 0.5) * 0.0012) * smoothstep(-0.006, -0.012, q.x) * smoothstep(0.032, 0.042, q.y) * 0.75); }` },
   coach: { patch: 0.55, stray: 0.16, rust: 0.62, rustColor: '#80472a', shine: 0.1, extra: `
     // Two colours of an old bus company, and rust that climbs from below.
     float low_ = smoothstep(1.45, 1.43, vPaint.y + (fine - 0.5) * 0.012); vec3 lower = vec3(0.12, 0.24, 0.2) * (0.8 + 0.5 * blotch);

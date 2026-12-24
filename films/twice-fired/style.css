@@ -1,0 +1,6 @@
+@font-face { font-family: 'Garamond'; src: url('./fonts/EBGaramond-Medium.ttf'); }
+.end { font-family: 'Garamond', serif; text-align: center; color: #f1e6d6; }
+.credit, .made { position: absolute; left: 0; right: 0; }
+.credit { top: 690px; font-size: 40px; letter-spacing: 0.02em; }
+.made { top: 752px; font-size: 32px; color: #cdbba7; }
+.small { top: 800px; font-size: 26px; }

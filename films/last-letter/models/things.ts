@@ -14,7 +14,7 @@ export const STUFF = {
   enamel: finish.matte('#e6e0cf', { name: 'enamel' }), blue: finish.matte('#3f6a86', { name: 'blue' }), bark: finish.matte('#6e5a45', { name: 'bark' }), cut: finish.matte('#c4a673', { name: 'cut' }),
   boards: finish.matte('#d3a548', { name: 'boards' }), white: finish.matte('#ece4cf', { name: 'white' }), door: finish.matte('#5f7f69', { name: 'door' }), stone: finish.matte('#958d7c', { name: 'stone' }), slate: finish.matte('#7a5a4a', { name: 'slate' }), brick: finish.matte('#a5614a', { name: 'brick' }), dark: finish.matte('#3a4143', { name: 'night' }), curtain: finish.matte('#d9cfb4', { name: 'curtain', double: true }),
   paper: finish.matte('#ebdfc0', { name: 'paper' }), paperB: finish.matte('#d5d8cb', { name: 'paperB' }), paperC: finish.matte('#e3c7ab', { name: 'paperC' }), twig: finish.matte('#7a5c3b', { name: 'twig' }), straw: finish.matte('#b3935a', { name: 'straw' }),
-  breast: finish.matte('#d8b45c', { name: 'breast' }), cheek: finish.matte('#efe9d8', { name: 'cheek' }), wing: finish.matte('#5c86a6', { name: 'wing' }), back: finish.matte('#7f8f62', { name: 'back' }), eye: finish.matte('#1c1a1c', { name: 'eye' }), beak: finish.matte('#6a5a48', { name: 'beak' }),
+  tit: finish.matte('#e0b652', { name: 'tit' }), titface: finish.matte('#efe9d8', { name: 'titface' }), cheek: finish.matte('#efe9d8', { name: 'cheek' }), wing: finish.matte('#5c86a6', { name: 'wing' }), back: finish.matte('#7f8f62', { name: 'back' }), eye: finish.matte('#1c1a1c', { name: 'eye' }), beak: finish.matte('#6a5a48', { name: 'beak' }),
 };
 const S = STUFF;
 
@@ -181,22 +181,28 @@ export function house(): Model {
 
 // ---------- the bird and its nest ----------
 
-/** A blue tit, about life size times 1.3, looking along -x, its feet at y = 0. 'head' turns about the neck. */
+/**
+ * A blue tit, about life size times 1.3, looking along -x, its feet at y = 0. 'head' turns about the neck. Its markings are
+ * painted, not modelled (`tit` and `titface` in look/stage.ts): a cap, a line through the eye, a green back, a line down
+ * the front.
+ */
 export function tit(): Model {
-  const body = sdf.blend(0.02, sdf.ellipsoid(0.044, 0.036, 0.034).rotate(0, 0, -24).move(0.004, 0.05, 0), sdf.ellipsoid(0.026, 0.026, 0.026).move(-0.026, 0.07, 0));
-  const skull = sdf.ellipsoid(0.0265, 0.0245, 0.0235).move(-0.008, 0.017, 0);
-  const half = (f: ReturnType<typeof sdf.sphere>, at: Vec3, size: Vec3) => f.intersect(sdf.box(...size, { round: 0.004 }).move(...at), 0.004);
-  const wing = (s: number) => sdf.ellipsoid(0.046, 0.021, 0.009).rotate(s * 14, 0, -26).move(0.016, 0.056, s * 0.031).mesh({ detail: 40 });
+  const soft = (x: number, y: number, z: number) => 0.00022 * Math.sin(x * 520 + 3 * Math.sin(z * 260)) * Math.sin(y * 430 + z * 190);
+  const body = sdf.blend(0.03, sdf.ellipsoid(0.041, 0.037, 0.0355).rotate(0, 0, -30).move(0.003, 0.048, 0), sdf.ellipsoid(0.028, 0.029, 0.029).move(-0.022, 0.07, 0), sdf.ellipsoid(0.03, 0.014, 0.015).rotate(0, 0, -34).move(0.036, 0.036, 0)).ripple(0.001, soft);
+  const skull = sdf.blend(0.014, sdf.ellipsoid(0.0285, 0.0265, 0.0262).move(-0.006, 0.0155, 0), sdf.ellipsoid(0.022, 0.017, 0.0225).move(0.0, 0.0, 0), sdf.ellipsoid(0.008, 0.0065, 0.0065).move(-0.0315, 0.0135, 0)).ripple(0.0006, soft);
+  // A folded wing: shoulder, and three rows of feathers that lie over each other.
+  const wing = (s: number) => [[0.0, 0.066, 0.026, 0.0185, 0], [0.017, 0.0555, 0.031, 0.0135, 1], [0.034, 0.0455, 0.032, 0.0095, 2], [0.05, 0.036, 0.029, 0.006, 3]].map(([x, y, long, high, k]) => sdf.ellipsoid(long!, high!, 0.0052).rotate(s * 9, 0, -31).move(x!, y!, s * (0.0335 - k! * 0.0052)).mesh({ detail: 34 }));
+  const both = <T,>(make: (s: number) => T) => [make(1), make(-1)];
   return model({
-    body: part(body.mesh({ detail: 56 }), S.breast, { smooth: 180 }), back: part(half(body.grow(0.0016), [0.024, 0.09, 0], [0.09, 0.052, 0.09]).mesh({ detail: 50 }), S.back, { smooth: 180 }),
-    wings: part([wing(1), wing(-1)], S.wing, { smooth: 180 }), bars: part([-1, 1].map((s) => form.box(0.026, 0.004, 0.003, { bevel: 0.001 }).rotate(s * 14, 0, 52).move(0.002, 0.06, s * 0.0372)), S.cheek),
-    tail: part(form.box(0.07, 0.005, 0.02, { bevel: 0.002 }).rotate(0, 0, -30).move(0.071, 0.026, 0), S.wing),
+    body: part(body.mesh({ detail: 84 }), S.tit, { smooth: 180 }), wings: part(both(wing).flat(), S.wing, { smooth: 180 }),
+    bars: part(both((s) => sdf.ellipsoid(0.0125, 0.0021, 0.0022).rotate(s * 9, 0, 52).move(0.0105, 0.0605, s * 0.0352).mesh({ detail: 24 })), S.cheek, { smooth: 180 }),
+    tail: part([0, 1, 2].map((k) => sdf.ellipsoid(0.036, 0.0022, 0.0085).rotate((k - 1) * 9, (k - 1) * 5, -31).move(0.074, 0.018 - Math.abs(k - 1) * 0.0012, (k - 1) * 0.005).mesh({ detail: 34 })), S.wing, { smooth: 180 }),
     legs: part([-1, 1].flatMap((s) => [form.tube([[0.0, 0.026, s * 0.012], [-0.004, 0.002, s * 0.014]], 0.0016, { sides: 6 }), ...[-28, 0, 28].map((a) => form.tube([[-0.004, 0.002, s * 0.014], [-0.004 - Math.cos(a * RAD) * 0.014, 0.001, s * 0.014 + Math.sin(a * RAD) * 0.014]], 0.0013, { sides: 5 }))]), S.beak),
     head: model({
-      skull: part(skull.mesh({ detail: 48 }), S.cheek, { smooth: 180 }), cap: part(half(skull.grow(0.0017), [-0.004, 0.041, 0], [0.07, 0.028, 0.07]).mesh({ detail: 44 }), S.wing, { smooth: 180 }),
-      stripe: part([-1, 1].map((s) => sdf.ellipsoid(0.026, 0.0034, 0.0246).move(-0.009, 0.0205, 0).intersect(sdf.box(0.08, 0.02, 0.03).move(0, 0.02, s * 0.0235), 0.001).mesh({ detail: 40 })), S.eye, { smooth: 180 }),
-      eyes: part([-1, 1].map((s) => form.sphere(0.0049).move(-0.0249, 0.0216, s * 0.0166)), S.eye), glint: part([-1, 1].map((s) => form.sphere(0.0014).move(-0.0289, 0.024, s * 0.0186)), S.cheek), beak: part(form.cylinder(0.0058, 0.017, { top: 0.0008, segments: 14 }).scale(1, 1, 0.8).rotate(0, 0, 98).move(-0.041, 0.0145, 0), S.beak),
-    }).move(-0.031, 0.082, 0),
+      skull: part(skull.mesh({ detail: 84 }), S.titface, { smooth: 180 }),
+      eyes: part(both((s) => form.sphere(0.0056, { segments: 28 }).move(-0.0252, 0.0195, s * 0.0158)), S.eye), glint: part(both((s) => form.sphere(0.0017).move(-0.0297, 0.0223, s * 0.0176)), S.cheek),
+      beak: part([form.cylinder(0.0052, 0.0125, { top: 0.0006, segments: 16 }).scale(1, 1, 0.8).rotate(0, 0, 94).move(-0.0425, 0.0142, 0), form.cylinder(0.0042, 0.0095, { top: 0.0006, segments: 16 }).scale(1, 1, 0.8).rotate(0, 0, 84).move(-0.041, 0.0112, 0)], S.beak),
+    }).move(-0.029, 0.083, 0),
   });
 }
 

@@ -9,8 +9,8 @@ import { gait, lie, put, ramp, ramp3, settle, sheet, shafts, worn } from '../loo
 import { fence, mailbox, pole } from '../models/things';
 import { MOMENTS, STEPS } from '../story';
 
-/** He steps round the mailbox on his way on. */
-const aside = (x: number) => 0.52 * smooth(-0.75, 0.15, x) * (1 - 0.5 * smooth(1.2, 3, x));
+/** He steps round the mailbox on his way on, wide enough for the arm on that side. */
+const aside = (x: number) => 0.7 * smooth(-1.0, -0.3, x) * (1 - 0.5 * smooth(1.2, 3, x));
 const M = MOMENTS.routine;
 
 export default defineWorld(async (ctx) => {
@@ -18,7 +18,7 @@ export default defineWorld(async (ctx) => {
   look.hour({ ...HOURS.morning, sun: [-0.62, 0.45, 0.6], glare: '#f3e4ba', thick: 0.022 }, undefined, 0, [0, 0, 0]);
   look.dome();
   const way = (x: number, z: number) => Math.abs(z - aside(x)), spot = (x: number, z: number) => Math.hypot((x + 0.98) / 1.25, z), height = lie((x, z) => Math.min(way(x, z), spot(x, z)), 0.13);
-  land(look, 60, 60, height, '#7a8350', { ...worn('min(abs(p.y - 0.52 * smoothstep(-0.75, 0.15, p.x)), length((p - vec2(-0.98, 0.0)) / vec2(1.7, 1.25)))', '#a8956c', 0.24), cells: [140, 140], at: [0, -16] });
+  land(look, 60, 60, height, '#7a8350', { ...worn('min(abs(p.y - 0.7 * smoothstep(-1.0, -0.3, p.x)), length((p - vec2(-0.98, 0.0)) / vec2(1.7, 1.25)))', '#a8956c', 0.24), cells: [140, 140], at: [0, -16] });
   grass(look, { count: 76000, seeds: 0.16, ground: height, dark: '#4c5d31', light: '#a3a85c', place: (r) => {
     const z = 4.2 - r() ** 1.35 * 17, w = 4.4 + (4.2 - z) * 0.55, x = r.range(-w, w), d = Math.min(way(x, z), spot(x, z) * 0.75);
     if (d < 0.3 && r() < 0.94) return null;
@@ -45,7 +45,7 @@ export default defineWorld(async (ctx) => {
     update(t) {
       const p = move(t), r = p.rock, stand = smooth(0.95, 1.6, t) * (1 - smooth(4.7, 5.2, t));
       const peer = ramp(t, [1.05, 0], [1.6, 1], [2.1, 1], [2.5, 0]), bag = ramp(t, [2.1, 0], [2.6, 1], [3.35, 1], [3.75, 0]), tip = ramp(t, [M.touch - 0.05, 0], [M.tip + 0.12, 1], [M.tip + 0.38, 1], [4.95, 0]);
-      const breath = 0.6 * Math.sin(t * 2.1) * stand;
+      const breath = 0.6 * Math.sin(t * 2.1) * stand, past = smooth(-0.95, -0.7, p.x!) * (1 - smooth(0.6, 0.95, p.x!));
       const neck = ramp3(t, [1.05, [0, 0.25, 0.22]], [1.6, [0.0, 0.16, 0.36]], [2.1, [0, 0.165, 0.36]], [2.6, [-0.05, 0.22, 0.22]], [3.35, [-0.05, 0.22, 0.22]], [3.8, [0, 0.27, 0.19]], [M.tip + 0.12, [0, 0.235, 0.27]], [4.95, [0, 0.25, 0.22]]);
       const lean = p.lean! + 9 * peer + 2 * bag - 3 * stand * (1 - peer) + 4 * tip + breath * 0.5;
       const nod = 7 + 14 * peer + 30 * bag + 19 * tip + settle(t - 1.6, 1.5), turn = -34 * bag + 5 * peer * Math.sin(t * 3.4);
@@ -56,7 +56,7 @@ export default defineWorld(async (ctx) => {
       const R = route(t, [2.05, rest], [M.flap, atBag], [2.8, inBag], [3.15, inBag], [M.shut + 0.1, atBag], [M.touch, atCap], [M.tip + 0.45, atCap], [5.0, rest]);
       bertil.set({
         ...p, lean, roll: p.roll! * p.on, neck, head: [nod, turn + 3 * r, -2.5 * r * p.on - 5 * peer + 3 * bag], twist: p.twist! * p.on - 5 * bag,
-        hands: { R, L: between({ swing: 6 - 17 * r }, { swing: 10, bent: 0.09 }, stand) },
+        hands: { R, L: between({ swing: 6 - 17 * r }, { swing: 10, bent: 0.09 }, Math.max(stand, 0.75 * past)) },
         bag: { swing: 5 * r + settle(t - 1.45, 5, 7), flap: ramp(t, [M.flap, 0], [M.flap + 0.28, 128], [M.shut - 0.25, 128], [M.shut, 0]), lift: 0.012 * bag }, lamp: 0.5 + 0.25 * peer + 0.12 * bag,
       });
       door.rotation.z = ((112 + 2 * Math.sin(t * 1.7)) * Math.PI) / 180;
