@@ -76,5 +76,5 @@ test('still takes a scale, sheet a stretch of time, and model shows a Kiln file'
   const report = JSON.parse(good('model', join(dir, 'cube.ts'), '-o', join(dir, 'cube.glb'), '--json'));
   assert.deepEqual([report.size, report.triangles, report.parts[0].closed], [[1, 2, 3], 12, true]);
   assert.equal(readFileSync(join(dir, 'cube.glb')).toString('latin1', 0, 4), 'glTF');
-  for (const wrong of [['still', dir, '--scale', '9'], ['still', dir, '--scale', '2', '--draft'], ['sheet', dir, '--from', '2'], ['model', join(dir, 'cube.ts'), '-o', 'x.obj']]) assert.equal(cli(...wrong).status, 2, wrong.join(' '));
+  for (const wrong of [['still', dir, '--scale', '9'], ['still', dir, '--scale', '2', '--draft'], ['sheet', dir, '--from', '2'], ['model', join(dir, 'cube.ts'), '-o', 'x.fbx']]) assert.equal(cli(...wrong).status, 2, wrong.join(' '));
 });

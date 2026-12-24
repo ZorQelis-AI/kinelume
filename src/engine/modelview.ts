@@ -7,12 +7,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { Browser } from 'puppeteer-core';
 import type { Anim } from '../shared/anim';
+import type { FileKind } from '../shared/filekinds';
 import type { Finding, ModelReport, VideoDoc } from '../shared/types';
 import { defineTheme } from '../authoring/theme';
 import { closeBrowser, launch, type GlMode } from './browser';
-import { bundlePages, bundleWorld, BuildError, projectRoot } from './bundle';
+import { bundlePages, bundleWorld, BuildError, projectRoot, real, within } from './bundle';
 import { CompositorPage } from './compositor';
 import { SessionError } from './errors';
+import { modelFindings } from './findings';
 import { openPage, until } from './page';
 import { FRAMEWORK_MODULES } from './paths';
 import { contained, serve } from './server';
@@ -24,6 +26,10 @@ export interface ViewModelOptions {
   sheet?: boolean;
   /** Also make a GLB file. */
   glb?: boolean;
+  /** Also make a file of this kind. */
+  file?: FileKind;
+  /** What an OBJ calls its file of materials. */
+  materials?: string;
   /** Width of one view in pixels (default 640). */
   size?: number;
   gl?: GlMode;
@@ -38,6 +44,9 @@ export interface ModelView {
   /** PNG: six views. */
   sheet: Buffer | null;
   glb: Buffer | null;
+  /** The file of the kind asked for, and for an OBJ its materials. */
+  file: Buffer | null;
+  mtl: Buffer | null;
 }
 
 /** Where the camera stands, seen from the middle of the model. */
@@ -50,10 +59,10 @@ const ASPECT = 4 / 3;
 
 /** The folder a model's paths start from: the nearest one with a video in it, else its own. */
 function homeOf(file: string) {
-  const top = projectRoot(dirname(file));
+  const top = projectRoot(dirname(file)); // as the disk has it, so ask the same way
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     if (['video.tsx', 'index.tsx', 'video.jsx', 'index.jsx'].some((name) => existsSync(join(dir, name)))) return dir;
-    if (dir === top || dirname(dir) === dir || relative(top, dir).startsWith('..')) return dirname(file);
+    if (real(dir) === top || dirname(dir) === dir || !within(top, real(dir))) return dirname(file);
   }
 }
 
@@ -99,21 +108,6 @@ function sheetDocument(src: string, props: unknown, report: ModelReport, size: n
   };
 }
 
-/** From this many triangles on, a model slows drawing down. */
-export const HEAVY = 300_000;
-
-/** Problems of a model as findings. */
-export function modelFindings(src: string, report: ModelReport): Finding[] {
-  const out = report.problems.map(({ part, message, fix }): Finding => ({ level: 'warning', code: 'model-defect', element: `${src} ${part}`, message, fix }));
-  if (report.triangles > HEAVY) {
-    const [largest] = [...report.parts].sort((a, b) => b.triangles * b.copies - a.triangles * a.copies);
-    out.push({
-      level: 'warning', code: 'heavy-model', element: src, message: `The model has ${report.triangles} triangles, ${largest!.triangles * largest!.copies} of them in "${largest!.name}".`,
-      fix: 'Use fewer segments or less detail, or .simplify(tolerance).',
-    });
-  }
-  return out;
-}
 
 /** Builds a model file and looks at it from all sides. Throws SessionError when it cannot be built. */
 export async function viewModel(path: string, options: ViewModelOptions = {}): Promise<ModelView> {
@@ -121,7 +115,7 @@ export async function viewModel(path: string, options: ViewModelOptions = {}): P
   if (!existsSync(file)) throw new Error(`No such file: ${file}`);
   const project = homeOf(file);
   const src = relative(project, file).replace(/\\/g, '/');
-  const { props = {}, sheet: draw = true, glb = false, size = 640, gl, allowPaths, log = () => {} } = options;
+  const { props = {}, sheet: draw = true, glb = false, file: kind = glb ? 'glb' : undefined, materials, size = 640, gl, allowPaths, log = () => {} } = options;
   if (!(size >= 160 && size <= 2048)) throw new Error(`size must be from 160 to 2048, not ${size}.`);
   const work = await mkdtemp(join(tmpdir(), 'kinelume-model-'));
   const findings: Finding[] = [];
@@ -140,9 +134,9 @@ export async function viewModel(path: string, options: ViewModelOptions = {}): P
     const page = await openPage(await browser, `${server.url}/comp.html`, { note, log });
     await until(page, 'typeof window.__setup === "function"');
     await page.addScriptTag({ url: `/build/${script}` });
-    const made = (await page.evaluate((s, p, g) => (window as any).__inspectModel(s, p, g), src, props as never, glb).catch((error: Error) => {
+    const made = (await page.evaluate((s, p, k, m) => (window as any).__inspectModel(s, p, k, m), src, props as never, kind ?? null, materials).catch((error: Error) => {
       throw new SessionError([...findings, { level: 'error', code: 'model', element: src, message: error.message.split('\n')[0]!, fix: 'Check the model file and the paths it loads.' }]);
-    })) as { report: ModelReport; glb: string | null };
+    })) as { report: ModelReport; file: string | null; mtl: string | null };
     findings.push(...modelFindings(src, made.report));
     let sheet: Buffer | null = null;
     if (draw && made.report.triangles) {
@@ -156,7 +150,8 @@ export async function viewModel(path: string, options: ViewModelOptions = {}): P
       await comp.check();
       sheet = await comp.sheet();
     }
-    return { report: made.report, findings, sheet, glb: made.glb === null ? null : Buffer.from(made.glb, 'base64') };
+    const bytes = (text: string | null) => (text === null ? null : Buffer.from(text, 'base64')), written = bytes(made.file);
+    return { report: made.report, findings, sheet, glb: kind === 'glb' ? written : null, file: written, mtl: bytes(made.mtl) };
   } catch (error) {
     if (error instanceof BuildError) throw new SessionError(error.findings);
     throw error;

@@ -1,4 +1,5 @@
 // GLSL for the compositor. 2D is blended the way browsers blend (in sRGB), so HTML looks as authored.
+import { GRADE_VECTORS, gradeGLSL } from '../shared/grade';
 
 export const fullscreen = /* glsl */ `
 varying vec2 vUv;
@@ -30,7 +31,9 @@ uniform vec2 uTexel, uSpan, uResolution;
 uniform int uClips;
 uniform mat3 uClipFrom[${CLIPS}];
 uniform vec4 uClipRect[${CLIPS}], uClipRadii[${CLIPS}];
+uniform vec4 uGrade[${GRADE_VECTORS}];
 varying vec2 vUv;
+${gradeGLSL}
 
 // Four taps spread over the texels that one pixel covers. At one texel per pixel they fall together and the photograph is
 // shown exactly as it was taken.
@@ -70,6 +73,7 @@ void main() {
   if (uGlow > 0.0) color += soft(uGlow * 2.0) * min(1.0, uGlow / 14.0);
   if (uReveal < 1.0) color *= smoothstep(0.0, 0.1, uReveal * 1.1 - (vUv.x - uSpan.x) / uSpan.y);
   for (int i = 0; i < ${CLIPS}; i++) if (i < uClips) color *= inside(uClipFrom[i], uClipRect[i], uClipRadii[i]);
+  if (uGrade[4].w > 0.5 && color.a > 0.0) color.rgb = graded(color.rgb / color.a, uGrade) * color.a;
   gl_FragColor = color * uOpacity;
 }`;
 
@@ -312,7 +316,9 @@ void main() {
 
 export const postFragment = /* glsl */ `
 uniform sampler2D uMap, uBloom1, uBloom2, uBloom3;
-uniform float uBloom, uGrain, uVignette, uAberration, uExposure, uContrast, uSaturation, uTemperature, uSeed, uAspect, uTransparent, uLutAmount, uLutSize;
+uniform float uBloom, uGrain, uVignette, uAberration, uExposure, uContrast, uSaturation, uTemperature, uSeed, uAspect, uTransparent, uLutAmount, uLutSize, uHalation, uLetterbox;
+uniform vec4 uGrade[${GRADE_VECTORS}];
+${gradeGLSL}
 uniform highp sampler3D uLut;
 varying vec2 vUv;
 // Even noise for whole pixel coordinates (Dave Hoskins); simpler hashes leave a visible weave on flat areas.
@@ -329,14 +335,18 @@ void main() {
     c = a > 0.0 ? c / a : vec3(0.0);
   }
   c += (texture2D(uBloom1, vUv).rgb + texture2D(uBloom2, vUv).rgb + texture2D(uBloom3, vUv).rgb) * uBloom * 0.45;
+  if (uHalation > 0.0) { vec3 h = texture2D(uBloom2, vUv).rgb * 0.6 + texture2D(uBloom3, vUv).rgb; c += vec3(1.0, 0.22, 0.05) * max(max(h.r, h.g), h.b) * uHalation * 0.5; }
   c *= exp2(uExposure);
   c = (c - 0.5) * (1.0 + uContrast) + 0.5;
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.0 + uSaturation);
   c *= vec3(1.0 + 0.08 * uTemperature, 1.0, 1.0 - 0.08 * uTemperature);
+  if (uGrade[4].w > 0.5) c = graded(c, uGrade);
   if (uLutAmount > 0.0) c = mix(c, texture(uLut, clamp(c, 0.0, 1.0) * ((uLutSize - 1.0) / uLutSize) + 0.5 / uLutSize).rgb, uLutAmount);
   c *= 1.0 - uVignette * smoothstep(0.35, 0.95, length(d * vec2(uAspect, 1.0)) / length(vec2(uAspect, 1.0)) * 2.0);
   c += (film(gl_FragCoord.xy + uSeed * 61.0) + film(gl_FragCoord.xy + uSeed * 61.0 + 311.0) - 1.0) * 0.75 * uGrain;
   c += (film(gl_FragCoord.xy + 17.0) - 0.5) / 255.0;
+  // The bars are black: no grain, no glow.
+  if (uLetterbox > 0.0) { vec2 keep = vec2(uLetterbox < uAspect ? uLetterbox / uAspect : 1.0, uLetterbox > uAspect ? uAspect / uLetterbox : 1.0) * 0.5; c *= step(abs(d.x), keep.x) * step(abs(d.y), keep.y); }
   gl_FragColor = vec4(c * step(0.0001, a), a);
 }`;
 
@@ -381,13 +391,3 @@ uniform sampler2D uMap;
 uniform float uOpacity;
 varying vec2 vUv;
 void main() { gl_FragColor = texture2D(uMap, vUv) * uOpacity; }`;
-
-/** Adds one sample of a 3D scene. Light too bright for the buffer arrives as infinity, which would spread as black dots. */
-export const gatherFragment = /* glsl */ `
-uniform sampler2D uMap;
-uniform float uOpacity;
-varying vec2 vUv;
-void main() {
-  vec4 c = texture2D(uMap, vUv);
-  gl_FragColor = clamp(c, 0.0, 8192.0) * uOpacity;
-}`;

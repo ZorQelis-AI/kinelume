@@ -1,8 +1,10 @@
 // Turns the raw scene report into a timed scene document: presets, cues, plane state.
 import { animProblem, easingProblem, evaluate, type Anim, type Easing, type Key } from './anim';
 import { exactFps, fpsProblem } from './format';
+import { gradeProblem, type Grade } from './grade';
+import { speedProblem } from './timemap';
 import type {
-  Finding, ObjectSpec, PlaneDoc, PresetName, Prop, RawDocument, RawPlane, SceneDoc, Theme, Tracks, Vec3, VideoDoc,
+  Effects, Finding, ObjectSpec, PlaneDoc, PresetName, Prop, RawDocument, RawPlane, SceneDoc, Theme, Tracks, Vec3, VideoDoc,
 } from './types';
 
 /** "Stays until the end". The document crosses into the browser as JSON, which cannot hold Infinity. */
@@ -174,6 +176,16 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
     bad(`${what} ${why}.`, scene, element);
     holder[key] = otherwise as T[keyof T];
   };
+  const graded = (grade: Grade | undefined, what: string, scene?: string, element?: string) => {
+    const why = gradeProblem(grade);
+    if (why) bad(`${what} ${why}.`, scene, element);
+    return !!grade && !why;
+  };
+  const effects = (e: Effects, scene: string): Effects => {
+    for (const key of ['halation', 'letterbox'] as const) if (e[key] !== undefined && !(Number.isFinite(e[key]) && e[key] >= 0)) { bad(`The effect ${key} is ${JSON.stringify(e[key])}: use a number${key === 'letterbox' ? ' like 2.39 (width by height)' : ' from 0 to 1'}.`, scene); delete e[key]; }
+    if (e.grade && !graded(e.grade, 'The grade', scene)) delete e.grade;
+    return e;
+  };
   const triple = (v: Vec3 | undefined, what: string, scene: string, element: string) => {
     if (v) for (const k of [0, 1, 2] as const) checked(v, k, 0, `${what} ${'xyz'[k]}`, scene, element);
   };
@@ -189,6 +201,8 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
       triple(motion.position, `The position of "${part}":`, scene, element);
       triple(motion.rotation, `The rotation of "${part}":`, scene, element);
       for (const key of ['scale', 'glow', 'visible'] as const) checked(motion, key, 1, `The ${key} of "${part}"`, scene, element);
+      triple(motion.reach, `The place that "${part}" reaches for:`, scene, element);
+      for (const shape of Object.keys(motion.morphs ?? {})) checked(motion.morphs, shape, 0, `The shape "${shape}" of "${part}"`, scene, element);
     }
     for (const [finish, look] of Object.entries(o.materials)) checked(look, 'intensity', 2, `The intensity of "${finish}"`, scene, element);
   };
@@ -343,7 +357,7 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
     duration: s.duration,
     ...spans[i]!,
     transition: i === 0 ? null : s.transition,
-    effects: { ...theme.effects, ...s.effects },
+    effects: effects({ ...theme.effects, ...s.effects }, s.id),
     camera: s.camera,
     layers: s.layers.map((layer) => {
       if (layer.kind !== 'html') return layer;
@@ -364,6 +378,7 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
           exit: m.exit ? preset(m.exit, exitDuration, distance, theme.motion.ease, true) : {},
           exitStart: m.exit ? until - exitDuration : FOREVER,
           blend: m.blend ?? 'normal',
+          ...(graded(m.grade, `The grade of "${p.id}"`, s.id, p.id) ? { grade: m.grade } : {}),
           depth: m.depth ?? 0,
           capture: { key: null, scale: 1 },
         };
@@ -383,7 +398,12 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
     }),
   }));
 
-  const audio = [...raw.audio, ...raw.scenes.flatMap((s) => s.audio)].map((a) => ({
+  const audio = [...raw.audio, ...raw.scenes.flatMap((s) => s.audio)].map((a) => {
+    const wrong = speedProblem(a.speed);
+    if (!wrong) return a;
+    bad(`The speed of ${a.src ?? a.type} ${wrong}.`, a.scene ?? undefined);
+    return { ...a, speed: undefined };
+  }).map((a) => ({
     ...a,
     gain: Number.isFinite(a.gain) ? Math.max(0, Math.min(4, a.gain)) : 1,
     ...(a.pan === undefined ? {} : { pan: Number.isFinite(a.pan) ? Math.max(-1, Math.min(1, a.pan)) : 0 }),
@@ -401,6 +421,15 @@ export function sceneOf(doc: VideoDoc, frame: number): number {
   for (let i = doc.scenes.length - 1; i > 0; i--) if (frame >= doc.scenes[i]!.first) return i;
   return 0;
 }
+
+/** The share of a frame's time that the shutter is open when a video has motion blur. */
+export const SHUTTER = 0.5;
+/**
+ * Whether the scene before is still seen `local` seconds into a scene: during the transition, and in the frame after it
+ * while an open shutter reaches back. The engine loads by this and the compositor draws by it.
+ */
+export const overlaps = (scene: VideoDoc['scenes'][number], local: number, fps: number, motionBlur: number): boolean =>
+  !!scene.transition && local - (motionBlur > 1 ? SHUTTER / 2 / fps : 0) < scene.transition.duration;
 
 /** A small whole number from a name: the same scene gets the same grain and random numbers wherever it stands. */
 export function seedOf(name: string): number {

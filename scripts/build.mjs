@@ -35,6 +35,9 @@ await build({
   banner: { js: "import { createRequire as kinelumeRequire } from 'node:module'; const require = kinelumeRequire(import.meta.url);" },
 });
 await build({ ...node, packages: 'external', entryPoints: [join(root, 'src/audio/mixer.ts')], outfile: join(dist, 'mixer.mjs') });
+// The parts a Node program can import by itself. Node reads no TypeScript inside node_modules, and of three.js Kiln needs
+// a small part, so it goes in: the whole of it takes longer to load than a model takes to build.
+await build({ ...node, sourcemap: false, minify: true, keepNames: false, entryPoints: { kiln: join(root, 'src/kiln/index.ts'), edit: join(root, 'src/edit/index.ts'), score: join(root, 'src/score/index.ts') }, outdir: dist, outExtension: { '.js': '.mjs' }, external: ['manifold-3d', 'opentype.js'] });
 // The same settings as `shared` in src/engine/bundle.ts.
 for (const [name, source] of [['compositor', 'src/compositor/main.ts'], ['prelude', 'src/stage/prelude.ts'], ['preview', 'src/preview/client.ts']]) {
   await build({
@@ -67,7 +70,7 @@ async function put(file) {
 }
 const made = filesIn(dist);
 // What the programs load goes in before the programs themselves.
-const programs = made.filter((file) => /^(cli|node|index|mixer)\.mjs$/.test(file));
+const programs = made.filter((file) => /^(cli|node|index|mixer|kiln|edit|score)\.mjs$/.test(file));
 for (const file of [...made.filter((f) => !programs.includes(f)), ...programs]) await put(file);
 const stale = filesIn(target).filter((file) => !made.includes(file));
 if (stale.length) {

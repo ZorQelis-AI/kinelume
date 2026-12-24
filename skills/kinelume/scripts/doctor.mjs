@@ -17,7 +17,7 @@ const wantJson = process.argv.includes('--json');
 const wantSmoke = process.argv.includes('--smoke');
 const checks = [];
 /** The KineLume version these instructions were written for. */
-const DOCUMENTED = '0.4';
+const DOCUMENTED = '0.5';
 const add = (name, level, detail, fix) => checks.push({ name, level, detail, ...(fix ? { fix } : {}) });
 
 const run = (command, args, options = {}) => {

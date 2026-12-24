@@ -100,6 +100,36 @@ footer { grid-area: desk; border-top: 1px solid var(--line); background: var(--d
 #wave { display: block; width: 100%; height: 30px; margin-top: 4px; }
 #marks i { position: absolute; top: 9px; width: 7px; height: 7px; margin-left: -3px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--desk); }
 #marks i.error { background: var(--bad); }
+#table { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+#names { display: none; }
+#scroll { overflow: auto hidden; padding-top: 24px; margin-top: -16px; }
+#editbar { display: flex; align-items: center; gap: 2px; min-height: 34px; margin-top: 2px; }
+#editbar[hidden] { display: none; }
+#editbar button:disabled { opacity: 0.4; cursor: default; }
+#editbar button[aria-pressed=true] { color: var(--lamp); }
+#editsay { flex: 1; color: var(--bad); padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.editing #strip { height: 44px; }
+.editing #wave { display: none; }
+.editing #names { display: grid; grid-auto-rows: 34px; align-content: end; padding-right: 8px; }
+.name { display: grid; place-items: center end; color: var(--soft); font-size: 11.5px; }
+.row { position: relative; height: 34px; border-top: 1px solid var(--line); cursor: default; }
+.row.quiet { opacity: 0.45; }
+.clip { position: absolute; top: 3px; bottom: 3px; padding: 0 8px; border-radius: 5px; overflow: hidden; text-align: left; font-size: 11.5px; touch-action: none; box-shadow: inset 0 0 0 1px var(--line), 1px 0 0 var(--desk); --tone: 34 45%; background: hsl(var(--tone) 24%); color: #f4eee4; }
+.clip:hover { background: hsl(var(--tone) 29%); }
+.graphics .clip { --tone: 12 38%; }
+.audio .clip { --tone: 168 26%; }
+.clip.chosen { box-shadow: inset 0 0 0 2px var(--lamp); }
+.clip.off { opacity: 0.35; }
+.clip span { position: relative; white-space: nowrap; text-shadow: 0 1px 2px rgb(0 0 0 / 0.7); pointer-events: none; }
+.clip canvas { position: absolute; inset: 3px 0; width: 100%; height: calc(100% - 6px); color: hsl(168 40% 62% / 0.6); pointer-events: none; }
+.clip .turn { position: absolute; inset: 0 auto 0 0; background: linear-gradient(to top right, rgb(0 0 0 / 0.5) 49%, transparent 51%); pointer-events: none; }
+.locked .clip { cursor: not-allowed; }
+#clipform h3 { margin: 4px 6px 0; font: 600 14px 'Space Grotesk', Inter, sans-serif; overflow-wrap: anywhere; }
+#clipform .soft { margin: 0 6px 10px; color: var(--soft); overflow-wrap: anywhere; }
+#clipform label { display: grid; grid-template-columns: 104px minmax(0, 1fr) 40px; gap: 8px; align-items: center; min-height: 32px; padding: 0 6px; }
+#clipform input { width: 100%; accent-color: var(--lamp); font: inherit; color: inherit; }
+#clipform input[type=number] { background: var(--room); border: 1px solid var(--line); border-radius: 7px; padding: 4px 8px; }
+#clipform output { color: var(--soft); text-align: right; }
 #head { position: absolute; top: 4px; bottom: 0; width: 2px; margin-left: -1px; background: var(--lamp); pointer-events: none; }
 #head::before { content: ''; position: absolute; top: 0; left: -4px; border: 5px solid transparent; border-top-color: var(--lamp); }
 #hover { position: absolute; top: -20px; transform: translateX(-50%); padding: 2px 7px; border-radius: 6px; background: var(--ink); color: var(--room); font-size: 11.5px; white-space: nowrap; pointer-events: none; }
@@ -125,6 +155,7 @@ footer { grid-area: desk; border-top: 1px solid var(--line); background: var(--d
     <button role="tab" id="tab-problems" aria-controls="problems" aria-selected="true">Problems</button>
     <button role="tab" id="tab-cuelist" aria-controls="cuelist" aria-selected="false" tabindex="-1">Cues</button>
     <button role="tab" id="tab-props" aria-controls="props" aria-selected="false" tabindex="-1">Props</button>
+    <button role="tab" id="tab-clip" aria-controls="clippanel" aria-selected="false" tabindex="-1" hidden>Clip</button>
   </div>
   <div role="tabpanel" id="problems" aria-labelledby="tab-problems"></div>
   <div role="tabpanel" id="cuelist" aria-labelledby="tab-cuelist" hidden></div>
@@ -135,6 +166,7 @@ footer { grid-area: desk; border-top: 1px solid var(--line); background: var(--d
       <div class="row"><button class="main">Apply</button><button type="button" id="defaults">Use the defaults</button></div>
     </form>
   </div>
+  <div role="tabpanel" id="clippanel" aria-labelledby="tab-clip" hidden><div id="clipform"></div></div>
 </aside>
 <footer>
   <div class="transport">
@@ -147,9 +179,19 @@ footer { grid-area: desk; border-top: 1px solid var(--line); background: var(--d
       <button id="mute" aria-pressed="false" title="Sound on or off (M)">Mute</button>
     </div>
   </div>
-  <div id="line" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0">
-    <div id="cues"></div><div id="strip"></div><canvas id="wave"></canvas><div id="marks"></div><div id="head"></div><div id="hover" class="num" hidden></div>
+  <div id="editbar" hidden>
+    <button id="split" title="Cut at the playhead (S)">Split</button>
+    <button id="remove" title="Remove the chosen clip (Delete)">Remove</button>
+    <select id="slower" aria-label="Speed of the chosen clip" title="Speed of the chosen clip"><option value="">Speed</option><option value="-1">Backwards</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option><option value="4">4×</option></select>
+    <button id="ripple" aria-pressed="false" title="Everything after a change moves with it (R)">Ripple</button>
+    <button id="undo">Undo</button><button id="redo">Redo</button>
+    <span id="editsay" role="alert"></span>
+    <button id="wider" title="See more of it (-)" aria-label="Zoom out">−</button><button id="closer" title="See it closer (+, or Ctrl and the wheel)" aria-label="Zoom in">+</button>
   </div>
+  <div id="table"><div id="names"></div><div id="scroll">
+  <div id="line" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0">
+    <div id="cues"></div><div id="strip"></div><canvas id="wave"></canvas><div id="rows"></div><div id="marks"></div><div id="head"></div><div id="hover" class="num" hidden></div>
+  </div></div></div>
 </footer>
 <script src="/client.js"></script>
 </body>

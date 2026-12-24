@@ -5,6 +5,7 @@ import type { Props, VideoDefinition } from '../index';
 import { checkFormat } from '../shared/format';
 import { VideoContext, liveClock, seekers } from '../authoring/context';
 import { seedOf } from '../shared/timeline';
+import { sourceTime, type Speed } from '../shared/timemap';
 import type { Clip, Finding, MotionSpec, RawDocument, RawLayer, RawPlane, RawScene, Rect, TextInfo } from '../shared/types';
 
 /** Space around each frame so elements resting partly off screen can still be photographed. */
@@ -23,7 +24,7 @@ function seekVideo(v: HTMLVideoElement, t: number): Promise<void> {
   const from = Number(v.dataset.klFrom) || 0;
   const at = Number(v.dataset.klAt) || 0;
   const length = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity;
-  let time = from + Math.max(0, t - at);
+  let time = Math.max(0, sourceTime(Math.max(0, t - at), from, v.dataset.klSpeed ? JSON.parse(v.dataset.klSpeed) as Speed : 1));
   time = v.dataset.klLoop === '1' && Number.isFinite(length) ? time % length : Math.min(time, Math.max(0, length - 0.001));
   // Just inside the frame, not on its first instant: file times are rounded to microseconds or milliseconds, and a
   // moment that lands a hair before a frame shows the one before it.
@@ -588,21 +589,44 @@ export async function mount(definition: VideoDefinition) {
     });
   }
 
-  /** With `knockOut`, the element keeps its own fills but its text becomes invisible (for contrast checks). */
-  function isolate(id: string, knockOut = false) {
-    const entry = elements.get(id);
-    if (!entry) throw new Error(`Unknown plane ${id}`);
-    const { element, kind } = entry;
+  let shown = '';
+  /**
+   * Leaves out of the page's painting all scenes but these: with a film of twelve scenes that is most of the work of
+   * every photograph. Nothing in them is lost, as it would be with `display: none`. For the page that elements are drawn from.
+   */
+  function only(indices: number[]) {
+    const wanted = indices.join();
+    if (wanted === shown) return;
+    shown = wanted;
+    scenes().forEach((el, i) => { if (indices.includes(i)) el.style.removeProperty('content-visibility'); else el.style.setProperty('content-visibility', 'hidden'); });
+  }
+
+  /**
+   * Shows one element by itself, or several that do not touch each other. With `knockOut`, an element keeps its own fills
+   * but its text becomes invisible (for contrast checks).
+   */
+  function isolate(ids: string | string[], knockOut = false) {
+    const entries = [ids].flat().map((id) => { const entry = elements.get(id); if (!entry) throw new Error(`Unknown plane ${id}`); return entry; });
     // Keep content changes that have not been photographed yet; isolation itself is not one.
     for (const watcher of watchers.values()) if (consume(watcher)) watcher.stale = true;
     restore();
-    set(element, 'visibility', 'visible');
-    if (kind !== 'texture') for (const nested of all(element, PLANE)) set(nested, 'visibility', 'hidden');
-    // Hidden is not enough for an SVG filter that makes its own picture (feTurbulence, feFlood, feImage): Chrome paints it all
-    // the same. Everything beside the element is made see-through as well; what is around it cannot be, or it would go too.
-    for (const other of [...scenes(), ...all<HTMLElement>(document, '.kl-layer'), ...all<HTMLElement>(document, PLANE)]) {
-      if (!other.contains(element) && (kind === 'texture' ? !element.contains(other) : true)) set(other, 'opacity', '0');
+    for (const { element, kind } of entries) {
+      set(element, 'visibility', 'visible');
+      if (kind !== 'texture') for (const nested of all(element, PLANE)) if (!entries.some((e) => e.element === nested)) set(nested, 'visibility', 'hidden');
     }
+    // Hidden is not enough for an SVG filter that makes its own picture (feTurbulence, feFlood, feImage): Chrome paints it all
+    // the same. Everything beside the elements is made see-through as well; what is around one cannot be, or it would go too.
+    const clear = (within: ParentNode, selector: string) => {
+      for (const other of all(within, selector)) {
+        if (entries.some(({ element }) => other.contains(element))) { if (selector !== PLANE) clear(other, selector === '.kl-scene' ? '.kl-layer' : PLANE); }
+        else if (!entries.some(({ element, kind }) => kind === 'texture' && element.contains(other))) set(other, 'opacity', '0');
+      }
+    };
+    clear(document, '.kl-scene');
+    for (const { element, kind } of entries) prepareOne(element, kind, knockOut);
+  }
+
+  function prepareOne(element: HTMLElement, kind: 'plane' | 'base' | 'texture', knockOut: boolean) {
     // The compositor cuts it off itself (see clipsOf), so photograph the element whole.
     if (kind === 'plane') for (let p = element.parentElement; p && !p.classList.contains('kl-scene'); p = p.parentElement) {
       const s = getComputedStyle(p);
@@ -686,5 +710,5 @@ export async function mount(definition: VideoDefinition) {
     return changed(ids);
   };
 
-  (window as any).__kl = { collect, seek, prepare, textAt, changed, isolate, restore, fingerprint, size: { width: video.width, height: video.height }, props };
+  (window as any).__kl = { collect, seek, prepare, textAt, changed, isolate, only, restore, fingerprint, size: { width: video.width, height: video.height }, props };
 }

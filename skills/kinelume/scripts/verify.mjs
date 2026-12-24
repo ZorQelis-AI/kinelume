@@ -5,7 +5,8 @@
 //                               [--silent-ok] [--json]
 //                               [--share [out.mp4]] [--max-mb 25]
 //
-// Reports: duration, frame count against duration, resolution, frame rate, codecs, colour tagging, the
+// Reports: duration, frame count against duration, resolution, whether a large picture holds detail of its size or was
+// enlarged, frame rate, codecs, colour tagging, the
 // audio track and its loudness (integrated LUFS, loudness range, true peak). Exit code 1 when a problem
 // would be visible or audible to a viewer; 0 otherwise (warnings do not fail it).
 //
@@ -43,6 +44,22 @@ const run = (command, commandArgs, options = {}) => {
   return out;
 };
 
+/**
+ * The clearest thing in a large picture that a picture of half its width could not hold: the greatest difference (0 to
+ * 255) between a frame and itself made half as large and enlarged again, over ten frames. Real 4K with text or edges in
+ * focus was measured at 86 to 141; 1080p that somebody enlarged stays under 30, whatever its bitrate.
+ */
+function detail(target, duration) {
+  let most = 0;
+  for (let i = 0; i < 10; i++) {
+    const out = run('ffmpeg', ['-v', 'error', '-ss', String((duration * (i + 0.5)) / 10), '-i', target, '-frames:v', '1', '-filter_complex',
+      '[0:v]format=gray,split[a][b];[b]scale=trunc(iw/2):trunc(ih/2):flags=lanczos,scale=2*iw:2*ih:flags=lanczos[c];[a]crop=trunc(iw/2)*2:trunc(ih/2)*2[d];[d][c]blend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-',
+      '-f', 'null', '-']).stdout;
+    most = Math.max(most, Number(/YMAX=([\d.]+)/.exec(out)?.[1] ?? 0));
+  }
+  return most;
+}
+
 /** What ffprobe says about a file, plus loudness when there is audio. */
 function inspect(target) {
   const probe = run('ffprobe', ['-v', 'error', '-count_packets', '-show_entries',
@@ -64,6 +81,7 @@ function inspect(target) {
     },
     audio: audio && { codec: audio.codec_name, sampleRate: Number(audio.sample_rate), channels: audio.channels, duration: Number(audio.duration) },
   };
+  if (video && video.width * video.height > 3.2e6) info.detail = detail(target, info.video.duration || info.duration);
   if (audio) {
     const loud = run('ffmpeg', ['-hide_banner', '-nostats', '-i', target, '-vn', '-af', 'ebur128=peak=true', '-f', 'null', '-']).stderr;
     // ebur128 prints "-inf" for true silence.
@@ -88,6 +106,7 @@ function judge(info) {
   const expected = Math.round(v.fps * (v.duration || info.duration));
   if (Math.abs(v.frames - expected) > 1) bad('error', 'frame-count', `The video has ${v.frames} frames but ${(v.duration || info.duration).toFixed(2)} s at ${v.fps.toFixed(2)} fps should have about ${expected}; frames were dropped or repeated.`);
   if (v.width % 2 || v.height % 2) bad('warn', 'odd-size', `${v.width}×${v.height} has an odd side; H.264 players may refuse it.`);
+  if (info.detail !== undefined && info.detail < 34) bad('warn', 'enlarged', `The file is ${v.width}×${v.height}, but nothing in it is finer than a picture of half that size could show: it was probably enlarged, or everything is out of focus. Render the video itself at this size (kinelume render --size 4k) instead of enlarging a smaller file.`);
   if (v.pixFmt === 'yuvj420p' || v.range === 'pc') bad('warn', 'full-range', 'The video is tagged full-range (yuvj420p). Most players handle it, but some show washed-out or crushed colours; --share makes a limited-range copy.');
   if (v.matrix && v.matrix !== 'bt709') bad('warn', 'matrix', `The colour matrix is ${v.matrix}, not bt709; colours may shift slightly in some players.`);
   const a = info.audio;

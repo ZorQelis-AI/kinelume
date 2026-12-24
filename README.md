@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/images/hero.jpg" alt="KineLume: video, written as code" width="100%"></p>
 
-KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music is written as code too, with 59 instruments and 50 sound effects that KineLume plays itself; your own footage, recordings and 3D files work beside it. Captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
+KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music is written as code too, with 59 instruments and 54 sound effects that KineLume plays itself; your own footage, recordings and 3D files work beside it. Captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
 
 It is made for people who write code and for AI agents that write it for them.
 
@@ -20,7 +20,7 @@ export default defineVideo({
 });
 ```
 
-Version 0.4, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine. Not yet on npm.
+Version 0.5, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine. Not yet on npm.
 
 ## How it works
 
@@ -34,7 +34,7 @@ Contracts and internals: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Reasons: 
 
 <p align="center"><img src="brand/images/cover-lighthouse-wide.jpg" alt="A lighthouse at dusk: this lighthouse is a text file" width="100%"></p>
 
-This lighthouse is [one TypeScript file](films/lighthouse/models/lighthouse.ts): 38 parts, 200,000 triangles, no 3D software. Kiln has outlines, lettering and SVG logos, plates with rounded edges, turned and swept forms, gears that mesh, terrain, soft shapes that melt together, true booleans, shells and fillets. It names what is wrong with a model before you film it.
+This lighthouse is [one TypeScript file](films/lighthouse/models/lighthouse.ts): 38 parts, 200,000 triangles, no 3D software. Kiln has outlines, lettering and SVG logos, plates with rounded edges, turned and swept forms, gears that mesh, screw threads, terrain, soft shapes that melt together, cages to pull and smooth, true booleans, shells, fillets and bevels of anything, 34 real materials that need no pictures, and skeletons with skins for characters that walk and reach. It names what is wrong with a model before you film it.
 
 ```ts
 const wall = form.lathe(profile, { closed: true }).subtract(door, ...windows);
@@ -47,6 +47,27 @@ export default defineModel(() => model({ wall: part(wall, white), railing: part(
 ```powershell
 node bin/kinelume.mjs model films/lighthouse/models/lighthouse.ts
 ```
+
+### Kiln, Sculta and headless Blender
+
+[Sculta](https://github.com/wrong-nebula/sculta) is a small, fast modeler for agents; Blender can be run without its window. All three built the same twenty models: Sculta's own twelve tasks and its eight tests of cutting. Every file was then measured by the same program.
+
+| Metric | Headless Blender 5.1 | Sculta 0.4.7 | **Kiln** (KineLume 0.5) | Kiln against them |
+|---|---|---|---|---|
+| All twenty models in a program that is running, each to its `.glb` | 1,960 ms | 454 ms | **316 ms** | 6 times as fast as Blender, 1.4 times as fast as Sculta |
+| 40 holes cut one after another | 663 ms | 55 ms | **32 ms** | 20 times and 1.7 times as fast |
+| A plate with 100 holes | 143 ms | 119 ms | **82 ms** | 1.7 times and 1.5 times as fast |
+| A new process, from the command to the file (median) | 817 ms | **19 ms** | 126 ms | 6 times as fast as Blender; Sculta starts 6 times as fast as Kiln |
+| Closed models, volumes that agree | 20 of 20 | 20 of 20 | 20 of 20 | the same |
+| Most memory held | 231 MB | **14 MB** | 95 MB | less than half of Blender; Sculta needs the least |
+| Size on disk | 993 MB | 4.7 MB | **1.7 MB**, plus Node.js | |
+| Text to write for Sculta's twelve tasks | 4,750 characters | **1,440** | 2,520 | half of Blender's; Sculta's language is shorter |
+| Tools an agent has to know (MCP) | none of its own | 4 tools, 3.5 KB | **1 tool, 0.6 KB** (of KineLume's 8) | |
+| Materials | node graphs, baked to leave Blender | colour, metal, roughness | the same, and **34 real materials** without pictures: oak, marble, rust, leather | seen in KineLume; a `.glb` keeps their colour and shine |
+| Characters: skeletons, skins, other shapes to blend to | yes | no | **yes** | |
+| Licence | GPL | GPL 3.0 | **Apache 2.0** | |
+
+Measured on 24 December 2026 on one machine (i5-14400F, Windows 11, Node 24), one tool after the other in turn: seven rounds, two for Blender, whose booleans used its fastest solver. Closed means that every edge of the file joins as many faces one way as the other. Sculta was ahead on six of the smallest models, by a millisecond or two, and it also has things that Kiln does not: STEP files, more formats, tests of a model written beside it, and a picture drawn without a graphics card. If you need one small part in a new process, take Sculta; for objects that are seen, moved and filmed, Kiln was made. Run it yourself: [bench/kiln](bench/kiln).
 
 ## Start
 
@@ -102,6 +123,24 @@ node bin/kinelume.mjs add my-video C:\Users\me\Downloads\explosion.mov C:\Users\
 | 3D | GLB and glTF (Draco, meshopt and KTX2 too), FBX, OBJ, STL, PLY, USDZ: sized with `fit`, moved part by part, given new materials; HDR and EXR panoramas as light |
 | Looks and motion | `.cube` colour looks, Lottie animations, fonts, SRT and VTT captions |
 
+## Editing
+
+```powershell
+node bin/kinelume.mjs edit my-video/cut.json new my-video/footage/talk.mp4 my-video/footage/street.mp4 my-video/audio/mic.wav
+```
+
+```powershell
+node bin/kinelume.mjs edit my-video/cut.json silence talk
+```
+
+```tsx
+<Sequence edit={cut} parts={{ LowerThird }} />
+```
+
+An edit is a JSON file: tracks of clips, one clip to a line. Nothing is done to your media, everything can be undone, and version control shows what was cut. The command line has the operations of a cutting room (split, trim, ripple, roll, slip, slide, speed ramps, crossfades) and tools that listen and look: they take out pauses and words, find the cuts in finished footage, move cuts to the beat, and line up a camera with a microphone by their sound. `preview` shows the same tracks under the picture, to drag and trim by hand. Edits go to DaVinci Resolve, Premiere and Avid and back as OpenTimelineIO or EDL.
+
+Colour has wheels, rolls and single-colour changes for a scene or one clip. Sound has chains of effects (`fx="narrator"`, or your own list), buses, and music that makes room for speech only where the words are.
+
 ## Examples
 
 <p align="center"><img src="brand/images/films.jpg" alt="Four frames: a wolf before the rising sun, a jellyfish in the deep, a film projector, and a workbench where a video is made" width="100%"></p>
@@ -115,7 +154,9 @@ Whole films with their source. The objects are Kiln models, the water, fur and s
 | [descent](examples/descent) | 40 s. A drop of rain falls 2,400 metres to the floor of the sea |
 | [astra](examples/astra) | 36 s, 9:16. A wolf pack runs from first light to the stars, with real gaits and fur |
 
-[films/](films) has four shorter ones made for social media: a lighthouse that is a text file, one file that becomes 100 videos, an instrument played by marbles, and a film that shows its own rendering.
+<p align="center"><img src="brand/images/cover-twice-fired-wide.jpg" alt="Twice Fired: a small clay figure whose cracks glow from inside" width="100%"></p>
+
+[films/](films) has two stories and four shorter films. [Twice Fired](films/twice-fired) (113 s) is the largest: a clay figure, itself a small kiln, carries the last fire up a mountain, with a character on a skeleton, a pillar that bursts in slow motion, fire, smoke, cloth, a score and a narrator. [The Last Letter](films/last-letter) (55 s) is drawn in ink and paint. The four short ones were made for social media: a lighthouse that is a text file, one file that becomes 100 videos, an instrument played by marbles, and a film that shows its own rendering.
 
 ## Commands
 
@@ -125,11 +166,12 @@ Whole films with their source. The objects are Kiln models, the water, fur and s
 | `check <video>` | Finds defects; `--json` for agents; exit code 1 on errors |
 | `still <video> --at <s or cue>` | One frame as a PNG |
 | `sheet <video>` | Contact sheet, each frame labelled with its time; `--from` and `--to` for one movement |
-| `model <model.ts>` | A Kiln model from six sides, its parts and its defects; `-o x.glb` exports it |
+| `model <model.ts>` | A Kiln model from six sides, its parts and its defects; `-o x.glb` (or `.stl`, `.3mf`, `.obj`, `.ply`) exports it. `--trust` does so without a browser, for files you wrote |
 | `info <video>` | Size, scenes, cues, what needs the browser |
-| `render <video>` | Renders (formats below). `--draft`, `--motion-blur 4`, `--scale 2` (4K), `--no-cache`, `--no-check`, `--force`, `--workers 2` |
+| `render <video>` | Renders (formats below). `--draft`, `--size 4k`, `--motion-blur 4`, `--no-cache`, `--no-check`, `--force`, `--workers 2` |
 | `add <video> <file...>` | Brings sounds, footage, pictures, 3D models, fonts and looks into a project, says what they are and how to use them |
 | `preview <video>` | Plays the video with its sound in your browser and follows your edits; cues, findings and props beside it |
+| `edit <cut.json> ...` | Cuts footage and sound: split, trim, ripple, slip, speed, silences, sync, undo; `edit --help` |
 | `clean <video>` | Deletes the project's cache |
 | `mcp` | A local MCP server for agents (below) |
 
@@ -177,22 +219,39 @@ node bin/kinelume.mjs render video.tsx --batch rows.json -o "out/{index}-{name}.
 - **MCP**: `node bin/kinelume.mjs mcp` serves `kinelume_info`, `kinelume_check`, `kinelume_still` and `kinelume_sheet` (return the image), `kinelume_model`, `kinelume_render` (every format and setting) and `kinelume_validate_props` over stdio. Register that command with any MCP client.
 - **Node**: `import { renderVideo, renderStill, checkVideo, validateProps, viewModel, startPreview, Session } from 'kinelume/node'`. Renders take an `AbortSignal` and report progress; `session.reload(props)` reuses one session for many props.
 
-## Measured
+## KineLume, Remotion and HyperFrames
 
-All on one machine (RTX 5060 Ti, i5-14400F, Windows 11, Chrome 159, FFmpeg 2026-02), 10 s of 1080p at 30 fps, wall time from command to file. Other programs were running; swings of ±20% and more are normal here, so read these as indications, not a verdict.
+The same two ten-second scenes, 30 frames a second, written for each tool; from the command to the finished file.
 
-**Against other tools** (22 December 2026, version 0.4; the two scenes in `bench/`; four rounds, one tool at a time, in a rotating order; median, fastest in brackets; each rival at the better of two settings):
+| Metric | Remotion 4.0.551 | HyperFrames 0.10.60 | **KineLume 0.5** | KineLume against them |
+|---|---|---|---|---|
+| 4K, moving elements over steady content | 22.1 s | 24.5 s | **7.5 s** | 3 times as fast |
+| 4K, content that changes in every frame | 21.8 s | 24.6 s | **7.7 s** | 3 times as fast |
+| 1080p, moving elements | 10.6 s | 18.7 s | **3.9 s** | 2.7 and 4.8 times as fast |
+| 1080p, content that changes | 13.4 s | 19.1 s | **4.9 s** | 2.7 and 3.9 times as fast |
+| Processor time, 4K, moving elements | 48 s | 102 s | **16 s** | a third and a sixth |
+| Most memory, 4K, moving elements | 5.6 GB | 8.5 GB | **4.0 GB** | |
+| Size of that file | **2.7 MB** | 29 MB | 23 MB | each at its own default quality; Remotion's is the smallest |
+| 3D objects | bring your own models | bring your own models | **Kiln**, a modeler, is built in | |
+| Music and sound effects | files | files, found or generated by its own tools | files, or **written as code** and played by 59 instruments | |
+| Working on it by hand | a studio | a studio with a timeline, a desktop app | a live preview with a cutting table | theirs do more |
+| Rendering in the cloud, a player for web pages | **yes** | **yes** | no | |
+| Speech from text, transcription, cut-outs of people | transcription | **all three** | no, but it takes the files | |
+| Ready-made parts | templates and packages | **about 450 blocks** | a starter, four looks, recipes | |
+| Licence | free for people and firms of up to 3 | Apache 2.0 | Apache 2.0 | |
 
-| Scene | KineLume 0.4 | Remotion 4.0.551 | HyperFrames 0.10.60 |
-|---|---|---|---|
-| Moving elements over steady content ("cards") | **3.8 s** (3.6) | 10.5 s (10.3) | 16.9 s (15.6) |
-| Content that changes every frame ("live") | **4.4 s** (4.4) | 10.7 s (10.0) | 16.3 s (15.5) |
-| Processor time, cards | 11 s | 24 s | 58 s |
-| Peak memory, cards | 2.1 GB | 2.7 GB | 4.4 GB |
+Measured on 24 December 2026 on one machine (RTX 5060 Ti, i5-14400F, Windows 11): three rounds, one tool at a time, in a rotating order; the median, and for each rival the better of two settings. All three really draw 4K, and their text is equally sharp. Both scenes were written by KineLume's author and suit its design, the computer has a graphics card, and other programs were running: read this as one honest measurement, not as a verdict. The scenes and the script are in [bench/](bench).
 
-What this does not say: both scenes were written by KineLume's author and suit its design; the files are not of equal size (KineLume 9.6 MB, Remotion 2.6 MB, HyperFrames 5.4 MB: each at its own default quality); and it is one machine, with a graphics card. A fair public benchmark does not exist yet.
+## 4K
 
-**0.4 against 0.3** (the same machine, in turn; a 52-second film as a draft): empty cache 12.5 s instead of 23.4 s, nothing changed 1.5 s instead of 10.8 s, one scene edited 5.7 s instead of 15.3 s.
+`--size 4k` draws every element, every frame of footage and every sample of 3D at 3840 × 2160. Nothing is enlarged on the way: stripes one pixel wide come out one pixel wide, from every kind of layer. A frame of 3D is the mean of many samples; each small tile of the picture gets as many as it needs, so blur and glitter come out clean and flat areas cost little. Materials have marks as fine as a pixel, so 4K shows more of the wood, not the same wood larger.
+
+| Against a frame with 256 samples per pixel (five shots of [Twice Fired](films/twice-fired)) | Difference (higher is nearer) |
+|---|---|
+| KineLume in 4K | 46 to 51 dB |
+| KineLume in 1080p, enlarged to 4K | 43 to 47 dB |
+
+Heavy 3D takes its time: Twice Fired (113 s, 14 shots with 32 to 64 samples, fire and smoke) took 23 minutes in 4K, and [The Last Letter](films/last-letter) (55 s, painted) 12, while other programs used the same computer. FFmpeg's H.264 for 4K needs less than half the memory that x264 takes by itself, with the same picture.
 
 ## Caching
 
@@ -200,7 +259,7 @@ Photographs, scenes, meshes, the sound mix and the checks' verdicts are stored u
 
 ## Safety
 
-Project code runs only in headless Chrome, never in Node. It can reach nothing but the run's own local server: other addresses, WebSockets and EventSources are refused and reported, and imports must stay inside the project. The threat model, and what is not protected (a render service needs container isolation), are in [SECURITY.md](SECURITY.md).
+Project code runs only in headless Chrome, never in Node (except a model file that you name with `--trust`). It can reach nothing but the run's own local server: other addresses, WebSockets and EventSources are refused and reported, and imports must stay inside the project. The threat model, and what is not protected (a render service needs container isolation), are in [SECURITY.md](SECURITY.md).
 
 ## Tests
 
@@ -212,21 +271,21 @@ pnpm run typecheck
 pnpm test
 ```
 
-185 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+242 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 
 | | Status |
 |---|---|
 | Windows 11, NVIDIA GPU | Developed and tested |
-| Windows, no GPU (`--gl software`) | Tested here by forcing SwiftShader: works, about 13 times slower |
-| Linux, macOS | The whole test suite passes in CI (Ubuntu, macOS; WebGL on the CPU) as of 18 December 2026, before the 0.4 changes. Not tried on a graphics card there |
+| Windows, no GPU (`--gl software`) | The whole test suite passes here with WebGL on the processor; about 13 times slower |
+| Linux, macOS | The whole test suite runs in CI with WebGL on the processor; 0.4 passed it on 22 December 2026. Not tried on a graphics card there |
 
 ## Not in this version
 
-Distributed rendering, an embeddable player, a visual editor, HDR, transcription and text-to-speech (captions come from a file), a library of ready-made blocks, Remotion or HyperFrames project compatibility, skeletons and rigging for Kiln models, live (changing) content inside a 3D screen texture. The music and effects have been checked by measurement, not by ear.
+Distributed rendering, an embeddable player, a visual editor, HDR, transcription and text-to-speech (captions come from a file), a library of ready-made blocks, Remotion or HyperFrames project compatibility, live (changing) content inside a 3D screen texture. The music and effects have been checked by measurement, not by ear.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.4 and how to migrate.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.5.
 
 ## Licences
 

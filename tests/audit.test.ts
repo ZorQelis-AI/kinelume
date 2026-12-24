@@ -48,6 +48,17 @@ test('sound gains are made finite', () => {
   assert.deepEqual(doc.audio.map((a) => a.gain), [1, 4]);
 });
 
+test('colours, bars and speeds that cannot be are reported, and left out', () => {
+  for (const [grade, why] of [[{ exposure: '1' }, /exposure "1": use a number/], [{ only: { color: 'blue', saturation: 1 } }, /the colour "blue": write it as #rrggbb/], [{ brightness: 1 }, /no "brightness"/], [{ lift: [0, 1] }, /lift \[0,1\]/]] as const) {
+    const { doc, findings } = resolveDocument(document({}, { effects: { grade: grade as never, letterbox: NaN } }));
+    assert.ok(findings.some((f) => f.code === 'invalid-value' && why.test(f.message)), JSON.stringify(findings)); assert.ok(findings.some((f) => /letterbox/.test(f.message)));
+    assert.deepEqual([doc.scenes[0]!.effects.grade, doc.scenes[0]!.effects.letterbox], [undefined, undefined]);
+  }
+  assert.deepEqual(resolveDocument(document({}, { effects: { grade: { exposure: 0.2, gain: [1, 1.1, 1], only: { color: '#00f', hue: 10 } }, letterbox: 2.39 } })).findings, []);
+  const { doc, findings } = resolveDocument(document({ audio: [{ type: 'sfx', src: 'a.wav', at: 0, gain: 1, scene: null, speed: 'slow' as never }] }));
+  assert.match(findings[0]!.message, /speed of a\.wav is "slow"/); assert.equal(doc.audio[0]!.speed, undefined);
+});
+
 test('a partial theme keeps the defaults for everything left out', () => {
   const theme = defineTheme({ colors: { accent: '#ff0000' } });
   assert.equal(theme.colors.accent, '#ff0000');

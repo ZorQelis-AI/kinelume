@@ -183,6 +183,8 @@ Every use is another take (six in turn; `seed` picks one), so repeated clicks do
 | `chime` | 2.4 s | wind chimes, touched |
 | `zap` | 0.3 s | a falling electric tone |
 | `heartbeat` | 0.7 s | lub-dub |
+| `shatter` | 2.4 s | stone or clay that bursts, and its pieces coming down |
+| `ignite` | 3.2 s | a great fire that catches all at once |
 | `howl` | 3.6 s | a wolf, far away |
 | `gull` | 1.6 s | a seagull calls |
 | `chirp` | 0.7 s | one small bird, close by |
@@ -208,6 +210,8 @@ Every use is another take (six in turn; `seed` picks one), so repeated clicks do
 | `static` | a needle on an old record |
 | `drone` | a dark, slow tone |
 | `air` | the sound of a quiet room |
+| `rubble` | stones that roll and settle |
+| `flap` | heavy cloth in a strong wind |
 
 Choose what the picture shows: a lever is `switch`, not `click`; a page `page`, not `whoosh`. Places want a bed (`sea`, `rain`, `wind`, `hum`, `air`) at a gain of 0.2 to 0.6 under the music. Gains in practice: 0.4 to 0.7 for whooshes, clicks and ticks, 0.7 to 0.95 for impacts and booms. Not more than three loud effects within half a second.
 
@@ -221,6 +225,7 @@ Choose what the picture shows: a lever is `switch`, not `click`; a page `page`, 
 
 ## 7. Mixing and loudness
 
+- Every sound takes `fx` (a chain such as `voice`, `hall`, `telephone`, or your own list), `bus`, `duck` and, for files, `speed`: editing.md sections 5 and 7. `<Bus>` gives a group one fader and one chain.
 - Music, effects and voice are summed; the music ducks under voice; a soft knee above about -3 dB stops hard clipping. Every score comes out of its player equally loud, so `gain` means the same for all.
 - Loudness: measured, then one steady gain, so quiet passages stay quiet and the drop stays a drop; only peaks are held, by at most 6 dB. Target -14 LUFS integrated (what streaming services aim for), true peak -2 dB (headroom for AAC). A mix whose loudest effects stand far out of the music ends quieter than -14: lower those effects, not the music.
 - `check` reports `audio-peak` when the sounds add up to more than about 3.5 dB over full scale before limiting, and `audio-silent` when nothing is audible. After rendering, `scripts/verify.mjs` measures the real file.

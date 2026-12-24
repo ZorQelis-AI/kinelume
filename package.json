@@ -1,6 +1,6 @@
 {
   "name": "kinelume",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Video, written as code: React and CSS for the scene, the GPU for motion, Kiln for 3D models, generated sound, and a checker that measures the pixels.",
   "license": "Apache-2.0",
   "author": "ZorQelis AI (https://zorqelisai.com)",
@@ -43,10 +43,17 @@
     },
     "./kiln": {
       "types": "./dist/types/kiln/index.d.ts",
+      "node": "./dist/kiln.mjs",
       "default": "./src/kiln/index.ts"
+    },
+    "./edit": {
+      "types": "./dist/types/edit/index.d.ts",
+      "node": "./dist/edit.mjs",
+      "default": "./src/edit/index.ts"
     },
     "./score": {
       "types": "./dist/types/score/index.d.ts",
+      "node": "./dist/score.mjs",
       "default": "./src/score/index.ts"
     },
     "./package.json": "./package.json"

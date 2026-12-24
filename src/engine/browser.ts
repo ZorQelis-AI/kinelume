@@ -1,4 +1,5 @@
 // Uses the Chrome or Edge already on the machine; nothing is downloaded.
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -109,7 +110,13 @@ export async function closeBrowser(browser: Browser) {
     socket.onclose = socket.onerror = () => done();
   }));
   await within(5000, gone);
-  await within(5000, browser.close()); // ends it if it did not end by itself
+  // Still there on a very busy computer: ended here, because the driver's way prints Windows' complaints about processes
+  // that end at the same moment.
+  if (process.platform === 'win32' && child?.pid && child.exitCode === null && child.signalCode === null) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    await within(3000, gone);
+  }
+  await within(5000, browser.close());
   const profile = profiles.get(browser);
   if (profile) await removeProfile(profile);
 }

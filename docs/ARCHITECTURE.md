@@ -1,4 +1,4 @@
-# KineLume architecture (0.4)
+# KineLume architecture (0.5)
 
 How the code is organised, what each part promises the others, and where to extend it. `DESIGN.md` explains why the engine works this way; this file is the map and the contracts.
 
@@ -49,16 +49,19 @@ join (bytes or concat list) ─▶ + soundtrack (mixed on a thread meanwhile, ca
 | `engine/server.ts`, `uplink.ts` | Node | the loopback server: what pages may load (byte ranges included) and write | Node |
 | `engine/browser.ts`, `page.ts` | Node | finding, launching and closing Chrome with a profile of its own; offline and GL flags; pages that reach only this machine | puppeteer-core |
 | `engine/compositor.ts` | Node | the compositor page from outside: which scenes it holds, memory limits, calls into it | puppeteer-core |
+| `engine/graphics.ts` | Node | how much room the graphics card has, how long a step may take, and which errors are the machine's and not the video's: the session then goes on in a fresh browser | Node |
+| `edit/*` | both, pure | `kinelume/edit`: an edit as data and the operations on it; `exchange.ts` OpenTimelineIO and EDL | shared |
+| `engine/editing.ts`, `editcli.ts` | Node | edits on disk with their history; silences, shot changes, lining up recordings, transcripts; `kinelume edit` | edit, FFmpeg |
 | `engine/sinks.ts`, `finish.ts` | Node | where encoded frames go (the browser's encoder or FFmpeg); joining, sound, and the final file | output |
 | `engine/preview.ts`, `preview/*` | Node; browser | the preview server and its page, and the messages between them (`protocol.ts`) | session, checks |
 | `engine/modelview.ts` | Node | one Kiln model by itself: views, report, GLB | bundle, compositor |
 | `engine/output.ts` | Node, pure | what a render produces and the FFmpeg arguments for it | nothing |
 | `engine/session.ts` | Node | one open video: browsers, pages, caches, rendering, reloads and refreshes, cleanup | everything above |
 | `engine/model.ts` | Node | solid modelling for `<Mesh>` shapes | manifold-3d, opentype.js, Kiln |
-| `kiln/*` | browser (in worlds) and Node | `kinelume/kiln`: the modeler. `outline.ts`, `path.ts`, `text.ts` (2D), `form.ts` (3D), `sdf.ts` (soft shapes), `model.ts` (finishes, parts, models), `inspect.ts`, `glb.ts`; `kernel.ts` holds the geometry kernel and `mesh.ts` what needs none, also used by the compositor | three.js, manifold-3d (loaded by `ready()`), opentype.js (loaded by `typeface()`) |
-| `compositor/*` | browser (GPU) | `main.ts` draws frames from scenes it loads and drops; `planes.ts` textures and clipping, `live.ts` elements drawn in the page, `encode.ts` the YUV conversion, the browser encoder and the uplink, `scene3d.ts` samples 3D scenes over lens and shutter, `optics.ts` turns their light into a picture, `sheet.ts` contact sheets | three.js |
-| `world/*` | browser (GPU), bundled with a project's worlds | `kinelume/world`: the contract and building blocks for scenes written in three.js | three.js (the compositor's copy) |
-| `audio/*` | Node | instruments (`voices.ts`), scores played (`perform.ts`), effects (`effects.ts`), mixing (`mix.ts`), loudness; `soundtrack.ts` runs it on a worker thread (`mixer.ts`) and caches the result | FFmpeg (decode, loudness) |
+| `kiln/*` | browser (in worlds) and Node | `kinelume/kiln`: the modeler. `outline.ts`, `path.ts`, `text.ts` (2D), `form.ts` (3D), `cage.ts` (faces to pull and smooth, bevels), `sdf.ts` (soft shapes), `solid.ts` (distance fields of forms, breaking), `curve.ts` (lines, places, brushes), `rig.ts` (bones, skins, reaching, walking), `model.ts` (finishes, parts, models), `inspect.ts`, `glb.ts`; `kernel.ts` holds the geometry kernel and `mesh.ts` what needs none, also used by the compositor | three.js, manifold-3d (loaded by `ready()`), opentype.js (loaded by `typeface()`) |
+| `compositor/*` | browser (GPU) | `main.ts` draws frames from scenes it loads and drops; `planes.ts` textures and clipping, `live.ts` elements drawn in the page, `encode.ts` the YUV conversion, the browser encoder and the uplink, `scene3d.ts` samples 3D scenes over lens and shutter, `gather.ts` decides which parts of the picture have had enough of them, `memory.ts` counts what is on the graphics card, `optics.ts` turns their light into a picture, `sheet.ts` contact sheets | three.js |
+| `world/*` | browser (GPU), bundled with a project's worlds | `kinelume/world`: the contract and building blocks for scenes written in three.js: `kit.ts`, `surface.ts` (materials worked out in space), `volume.ts` (fire and smoke), `physics.ts` (falling, breaking, cloth) | three.js (the compositor's copy) |
+| `audio/*` | Node | instruments (`voices.ts`), scores played (`perform.ts`), effects (`effects.ts`), chains and time maps (`chain.ts`), mixing (`mix.ts`), loudness; `soundtrack.ts` runs it on a worker thread (`mixer.ts`) and caches the result | FFmpeg (decode, loudness) |
 | `checks/checks.ts` | Node | findings from the document, the mix and drawn frames | session |
 | `cli.ts`, `node.ts`, `mcp.ts` | Node | the three front ends: command line, library, agent server | session, checks, output |
 
@@ -76,12 +79,29 @@ Dependencies point downwards: front ends → session → (bundle, server, browse
 - **Cancelling.** `render(out, { signal })` checks the signal between frames and steps of 30 frames. On abort it stops the browser encoder, kills FFmpeg, deletes partial segments and the temporary output, and rejects with the signal's reason. The session stays usable. An earlier file at `out` is never touched.
 - **Progress.** `onProgress({ frames, total, scene, cached })` is called after each step; `frames` only grows and ends at `total`.
 - **Live elements and encoder.** `resolveLive()` says how live elements will be drawn and `resolveEncoder()` what will encode; both are worked out on first use, and the encoder's answer is kept for this browser, size and GL mode.
-- **Side by side.** When a lot of live content has to be drawn, other browsers take scenes from the end of the list (`workers`).
+- **Side by side.** When a lot of live content has to be drawn, other browsers take scenes from the end of the list (`workers`), as many as the graphics card has room for (`engine/graphics.ts`).
+- **Going on.** A lost graphics context, a page that crashed and a step that takes far longer than the ones before are trouble of the machine: `renew` puts a fresh browser in the place of the one that failed, and the piece is drawn again, at most three times. Everything else is trouble of the video and is thrown at once. From then on the page keeps only the scene on screen.
+
+### 3D samples (`compositor/scene3d.ts`, `gather.ts`)
+
+- A frame of 3D is the mean of `samples` pictures, each with its own point on the lens, moment of the shutter, point of every soft light, and place inside the pixel. The mean is taken in light, before tone mapping.
+- Every sample is as large as the picture. The points come from one well-spread sequence (Sobol, scrambled), so that any first part of it is even over pixel, lens, shutter and lamps.
+- Samples go to one of two halves in turn. After 8, 16, 32, ... of them `gather` compares the halves in every tile of 8 by 8 pixels, as they would be shown; where they agree the tile is marked in the stencil and drawn no more. Tiles that still disagree get up to twice what the scene asked for.
+- Once tiles are held, a scene is first drawn into the depth buffer alone, so that hidden surfaces cost nothing.
+- `sharpen` tells the shaders of a scene how large the final pixels are: textures are read from a finer copy, and materials add marks as fine as a pixel (`kFine`).
+- Derivatives come in blocks of two by two pixels. The buffer of a sample is one pixel larger than the picture, which lies in it moved by 0 or 1 each way, so that the blocks lie differently from sample to sample. `gather` reads it where it was drawn: nothing is copied.
+- Buffers and shadow maps are lent, never owned by a scene (`borrow`, `giveBack`, `lendShadowMaps`). `memory.ts` wraps the context's allocations and knows what is held.
+
+### Edits (`edit/*`, `engine/editing.ts`)
+
+- An `Edit` is plain JSON. Operations are pure: they take an edit and return another one, or throw `EditError` with what is wrong. Times are rounded to frames in one place (`round`).
+- `change(file, what, work)` is the only way to write one: read, work, check, compare with what is on disk now (and do it again if somebody else wrote meanwhile), replace in one step, remember. History is in `.kinelume/history` and survives `clean`.
+- The command line, the MCP tool and the preview's page run the same operations. The page shows a change at once and takes the server's file as the truth.
 
 ### Output planning (`engine/output.ts`)
 
 - `planOutput(file, request)` is pure and throws `OutputError` for anything impossible. Its `key` names everything that changes encoded bytes and is part of every segment's cache key.
-- H.264 without `--crf` or alpha goes through the browser; everything else through FFmpeg with RGBA input. Raw frames travel over a WebSocket to the session's server (`engine/uplink.ts`; HTTP bodies pass through request interception, which is slow), one at a time while the next frame is drawn; opaque 4:2:0 output gets I420 converted on the GPU, everything else RGBA. Every path writes BT.709 limited range.
+- H.264 without `--crf` or alpha goes through the browser; everything else through FFmpeg with RGBA input. Raw frames travel over a WebSocket to the session's server (`engine/uplink.ts`; HTTP bodies pass through request interception, which is slow), at most three on their way while the next one is drawn; opaque 4:2:0 output gets I420 converted on the GPU, everything else RGBA. Every path writes BT.709 limited range.
 
 ### The cache (`.kinelume/`)
 

@@ -65,7 +65,7 @@ export async function openSink(context: SinkContext, key: string, frames: number
   }
 
   const format = rawFormat(plan, comp.width, comp.height);
-  const { args } = segmentEncoder(plan, await ffmpegEncoders(), fps, format);
+  const { args } = segmentEncoder(plan, await ffmpegEncoders(), fps, format, comp.width * comp.height);
   const frameBytes = comp.width * comp.height * (format === 'i420' ? 1.5 : 4);
   const partial = `${finalFile}.${context.runId}.part`;
   const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', ...rawInput(format, comp.width, comp.height, fpsArg(fps)), ...args, '-f', 'matroska', partial], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });

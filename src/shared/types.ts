@@ -3,6 +3,11 @@ import type { Score } from '../score';
 import type { EffectName } from '../score/effects';
 import type { StyleName } from '../score/instruments';
 import type { Anim, Easing } from './anim';
+import type { Grade } from './grade';
+import type { Speed } from './timemap';
+
+export type { Grade } from './grade';
+export type { Speed } from './timemap';
 
 export type Rect = [x: number, y: number, width: number, height: number];
 export type Vec3 = [Anim, Anim, Anim];
@@ -44,6 +49,12 @@ export interface Effects {
   /** A colour look from a .cube file of the project (a "LUT"), and how much of it (default 1). */
   lut?: string;
   lutAmount?: number;
+  /** Colour grading with wheels, rolls and single colours (see `Grade`). */
+  grade?: Grade;
+  /** Red light that bleeds round what is very bright, as in film stock (0 to 1). */
+  halation?: number;
+  /** Black bars that leave a picture this many times as wide as it is high: 2.39 is a cinema's. */
+  letterbox?: number;
 }
 
 export interface Theme {
@@ -71,6 +82,8 @@ export interface MotionSpec {
   animate?: Tracks;
   distance?: number;
   blend?: Blend;
+  /** Grades this element alone: one clip among others. */
+  grade?: Grade;
   /** 0 = the focal plane; positive is nearer the camera and moves more with it. */
   depth?: number;
   live?: boolean;
@@ -127,6 +140,7 @@ export interface PlaneDoc {
   exit: Tracks;
   exitStart: number;
   blend: Blend;
+  grade?: Grade;
   depth: number;
   capture: Capture;
 }
@@ -171,6 +185,11 @@ export interface PartMotion {
   /** Brightness of a glowing part. */
   glow?: Anim;
   visible?: Anim;
+  /** Other shapes it takes, by name, and how much of each (0 to 1): the part's `morphs`. */
+  morphs?: Record<string, Anim>;
+  /** For the bone at the end of a limb: the place it reaches for, in the model's space. The two bones before it bend, with their joint towards `pole`. */
+  reach?: Vec3;
+  pole?: [number, number, number];
 }
 
 export type ObjectSpec =
@@ -292,8 +311,36 @@ export interface SceneDoc {
 export type SfxName = EffectName;
 export type MusicStyle = StyleName;
 
+/** One effect of a chain (`fx`). Frequencies are in Hz, levels in dB, times in seconds; `hz` may be a curve of [seconds, Hz] points. */
+export type AudioEffect =
+  | { type: 'highpass' | 'lowpass'; hz: number | [seconds: number, hz: number][]; q?: number }
+  | { type: 'peak'; hz: number; gain: number; q?: number }
+  | { type: 'lowshelf' | 'highshelf'; hz: number; gain: number }
+  | { type: 'compressor'; threshold?: number; ratio?: number; attack?: number; release?: number; knee?: number; makeup?: number }
+  | { type: 'gate'; threshold?: number; range?: number; attack?: number; release?: number }
+  | { type: 'limiter'; ceiling?: number; release?: number }
+  | { type: 'deesser'; hz?: number; threshold?: number }
+  | { type: 'saturate'; amount?: number }
+  | { type: 'crush'; bits?: number; hold?: number }
+  | { type: 'delay'; seconds?: number; feedback?: number; mix?: number }
+  | { type: 'reverb'; seconds: number; size?: number; damp?: number; before?: number; mix?: number }
+  | { type: 'chorus'; hz?: number; depth?: number; mix?: number }
+  | { type: 'width'; amount: number };
+export type ChainName = 'voice' | 'narrator' | 'broadcast' | 'telephone' | 'radio' | 'underwater' | 'next room' | 'hall' | 'cave' | 'tape';
+export type AudioFx = ChainName | AudioEffect | (ChainName | AudioEffect)[];
+/** How much a sound steps back while someone speaks: 0 not at all, 1 silent (music does by 0.7). `carve` lowers mostly the middle, where speech is. */
+export type Duck = number | { amount?: number; carve?: boolean; attack?: number; release?: number };
+
 export interface AudioSpec {
-  type: 'sfx' | 'music' | 'voice';
+  type: 'sfx' | 'music' | 'voice' | 'bus';
+  /** Effects, in order. */
+  fx?: AudioFx;
+  /** The bus it is sent to; for a bus, its own name. */
+  bus?: string;
+  duck?: Duck;
+  /** How a file runs (see `Speed`), and whether it keeps its pitch then (by default where that sounds right). */
+  speed?: Speed;
+  keepPitch?: boolean;
   sound?: SfxName;
   style?: MusicStyle;
   /** How intense a style is over its length: [position 0–1, energy 0–1] pairs. */

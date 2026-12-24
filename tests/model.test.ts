@@ -128,3 +128,23 @@ test('the model in the documentation builds as written, without defects', { time
   assert.deepEqual(findings, []);
   assert.deepEqual(report.parts.map((p) => [p.name, p.copies, p.closed]), [['wheel', 1, true], ['pinion/gear', 1, true], ['bolts', 4, true]]);
 });
+
+test('bones by name: a hand reaches a place, its skin goes with it, and a part takes another shape', { timeout: 240_000 }, async () => {
+  const arm = `import { defineModel, finish, form, model, part, rig, sdf, skin } from 'kinelume/kiln';
+const bones = rig({ upper: { at: [-2, 0, 0] }, fore: { at: [-0.8, 0, 0], from: 'upper' }, hand: { at: [0.4, 0, 0], from: 'fore', to: [0.6, 0, 0] } });
+export default defineModel(() => model({
+  bones, arm: skin(part(sdf.limb([[-2, 0, 0], [-0.8, 0, 0], [0.6, 0, 0]], 0.2).mesh({ detail: 40 }), finish.glow('#ff0000', 1, { name: 'arm' })), bones),
+  face: part(form.box(0.5, 0.5, 0.1).move(2.2, -1.6, 0), finish.glow('#ffffff', 1, { name: 'face' }), { morphs: { up: (p) => { p.y += 2.4; } } }),
+}));`;
+  const inside = scene3d(`<Model src="models/arm.ts" parts={{ hand: { reach: [-2, keys([0, 0], [0.4, 1.8]), 0], pole: [1, 0.2, 0] }, face: { morphs: { up: keys([0, 0], [0.4, 1]) } } }} />`);
+  const session = await Session.open(project(inside, { 'arm.ts': arm }));
+  try {
+    const before = reader(await session.png(0)), after = reader(await session.png(6));
+    assert.deepEqual([after(-2, 1.75), before(2.2, -1.6), before(2.2, 0.8), after(2.2, -1.6), after(2.2, 0.8)], ['100', '111', '000', '000', '111']);
+    assert.equal(after(0.3, 0), '000', 'the arm is not where it was drawn');
+    assert.notEqual(after(-1.2, 0.8), '000', 'its elbow is out to the side');
+  } finally { await session.close(); }
+  for (const [parts, message] of [[`{ upper: { reach: [0, 0, 0] } }`, /two bones before it/], [`{ face: { morphs: { grin: 1 } } }`, /no shape called "grin"/]] as const) {
+    await assert.rejects(Session.open(project(scene3d(`<Model src="models/arm.ts" parts={${parts}} />`), { 'arm.ts': arm })).then(async (s) => { try { await s.png(0); } finally { await s.close(); } }), (e) => message.test(e instanceof SessionError ? e.findings.map((f) => f.message).join('\n') : String(e)));
+  }
+});

@@ -2,12 +2,11 @@
 // Worlds have it loaded before they are built; elsewhere `await ready()` loads it once.
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import * as THREE from 'three';
-import { weld } from './mesh';
+import { KilnError, weld } from './mesh';
 
 export type { CrossSection, Manifold };
 
-/** Thrown for a model that cannot be built, with what to change. */
-export class KilnError extends Error {}
+export { KilnError };
 
 let api: ManifoldToplevel | null = null;
 let loading: Promise<ManifoldToplevel> | null = null;
@@ -41,6 +40,33 @@ export function scoped<T>(work: (keep: <M extends { delete(): void }>(item: M) =
     return work((item) => { made.push(item); return item; });
   } finally {
     for (const item of made) { try { item.delete(); } catch { /* freed already */ } }
+  }
+}
+
+/** What holds a solid between operations (see form.ts). */
+interface Lodger { body: Manifold | null; geometry: unknown }
+const lodgers: { who: WeakRef<Lodger>; body: Manifold }[] = [];
+const left = typeof FinalizationRegistry === 'undefined' ? null : new FinalizationRegistry<Manifold>((body) => { const i = lodgers.findIndex((l) => l.body === body); if (i >= 0) { lodgers.splice(i, 1); body.delete(); } });
+/** So many solids stay in the kernel at once; a longer program puts the oldest ones back into triangles. */
+const ROOM = 600;
+
+/**
+ * Lets a solid stay in the kernel for as long as its form is in use. WebAssembly has no garbage collector, so it is freed
+ * when JavaScript has dropped the form, or when many others came after it.
+ */
+export function lodge(who: Lodger, body: Manifold) {
+  who.body = body;
+  lodgers.push({ who: new WeakRef(who), body });
+  left?.register(who, body);
+}
+
+/** Makes room again; called when an operation is over, since one may need more solids than there is room for. */
+export function tidy() {
+  while (lodgers.length > ROOM) {
+    const { who: old, body: theirs } = lodgers.shift()!, form = old.deref();
+    // Asking for the triangles keeps them.
+    if (form) { void form.geometry; form.body = null; }
+    theirs.delete();
   }
 }
 

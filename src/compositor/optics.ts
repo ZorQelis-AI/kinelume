@@ -65,9 +65,10 @@ uniform sampler2D uLinear;
 uniform vec4 uProjection;
 uniform vec2 uSize;
 uniform float uRadius, uStrength, uTurn, uFar;
+uniform vec4 uPlace;
 varying vec2 vUv;
 vec3 at(vec2 uv) {
-  float d = texture2D(uLinear, uv).r;
+  float d = texture2D(uLinear, uv * uPlace.xy + uPlace.zw).r;
   vec2 ndc = uv * 2.0 - 1.0;
   return vec3(d * (ndc + uProjection.zw) / uProjection.xy, -d);
 }
@@ -105,9 +106,10 @@ uniform vec2 uSize;
 uniform vec4 uProjection;
 uniform mat4 uWorld;
 uniform float uStrength, uWidth, uReach, uFar;
+uniform vec4 uPlace;
 varying vec2 vUv;
 ${noiseGLSL}
-float near(vec2 uv) { return 1.0 / texture2D(uLinear, uv).r; }
+float near(vec2 uv) { return 1.0 / texture2D(uLinear, uv * uPlace.xy + uPlace.zw).r; }
 void main() {
   float c = near(vUv), d = 1.0 / c;
   if (d > uFar * 0.98 || uStrength <= 0.0) { gl_FragColor = vec4(1.0); return; }
@@ -187,12 +189,14 @@ void main() {
   if (uRadius >= 1.0) {
     float a = uRadius * clamp(1.0 + directed, 0.1, 2.0), b = uRadius * clamp(1.0 / (1.0 + directed), 0.1, 2.0);
     vec2 across = vec2(-along.y, along.x);
-    int mx = int(sqrt(a * a * along.x * along.x + b * b * along.y * along.y)), my = int(sqrt(a * a * along.y * along.y + b * b * along.x * along.x));
+    // In a large picture strokes are larger, not finer: the brush takes the same number of steps, each as much longer.
+    float stride = max(1.0, uUnit);
+    int mx = int(sqrt(a * a * along.x * along.x + b * b * along.y * along.y) / stride), my = int(sqrt(a * a * along.y * along.y + b * b * along.x * along.x) / stride);
     float zeta = 2.0 / uRadius, eta = (zeta + cos(0.58)) / (sin(0.58) * sin(0.58));
     vec4 m[8]; vec4 s[8];
     for (int k = 0; k < 8; k++) { m[k] = vec4(0.0); s[k] = vec4(0.0); }
     for (int y = -my; y <= my; y++) for (int x = -mx; x <= mx; x++) {
-      vec2 o = vec2(float(x), float(y));
+      vec2 o = vec2(float(x), float(y)) * stride;
       vec2 p = vec2(dot(o, along) / a, dot(o, across) / b);
       float far = dot(p, p);
       if (far > 1.0) continue;
@@ -334,7 +338,9 @@ export interface DevelopSettings {
   paper: string;
 }
 
-/** Buffers and passes shared by every 3D scene of a video; made on first use. */
+/**
+ * Buffers and passes shared by every 3D scene of a video; made on first use.
+ */
 export function createOptics(renderer: THREE.WebGLRenderer, width: number, height: number, floatType: THREE.TextureDataType) {
   const view = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
@@ -422,15 +428,17 @@ export function createOptics(renderer: THREE.WebGLRenderer, width: number, heigh
   // ---- depth, for contact shading and soft particles ----
   const wide = renderer.extensions.has('EXT_color_buffer_float');
   let linear: THREE.WebGLRenderTarget | null = null;
+  /** From places in the picture to places in the depth texture, which is a pixel larger (see `buffer` in scene3d.ts). */
+  const place = new THREE.Vector4(1, 1, 0, 0);
   const depthPass = shader(depthFragment, { uDepth: null, uNear: 0.1, uFar: 200 });
   const occlusion = shader(occlusionFragment, {
-    uLinear: null, uProjection: new THREE.Vector4(), uSize: new THREE.Vector2(width, height), uRadius: 1, uStrength: 1, uTurn: 0, uFar: 200,
+    uLinear: null, uProjection: new THREE.Vector4(), uSize: new THREE.Vector2(width, height), uRadius: 1, uStrength: 1, uTurn: 0, uFar: 200, uPlace: place,
   }, { transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
 
   // ---- ink and paint ----
   const unit = height / 1080;
   const line = shader(inkFragment, {
-    uLinear: null, uSize: new THREE.Vector2(width, height), uProjection: new THREE.Vector4(), uWorld: new THREE.Matrix4(), uStrength: 1, uWidth: 1.6, uReach: 60, uFar: 200,
+    uLinear: null, uSize: new THREE.Vector2(width, height), uProjection: new THREE.Vector4(), uWorld: new THREE.Matrix4(), uStrength: 1, uWidth: 1.6, uReach: 60, uFar: 200, uPlace: place,
   }, { transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor });
   const flow = shader(flowFragment, { uMap: null, uTexel: new THREE.Vector2(1 / width, 1 / height) });
   const soften = shader(softenFragment, { uMap: null, uTexel: new THREE.Vector2() });
@@ -471,14 +479,15 @@ export function createOptics(renderer: THREE.WebGLRenderer, width: number, heigh
       (u.uProjection!.value as THREE.Vector4).set(p[0]!, p[5]!, p[8]!, p[9]!);
       (u.uWorld!.value as THREE.Matrix4).copy(camera.matrixWorld);
       u.uStrength!.value = strength;
-      u.uWidth!.value = wide * unit;
+      u.uWidth!.value = (wide * height) / 1080;
       u.uReach!.value = reach;
       u.uFar!.value = camera.far;
       draw(line, to);
     },
     /** Copies the depth buffer into a texture that shaders can read (distance in scene units). */
-    readDepth(depth: THREE.DepthTexture, camera: THREE.PerspectiveCamera) {
-      linear ??= new THREE.WebGLRenderTarget(width, height, {
+    readDepth(depth: THREE.DepthTexture, camera: THREE.PerspectiveCamera, x: number, y: number) {
+      place.set(width / (width + 1), height / (height + 1), x / (width + 1), y / (height + 1));
+      linear ??= new THREE.WebGLRenderTarget(width + 1, height + 1, {
         type: wide ? THREE.FloatType : THREE.HalfFloatType, format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
       });
       depthPass.uniforms.uDepth!.value = depth;

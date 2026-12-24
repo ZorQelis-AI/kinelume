@@ -1,16 +1,18 @@
 # Security
 
-This document says what KineLume protects against, how, and what it does not. It describes version 0.4.
+This document says what KineLume protects against, how, and what it does not. It describes version 0.5.
 
 ## What runs where
 
 | Code | Runs in | Can reach |
 |---|---|---|
-| Your `video.tsx` and everything it imports | Headless Chrome only (the renderer process, inside Chrome's sandbox). **Never in Node.** | The page's own origin (a local server KineLume starts for this run), nothing else |
+| Your `video.tsx` and everything it imports | Headless Chrome only (the renderer process, inside Chrome's sandbox). **Never in Node**, except a model file with `--trust` (below). | The page's own origin (a local server KineLume starts for this run), nothing else |
 | KineLume's engine | Node | Your project folder, its `.kinelume/` cache, Chrome, FFmpeg |
 | FFmpeg | A child process | The files KineLume hands it |
 
 The bundler (esbuild) reads project files to build the page but never executes them.
+
+**The one exception is yours to make.** `kinelume model <file> --trust` runs that model file, and what it imports, directly in Node, with all the rights of your user account: it is quicker because no browser starts. Use it only for files you wrote or have read. It is off unless asked for, it does not exist in the MCP server, and no other command has it.
 
 ## Threat model
 
@@ -32,13 +34,15 @@ KineLume is built for three situations, with different trust:
 | A web page in your own browser talks to KineLume's local server (DNS rebinding, cross-site requests) | The server listens on `127.0.0.1` only, answers only requests whose `Host` is exactly its own address, and accepts writes only with a per-run random token. The `preview` server applies the same Host check, never runs project code in its page (it shows images), sends a content policy that allows only its own files, and takes changes (props, size) only with its own random token. | `src/engine/server.ts`, `src/engine/preview.ts` |
 | The server leaks files | It serves only known media types, never dotfiles, and refuses paths that leave the project, including through symbolic links and junctions. | `src/engine/server.ts` (`contained`) |
 | A sound or model file leads outside the project | Sound files and glTF models are resolved with the same symlink-aware check. Sound files must have a media extension (no playlists or concat lists), and FFmpeg reads them with `-protocol_whitelist file`, so a file cannot make FFmpeg fetch a URL. | `src/audio/mix.ts`, `src/engine/session.ts` |
+| An edit (`cut.json`) from somebody else names files elsewhere, or a playlist that names them | `kinelume edit` listens to and looks at media only inside the project, after links are followed, never at playlists, and FFmpeg may read files only (`-protocol_whitelist file,pipe`). An edit is checked before it is used, written or taken from its history: numbers must be numbers, names unique. | `src/editcli.ts`, `src/engine/editing.ts`, `src/edit/index.ts` |
+| Somebody else changes an edit through the preview | Changes need the preview page's random token and go only to the edit the video is made from; waveforms are given only of files that edit names. | `src/engine/preview.ts` |
 | Output names from data (`--batch -o "out/{name}.mp4"`) escape the folder | Values are made safe as one file name: path separators and reserved characters become `-`, leading and trailing dots are removed. | `src/cli.ts` (`fillTemplate`) |
 | Props break out of the page | Props are embedded as JSON with `<`, U+2028 and U+2029 escaped, so a value cannot close the script element. | `src/engine/server.ts` |
 | Resource exhaustion | Bounded request bodies (512 MB), bounded browser tabs (1 to 8), capped findings (500), 3D instances (50 000), sizes (8192 px), frame rates (240), tempos and gains. | various |
 | Chrome's profile (cookies, history) of a render is left behind, or a stopped run leaves folders | Every browser gets its own profile folder in the system's temporary folder, deleted when it closes; folders of runs that no longer exist are swept at the next start. | `src/engine/browser.ts` |
 | Damaged or racing cache files | Content-addressed names, atomic writes, size-checked sidecars, per-run scratch folders. A damaged file is rebuilt, never trusted. | `src/engine/fsutil.ts`, `src/engine/session.ts` |
 
-Each protection has a regression test: `tests/security.test.ts` (imports, the content policy, WebSocket and EventSource egress), `tests/audit.test.ts` (server, containment), `tests/props.test.ts` (output names).
+Each protection has a regression test: `tests/security.test.ts` (imports, the content policy, WebSocket and EventSource egress), `tests/audit.test.ts` (server, containment), `tests/props.test.ts` (output names), `tests/edit.test.ts` and `tests/sequence.test.ts` (edits).
 
 ## Not protected
 

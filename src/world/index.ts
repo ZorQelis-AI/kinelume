@@ -9,7 +9,12 @@ import type { Look3D, Theme, ToneMapName } from '../shared/types';
 
 export { curve, ease, evaluate, keys, spin, tween } from '../shared/anim';
 export type { Anim, EaseName, Easing } from '../shared/anim';
+export { sourceTime, type Speed } from '../shared/timemap';
 export * from './kit';
+export { cloth, tumble, type ClothOptions, type Hit, type TumbleBody, type TumbleOptions } from './physics';
+export { fire, smoke, type FireOptions, type SmokeOptions, type VolumeOptions } from './volume';
+export { noiseUniform, surfaced, surfaceNoiseGLSL, surfaceSpec, SURFACES } from './surface';
+export type { SurfaceKind, SurfaceName, SurfaceOptions, SurfaceSpec } from './surface';
 
 type Triple = [number, number, number];
 
@@ -25,6 +30,9 @@ export interface View {
   aperture?: number;
   /** Distance that is in focus (default: the target's). */
   focus?: number;
+  /** Nothing nearer or farther than this is drawn (default 0.1 to 200). For landscapes: 1 and 2000. */
+  near?: number;
+  far?: number;
 }
 
 export interface Sample {
@@ -63,6 +71,11 @@ export interface WorldContext {
     uTurn: { value: number };
     /** A second one, independent of the first: the pair covers a square evenly. */
     uTurn2: { value: number };
+    /**
+     * How much of its work one sample may leave to the others, for shaders that go through something in steps: every
+     * sample begins at another point (`uTurn`), so many samples with few steps see as much as few with many. 1 is all of it.
+     */
+    uEase: { value: number };
     /** The camera at the middle of its lens: radius of the lens, distance in focus, and 1 while the main view is drawn. */
     uLens: { value: THREE.Vector3 };
     uLensView: { value: THREE.Matrix4 };

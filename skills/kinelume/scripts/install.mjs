@@ -8,7 +8,7 @@
 //   node install.mjs --home <folder>         the KineLume folder to remember (default: found automatically)
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
@@ -35,7 +35,8 @@ if (existsSync(destination)) {
   rmSync(destination, { recursive: true, force: true });
 }
 mkdirSync(skills, { recursive: true });
-cpSync(skillDir, destination, { recursive: true, filter: (from) => !/[\\/](\.kinelume|node_modules|out)([\\/]|$)/.test(from) && !from.endsWith('.kinelume-home') });
+// What is left out is told by its place in the skill: installed from npm, all of KineLume is inside a node_modules folder.
+cpSync(skillDir, destination, { recursive: true, filter: (from) => !/(^|[\\/])(\.kinelume|node_modules|out)([\\/]|$)/.test(relative(skillDir, from)) && !from.endsWith('.kinelume-home') });
 if (home) writeFileSync(join(destination, '.kinelume-home'), `${home}\n`);
 console.log(`Installed: ${destination}`);
 console.log(home ? `KineLume folder remembered: ${home}` : 'KineLume folder not found: set KINELUME_HOME to the folder that contains bin/kinelume.mjs before using the skill.');

@@ -1,6 +1,7 @@
 // The preview page: shows frames the server draws, keeps time by the sound, and follows the video as it is edited.
 import type { Finding } from '../shared/types';
 import type { PreviewEvent, PreviewState } from './protocol';
+import { cuttingTable } from './timeline';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const token = document.querySelector<HTMLMetaElement>('meta[name=token]')!.content;
@@ -221,6 +222,7 @@ async function thumbnails(version: number) {
 
 function update(next: PreviewState) {
   const before = video;
+  if (!before || before.version !== next.version || JSON.stringify(before.edit) !== JSON.stringify(next.edit)) table.update(next.edit);
   const fresh = !before || before.version !== next.version;
   video = next;
   document.title = `${next.name}, preview`;
@@ -277,7 +279,7 @@ const panel = () => { const hidden = document.body.classList.toggle('wide'); $('
 $('panel').addEventListener('click', panel);
 
 const tabs = [...document.querySelectorAll<HTMLElement>('[role=tab]')];
-const panels = [$('problems'), $('cuelist'), $('propspanel')];
+const panels = [$('problems'), $('cuelist'), $('propspanel'), $('clippanel')];
 const choose = (i: number) => { tabs.forEach((tab, k) => { tab.setAttribute('aria-selected', String(k === i)); tab.tabIndex = k === i ? 0 : -1; panels[k]!.hidden = k !== i; }); };
 tabs.forEach((tab, i) => {
   tab.addEventListener('click', () => choose(i));
@@ -307,6 +309,7 @@ line.addEventListener('pointerup', () => { if (resume) play(true); });
 line.addEventListener('pointerleave', () => { $('hover').hidden = true; });
 
 addEventListener('keydown', (e) => {
+  if (video && !e.altKey && !(e.target as HTMLElement).matches('textarea, select, input') && table.key(e)) { e.preventDefault(); return; }
   if (!video || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).matches('textarea, select, input')) return;
   const step = e.shiftKey ? Math.round(video.fps) : 1, scene = sceneAt(at), { scenes } = video;
   const action: Record<string, () => void> = {
@@ -322,6 +325,8 @@ addEventListener('keydown', (e) => {
   act();
 });
 addEventListener('resize', drawWave);
+
+const table = cuttingTable({ now: () => Math.round(at) / (video?.fps ?? 30), pause: () => play(false), post, openClip: () => { document.body.classList.remove('wide'); choose(3); } });
 
 const events = new EventSource('/events');
 events.onmessage = (e) => { const event = JSON.parse(e.data as string) as PreviewEvent; update(event.state); };

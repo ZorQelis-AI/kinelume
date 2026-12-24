@@ -7,6 +7,8 @@ import { flipWinding, normals, unwrap, type Unwrap } from './mesh';
 import type { Vec3 } from './outline';
 import type { WorldContext } from '../world/index';
 import { wear, type WearOptions } from '../world/kit';
+import { surfaced, surfaceSpec, type SurfaceName, type SurfaceOptions, type SurfaceSpec } from '../world/surface';
+import { Held, Rig, weigh, type Skin } from './rig';
 
 /** How a surface looks: physically based, close to glTF's material model. */
 export interface Finish {
@@ -28,11 +30,19 @@ export interface Finish {
   double?: boolean;
   /** The uneven gloss, dents and dirt of a used surface; needs no texture coordinates (see `wear` in kinelume/world). */
   wear?: WearOptions;
+  /** A material worked out from points in space: wood, stone, worn paint (see `finish.surface`). */
+  surface?: SurfaceSpec;
+  /** The soft shine of cloth and dust at grazing angles, 0 to 1. */
+  sheen?: number;
+  /** Colours that change with the angle, like oil and beetles, 0 to 1. */
+  iridescence?: number;
+  /** Glass: how thick it is, in model units, and how far light gets in it before it has its tint. */
+  thick?: number;
   /** Pictures on the surface, from `ctx.texture(...)`. They need texture coordinates: `part(..., { uv })`. */
   maps?: { color?: THREE.Texture; normal?: THREE.Texture; rough?: THREE.Texture; metal?: THREE.Texture; glow?: THREE.Texture };
 }
 
-type More = Pick<Finish, 'name' | 'double' | 'wear' | 'maps' | 'opacity'>;
+type More = Pick<Finish, 'name' | 'double' | 'wear' | 'maps' | 'opacity' | 'coat' | 'sheen' | 'iridescence' | 'thick'>;
 export const finish = {
   metal: (color: string, { rough = 0.3, ...more }: { rough?: number } & More = {}): Finish => ({ color, metal: 1, rough, ...more }),
   plastic: (color: string, { rough = 0.4, ...more }: { rough?: number } & More = {}): Finish => ({ color, metal: 0, rough, ...more }),
@@ -40,12 +50,26 @@ export const finish = {
   /** Hard, shiny paint over metal or wood. */
   enamel: (color: string, { coat = 0.7, rough = 0.3, ...more }: { coat?: number; rough?: number } & More = {}): Finish => ({ color, metal: 0.35, rough, coat, ...more }),
   glass: ({ tint = '#ffffff', ior = 1.5, rough = 0, amount = 1, ...more }: { tint?: string; ior?: number; rough?: number; amount?: number } & More = {}): Finish => ({ color: tint, metal: 0, rough, glass: amount, ior, ...more }),
+  /**
+   * A material of the real world by its name: 'oak', 'marble', 'rust', 'leather' (all of them: `SURFACES`). It is worked
+   * out in space: no pictures, no seams, no texture coordinates. Options change its colours, scale, roughness, relief,
+   * how much of its second colour shows, and how worn its edges are (bevel them: an edge has to have a width to wear).
+   */
+  surface: (name: SurfaceName, { name: label, double, opacity, coat, sheen, iridescence, ...options }: SurfaceOptions & More = {}): Finish => {
+    const surface = surfaceSpec(name, options);
+    return {
+      name: label, double, opacity, iridescence, color: surface.colors[0], metal: surface.metal[0], rough: surface.rough[0], surface,
+      coat: coat ?? (['car paint', 'carbon'].includes(name) ? 1 : ['porcelain', 'celadon'].includes(name) ? 0.8 : undefined), sheen: sheen ?? (surface.kind === 'cloth' ? 0.5 : undefined),
+    };
+  },
   /** A surface that gives off light (lamps, windows at night, filaments). */
   glow: (color: string, strength = 1, { base = '#000000', ...more }: { base?: string } & More = {}): Finish => ({ color: base, metal: 0, rough: 0.5, glow: color, strength, ...more }),
 };
 
 export class Part {
-  constructor(readonly forms: Form[], readonly finish: Finish, readonly smooth: number, readonly uv: Unwrap | null = null) {}
+  constructor(readonly forms: Form[], readonly finish: Finish, readonly smooth: number, readonly uv: Unwrap | null = null, readonly morphs: Morphs = {}, readonly skin: Skin | null = null) {}
+  /** @internal The same part, carried by a rig. */
+  follow(skin: Skin) { return new Part(this.forms, this.finish, this.smooth, this.uv, this.morphs, skin); }
   get triangles() { return this.forms.reduce((s, f) => s + f.triangles, 0); }
   /** The part's forms as one. */
   get form() { return this.forms.length === 1 ? this.forms[0]! : Form.join(this.forms); }
@@ -55,8 +79,33 @@ export class Part {
    */
   geometry() {
     const shaded = normals(this.form.geometry, this.smooth);
-    return this.uv ? unwrap(shaded, this.uv) : shaded;
+    const g = this.uv ? unwrap(shaded, this.uv) : shaded;
+    if (Object.keys(this.morphs).length) shapes(g, this.morphs);
+    return this.skin ? weigh(g, this.skin) : g;
   }
+}
+
+/** Other shapes of a part, by name: each moves the points of the first one. */
+export type Morphs = Record<string, (p: THREE.Vector3, index: number) => Vec3 | void | unknown>;
+/** Stores where every point of a geometry goes in each shape, and how its normals turn. */
+function shapes(g: THREE.BufferGeometry, morphs: Morphs) {
+  const p = g.getAttribute('position'), n = g.getAttribute('normal'), v = new THREE.Vector3(), index = g.index ?? new THREE.BufferAttribute(Uint32Array.from({ length: p.count }, (_, i) => i), 1);
+  const moved: THREE.BufferAttribute[] = [], turned: THREE.BufferAttribute[] = [];
+  for (const change of Object.values(morphs)) {
+    const at = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const to = change(v, i); if (Array.isArray(to)) v.set(...(to as Vec3)); v.toArray(at, i * 3); }
+    const other = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(at, 3)).setIndex(index);
+    other.computeVertexNormals();
+    // Normals found the same way for the first shape: only the difference between the two counts.
+    const base = new THREE.BufferGeometry().setAttribute('position', p).setIndex(index);
+    base.computeVertexNormals();
+    const [a, b] = [other.getAttribute('normal').array, base.getAttribute('normal').array], turn = new Float32Array(at.length);
+    for (let i = 0; i < at.length; i++) { at[i]! -= p.array[i]!; turn[i] = a[i]! - b[i]!; }
+    moved.push(new THREE.BufferAttribute(at, 3));
+    turned.push(new THREE.BufferAttribute(turn, 3));
+  }
+  g.morphAttributes = { position: moved, ...(n ? { normal: turned } : {}) };
+  g.morphTargetsRelative = true;
 }
 
 export interface PartOptions {
@@ -68,12 +117,14 @@ export interface PartOptions {
    * `size` of one repeat in model units.
    */
   uv?: Unwrap['map'] | Unwrap;
+  /** Other shapes it can take, by name: `{ smile: (p) => { p.y += ... } }`. `<Model morphs>` blends to them. */
+  morphs?: Morphs;
 }
 
 /** A part: one or more forms with one finish. */
-export function part(forms: Form | Form[], look: Finish, { smooth = 30, uv }: PartOptions = {}) {
+export function part(forms: Form | Form[], look: Finish, { smooth = 30, uv, morphs }: PartOptions = {}) {
   if (Array.isArray(forms) && !forms.length) throw new KilnError('A part was given no forms (an empty list).');
-  return new Part(Array.isArray(forms) ? forms : [forms], look, smooth, typeof uv === 'string' ? { map: uv } : uv ?? null);
+  return new Part(Array.isArray(forms) ? forms : [forms], look, smooth, typeof uv === 'string' ? { map: uv } : uv ?? null, morphs);
 }
 
 /** Where a copy goes. */
@@ -91,7 +142,7 @@ export class Repeat {
 }
 export const repeat = (child: Part | Model | Form, places: (Place | Vec3)[]) => new Repeat(child instanceof Form ? part(child, PLAIN) : child, places.map(placement));
 
-export type Child = Part | Model | Repeat;
+export type Child = Part | Model | Repeat | Rig | Held;
 
 export class Model {
   constructor(readonly children: Map<string, Child>, readonly matrix = new THREE.Matrix4()) {}
@@ -102,7 +153,7 @@ export class Model {
   scale(s: number) { return this.transformed(new THREE.Matrix4().makeScale(s, s, s)); }
   /** A copy with one more named child. */
   with(name: string, child: Child) { return new Model(new Map([...this.children, [name, child]]), this.matrix); }
-  get triangles(): number { return [...this.children.values()].reduce((s, c) => s + c.triangles, 0); }
+  get triangles(): number { return [...this.children.values()].reduce((s, c) => s + (c instanceof Rig ? 0 : c.triangles), 0); }
 
   /**
    * three.js objects: a Group per model, a Mesh per part (an InstancedMesh for repeated ones), named as in the model,
@@ -132,13 +183,36 @@ export class Model {
       }
       for (const [inner, c] of child.children) {
         const own = places.map((m) => m.clone().multiply(child.matrix));
+        if (c instanceof Rig || c instanceof Held) throw new KilnError(`"${inner}" is part of a skeleton, and models with one cannot be repeated: use several <Model>s.`);
         if (c instanceof Repeat) many(c.child, inner, own.flatMap((m) => c.places.map((p) => m.clone().multiply(p))), into);
         else many(c, inner, own, into);
       }
     };
+    // Skeletons first: what follows them has to find them.
+    const rigs = new Map<Rig, ReturnType<Rig['toObject']>>();
+    const boned = (bones: Rig, name = 'rig') => { let made = rigs.get(bones); if (!made) { rigs.set(bones, (made = bones.toObject())); group.add(Object.assign(made.group, { name })); } return made; };
+    for (const [name, child] of this.children) if (child instanceof Rig) boned(child, name);
+    const build = (name: string, child: Part | Model) => {
+      if (child instanceof Model) return Object.assign(child.toObject(materials), { name });
+      const geometry = child.geometry(), material = materials(child.finish, name);
+      const mesh = child.skin ? new THREE.SkinnedMesh(geometry, material) : new THREE.Mesh(geometry, material);
+      const names = Object.keys(child.morphs);
+      if (names.length) { mesh.morphTargetDictionary = Object.fromEntries(names.map((n, i) => [n, i])); mesh.morphTargetInfluences = names.map(() => 0); mesh.frustumCulled = false; }
+      if (mesh instanceof THREE.SkinnedMesh) { mesh.bind(boned(child.skin!.rig).skeleton, new THREE.Matrix4()); mesh.frustumCulled = false; }
+      return shaded(mesh, name);
+    };
     for (const [name, child] of this.children) {
-      if (child instanceof Model) group.add(Object.assign(child.toObject(materials), { name }));
-      else if (child instanceof Part) group.add(shaded(new THREE.Mesh(child.geometry(), materials(child.finish, name)), name));
+      if (child instanceof Rig) continue;
+      if (child instanceof Held) {
+        const { rig: bones, bone } = child, at = bones.bones[bones.index(bone)]!.at, inner = child.child;
+        if (!(inner instanceof Part || inner instanceof Model)) throw new KilnError(`hold() takes a part or a model, for "${name}".`);
+        const holder = new THREE.Group();
+        holder.position.set(-at[0], -at[1], -at[2]);
+        holder.add(build(name, inner));
+        boned(bones).skeleton.bones[bones.index(bone)]!.add(holder);
+        continue;
+      }
+      if (child instanceof Part || child instanceof Model) group.add(build(name, child));
       else if (child.child instanceof Part) many(child.child, name, child.places, group);
       else {
         const all = Object.assign(new THREE.Group(), { name });
@@ -159,7 +233,7 @@ export function model(children: Record<string, Child | Form>) {
 /** What a model file may give: anything that has a shape. */
 export type Modelled = Model | Part | Form | Repeat;
 /** What a model file is handed besides its props: the project's pictures and data, and the video's theme. */
-export type ModelContext = Pick<WorldContext, 'texture' | 'json' | 'theme'>;
+export type ModelContext = Pick<WorldContext, 'texture' | 'json' | 'theme' | 'model'>;
 export type ModelFactory<P = unknown> = (props: P, context: ModelContext) => Modelled | Promise<Modelled>;
 /**
  * A model in a file of its own: `export default defineModel((props) => model({ ... }))`. `<Model src="models/x.ts" />`
@@ -192,7 +266,11 @@ export function standardMaterial(look: Finish): THREE.Material {
     ...(maps.color ? { map: maps.color } : {}), ...(maps.normal ? { normalMap: maps.normal } : {}), ...(maps.rough ? { roughnessMap: maps.rough } : {}),
     ...(maps.metal ? { metalnessMap: maps.metal } : {}), ...(maps.glow ? { emissiveMap: maps.glow } : {}),
   });
-  if (look.wear) wear(m, look.wear);
+  if (look.glass && look.thick) Object.assign(m, { thickness: look.thick, attenuationColor: new THREE.Color(look.color), attenuationDistance: look.thick * 2, color: new THREE.Color('#ffffff') });
+  if (look.sheen) Object.assign(m, { sheen: look.sheen, sheenRoughness: 0.6, sheenColor: new THREE.Color(look.color).lerp(new THREE.Color('#ffffff'), 0.5) });
+  if (look.iridescence) Object.assign(m, { iridescence: look.iridescence, iridescenceIOR: 1.6, iridescenceThicknessRange: [180, 420] });
+  if (look.surface) surfaced(m, look.surface);
+  else if (look.wear) wear(m, look.wear);
   return m;
 }
 const sharedMaterials = new Map<string, THREE.Material>();

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { audioStart } from '../audio/mix';
 import { SessionError } from '../engine/errors';
 import { atomicWrite } from '../engine/fsutil';
-import { modelFindings } from '../engine/modelview';
+import { modelFindings } from '../engine/findings';
 import { hash, type Session } from '../engine/session';
 import { planeState } from '../shared/timeline';
 import type { Finding, ObjectSpec, PlaneDoc, Rect, SceneDoc, VideoDoc } from '../shared/types';
@@ -90,6 +90,7 @@ export function documentChecks(doc: VideoDoc): Finding[] {
   }
 
   for (const spec of doc.audio) {
+    if (spec.type === 'bus') continue;
     const start = audioStart(doc, spec);
     if (start === null) out.push({ level: 'error', code: 'unknown-cue', scene: spec.scene ?? undefined, message: `Sound placed on unknown cue "${spec.at}".` });
     else if (start >= doc.duration) out.push({ level: 'warning', code: 'sound-after-end', message: `A ${spec.type} element starts after the video ends.` });
@@ -118,7 +119,7 @@ async function sceneChecks(session: Session, sceneIndex: number): Promise<Findin
   const middle = frameAt(scene.duration * 0.6);
   // A transparent overlay is meant to be mostly empty.
   if (!session.transparent) {
-    await session.draw(middle);
+    await session.draw(middle, [], true);
     if ((await session.measure(null)).deviation < 0.004) {
       out.push({ level: 'warning', code: 'blank-frame', scene: scene.id, time: at(middle), message: 'The frame is almost a single flat colour.' });
     }
@@ -197,10 +198,10 @@ export async function audioChecks(session: Session): Promise<Finding[]> {
   // An unknown cue is already reported by documentChecks; mixing would only repeat it.
   if (session.doc.audio.some((spec) => audioStart(session.doc, spec) === null)) return [];
   try {
-    const { peak } = (await session.soundtrack())!;
+    const { peak, loudest = 0, short = 0 } = (await session.soundtrack())!;
     if (peak < 0.02) return [{ level: 'warning', code: 'audio-silent', message: 'The soundtrack is almost silent.', fix: 'Raise the gain of the Sfx or Music elements.' }];
-    if (peak > 1.5) {
-      return [{ level: 'warning', code: 'audio-peak', message: `The sounds add up to ${(20 * Math.log10(peak)).toFixed(1)} dB above full scale before limiting, which will sound crushed.`, fix: 'Lower the gain of the loudest Sfx, or of the music.' }];
+    if (short > 1.5) {
+      return [{ level: 'warning', code: 'audio-peak', time: loudest, message: `One moment is so much louder than the rest that the whole video comes out ${short.toFixed(1)} dB quieter than others.`, fix: 'Lower the gain of what plays there, or raise what is quiet.' }];
     }
     return [];
   } catch (error) {

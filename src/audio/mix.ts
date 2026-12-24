@@ -8,10 +8,12 @@ import { atomicWrite } from '../engine/fsutil';
 import { contained } from '../engine/server';
 import { parseCue } from '../shared/timeline';
 import { mediaFile } from '../shared/media';
-import type { AudioSpec, VideoDoc } from '../shared/types';
+import type { AudioSpec, Duck, VideoDoc } from '../shared/types';
 import { EFFECTS, type EffectInfo } from '../score/effects';
 import { compose } from '../score/styles';
-import { RATE, type Stereo } from './dsp';
+import { gentle, sourceTime } from '../shared/timemap';
+import { chained, timed } from './chain';
+import { Filter, RATE, type Stereo } from './dsp';
 import { effect } from './effects';
 import { perform, resampled, type Helpers } from './perform';
 
@@ -122,17 +124,28 @@ function addInto(bus: Stereo, clip: Stereo, start: number, { gain, pan = 0, volu
   }
 }
 
-/** Lowers the music while someone is speaking. */
-function duck(bed: Stereo, voice: Stereo) {
-  const attack = Math.exp(-1 / (0.08 * RATE));
-  const release = Math.exp(-1 / (0.35 * RATE));
+/**
+ * Lowers a sound while someone is speaking. Carved, it is the middle of it that steps back, where the words are: music
+ * keeps its bass and its shine, and speech is understood at a higher level of music.
+ */
+function duck(bed: Stereo, voice: Stereo, how: Duck) {
+  const { amount = 0.7, carve = false, attack: into = 0.08, release: out = 0.35 } = typeof how === 'number' ? { amount: how } : how;
+  if (!(amount > 0)) return;
+  const attack = Math.exp(-1 / (into * RATE));
+  const release = Math.exp(-1 / (out * RATE));
+  const bands = carve ? [0, 1].map(() => [new Filter(260, 0.7071), new Filter(5200, 0.7071)] as const) : null;
   let level = 0;
   for (let i = 0; i < bed[0].length; i++) {
     const input = Math.min(1, (Math.abs(voice[0][i]!) + Math.abs(voice[1][i]!)) * 6);
     level = input + (level - input) * (input > level ? attack : release);
-    const gain = 1 - 0.7 * level;
-    bed[0][i]! *= gain;
-    bed[1][i]! *= gain;
+    for (const c of [0, 1] as const) {
+      const x = bed[c][i]!;
+      if (!bands) { bed[c][i] = x * (1 - amount * level); continue; }
+      const low = bands[c]![0].run(x);
+      bands[c]![1].run(x);
+      const high = bands[c]![1].high, middle = x - low - high;
+      bed[c][i] = low * (1 - amount * 0.35 * level) + middle * (1 - amount * level) + high * (1 - amount * 0.4 * level);
+    }
   }
 }
 
@@ -154,7 +167,7 @@ export async function loudness(file: string) {
  * and the drop stays a drop. Only peaks above the ceiling are held, by a limiter that looks ahead. (FFmpeg's own
  * loudnorm turns the volume up and down over time as soon as a peak would pass the ceiling, whatever it is told.)
  */
-export async function normalise(input: string, output: string): Promise<{ before: number; after: number }> {
+export async function normalise(input: string, output: string): Promise<{ before: number; after: number; short: number }> {
   const { integrated, peak } = await loudness(input);
   const most = CEILING - peak + MOST_LIMITING;
   let gain = integrated > -70 ? Math.min(LOUDNESS - integrated, most) : 0;
@@ -169,7 +182,7 @@ export async function normalise(input: string, output: string): Promise<{ before
     await apply();
     after = (await loudness(output)).integrated;
   }
-  return { before: integrated, after };
+  return { before: integrated, after, short: Math.max(0, LOUDNESS - after) };
 }
 
 /** A number that belongs to a design: two themes never get the same piece of music, and editing scenes does not change it. */
@@ -198,14 +211,18 @@ async function cachedMusic(spec: AudioSpec, seconds: number, doc: VideoDoc, load
   return clip;
 }
 
-/** Mixes everything to a WAV file (or, with `out` null, only measures it). `peak` is before the limiter; 1 is full scale. */
+/** Mixes everything to a WAV file (or, with `out` null, only measures it). `peak` is that of the sum, 1 is full scale; `loudest` is its second. */
 export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | null, cache?: string, helpers?: Helpers) {
   const length = Math.ceil(doc.duration * RATE);
   if (length * 4 > 0xfffffff0 - 44) throw new Error('The soundtrack is too long for a WAV file (over about 6 hours).');
   const bus = (): Stereo => [new Float32Array(length), new Float32Array(length)];
-  const bed = bus();
   const voice = bus();
-  const effects = bus();
+  /** Where sounds are added up: music, effects, and the buses that the video names. Voices have one of their own. */
+  const buses = new Map<string, Stereo>([['music', bus()], ['sfx', bus()], ['voice', voice]]);
+  /** Sounds that step back for speech by an amount of their own. */
+  const stepping = new Map<string, { bus: Stereo; how: Duck }>();
+  const named = doc.audio.filter((a) => a.type === 'bus');
+  for (const { bus: name } of named) if (name && !buses.has(name)) buses.set(name, bus());
   // Files that cannot be used are reported at once, not after the music has been worked out.
   for (const src of new Set(doc.audio.flatMap((a) => [...(a.src ? [a.src] : []), ...(a.score?.tracks.flatMap((t) => (t.sample ? [t.sample.src] : [])) ?? [])]))) await located(roots, src);
   // The same effect or file is often used many times over.
@@ -216,9 +233,17 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
   const takes = new Map<string, number>();
 
   for (const spec of doc.audio) {
+    if (spec.type === 'bus') continue;
     const start = audioStart(doc, spec);
     if (start === null) throw new Error(`Unknown cue "${spec.at}" in a ${spec.type} element.`);
-    const target = spec.type === 'music' ? bed : spec.type === 'voice' ? voice : effects;
+    const to = spec.bus ?? spec.type;
+    let target = buses.get(to);
+    if (!target) throw new Error(`There is no bus "${to}": add <Bus name="${to}" />. Buses: ${[...buses.keys()].join(', ')}.`);
+    if (spec.duck !== undefined && spec.type !== 'voice') {
+      const key = JSON.stringify([to, spec.duck]);
+      if (!stepping.has(key)) stepping.set(key, { bus: bus(), how: spec.duck });
+      target = stepping.get(key)!.bus;
+    }
     const scene = doc.scenes.find((s) => s.id === spec.scene);
     // Music inside a scene ends with it; everything ends with the video, and nothing is worked out past its end.
     const last = spec.type === 'music' && scene ? scene.start + scene.duration : doc.duration;
@@ -228,8 +253,17 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
     if (spec.src) {
       const from = spec.from ?? 0;
       const ratio = 2 ** ((spec.pitch ?? 0) / 12), wanted = seconds * ratio;
-      const file = await once(`${spec.src}|${from}|${wanted}`, () => decode(roots, spec.src!, from, wanted));
-      clip = ratio === 1 ? [file[0].slice(), file[1].slice()] : resampled(file, ratio);
+      if (spec.speed !== undefined && spec.speed !== 1) {
+        // The part of the file that the clip runs through, forwards or backwards.
+        let [lo, hi] = [from, from];
+        for (let i = 0; i <= 400; i++) { const x = sourceTime((seconds * i) / 400, from, spec.speed); lo = Math.min(lo, x); hi = Math.max(hi, x); }
+        const origin = Math.max(0, lo - 0.05), span = Math.max(0.05, hi - origin + 0.1);
+        const file = await once(`${spec.src}|${origin}|${span}`, () => decode(roots, spec.src!, origin, span));
+        clip = timed(file, origin, from, spec.speed, seconds, spec.keepPitch ?? gentle(spec.speed));
+      } else {
+        const file = await once(`${spec.src}|${from}|${wanted}`, () => decode(roots, spec.src!, from, wanted));
+        clip = ratio === 1 ? [file[0].slice(), file[1].slice()] : resampled(file, ratio);
+      }
       if (spec.loop) clip = repeated(clip, Math.round(seconds * RATE));
     } else if (spec.type === 'music') clip = await cachedMusic(spec, seconds, doc, sample, cache, helpers);
     else {
@@ -241,31 +275,36 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
       if (info.lasts || spec.fadeIn !== undefined || spec.fadeOut !== undefined) clip = clip.map((channel) => channel.slice(0, Math.round(seconds * RATE))) as Stereo;
       if (info.lasts) fade(clip, spec.fadeIn ?? 0.3, spec.fadeOut ?? 0.4);
       else if (spec.fadeIn || spec.fadeOut) fade(clip, spec.fadeIn ?? 0, spec.fadeOut ?? 0);
-      addInto(target, clip, start, spec);
+      addInto(target, spec.fx ? chained(clip, spec.fx) : clip, start, spec);
       continue;
     }
     // Music never starts or stops with a click, and neither does a recording that is cut short.
     const cut = !!spec.src && clip[0].length >= Math.floor(seconds * RATE) - 1;
     const music = spec.type === 'music';
     if (music || spec.fadeIn || spec.fadeOut || cut) fade(clip, spec.fadeIn ?? (music ? 0.35 : 0), spec.fadeOut ?? (music ? 1.5 : cut ? 0.03 : 0));
-    addInto(target, clip, start, spec);
+    addInto(target, spec.fx ? chained(clip, spec.fx) : clip, start, spec);
   }
 
-  if (doc.audio.some((a) => a.type === 'voice')) duck(bed, voice);
+  const speaking = doc.audio.some((a) => a.type === 'voice');
+  const mix: Stereo = bus();
+  const sum = (from: Stereo, gain = 1) => { for (const c of [0, 1] as const) { const [to, x] = [mix[c], from[c]]; for (let i = 0; i < length; i++) to[i]! += x[i]! * gain; } };
+  for (const { bus: own, how } of stepping.values()) { if (speaking) duck(own, voice, how); sum(own); }
+  for (const [name, own] of buses) {
+    const desk = named.find((b) => b.bus === name);
+    if (speaking && own !== voice) { const how = desk?.duck ?? (name === 'music' ? 0.7 : 0); if (how) duck(own, voice, how); }
+    let out = own;
+    if (desk?.fx) { const made = chained(own, desk.fx); out = [made[0].slice(0, length), made[1].slice(0, length)]; }
+    if (desk?.volume?.length) { const moved = bus(); addInto(moved, out, 0, { gain: 1, pan: 0, volume: desk.volume }); out = moved; }
+    sum(out, desk?.gain ?? 1);
+  }
 
-  let peak = 0;
+  let peak = 0, loudest = 0;
+  for (const side of mix) for (let i = 0; i < length; i++) { const a = Math.abs(side[i]!); if (a > peak) { peak = a; loudest = i / RATE; } }
+  // Turned down as a whole where it would not fit, never squashed: loudness is set afterwards.
+  const fit = peak > 0.98 ? 0.98 / peak : 1;
   const mixed = new Int16Array(out ? length * 2 : 0);
-  for (let i = 0; i < length; i++) {
-    for (let c = 0; c < 2; c++) {
-      let v = bed[c]![i]! + voice[c]![i]! + effects[c]![i]!;
-      peak = Math.max(peak, Math.abs(v));
-      // Soft knee above -3 dB instead of hard clipping.
-      const a = Math.abs(v);
-      if (a > 0.7) v = Math.sign(v) * (0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28));
-      if (out) mixed[i * 2 + c] = Math.round(v * 32767);
-    }
-  }
-  if (!out) return { peak };
+  if (!out) return { peak, loudest };
+  for (let i = 0; i < length; i++) for (let c = 0; c < 2; c++) mixed[i * 2 + c] = Math.round(mix[c]![i]! * fit * 32767);
 
   const header = Buffer.alloc(44);
   header.write('RIFF', 0);
@@ -281,5 +320,5 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
   header.write('data', 36);
   header.writeUInt32LE(mixed.byteLength, 40);
   await writeFile(out, Buffer.concat([header, Buffer.from(mixed.buffer)]));
-  return { peak };
+  return { peak, loudest };
 }

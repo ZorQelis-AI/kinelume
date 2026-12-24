@@ -1,8 +1,11 @@
 // Forms: 3D geometry. Every operation returns a new form; the geometry inside is never changed in place.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { fromSolid, kernel, KilnError, scoped, toSolid, type Manifold } from './kernel';
+import { fromSolid, kernel, KilnError, lodge, scoped, tidy, toSolid, type Manifold } from './kernel';
+import { beveled, type BevelOptions } from './cage';
+import { sculpted, type Stroke } from './curve';
 import { flipWinding, normals, signedVolume, weld } from './mesh';
+import { shattered } from './solid';
 import { fbm } from './noise';
 import { islandsOf, Outline, type Vec2, type Vec3 } from './outline';
 
@@ -79,9 +82,49 @@ function turnedShare(g: THREE.BufferGeometry, to: ArrayLike<number>) {
 }
 
 export class Form {
-  readonly geometry: THREE.BufferGeometry;
+  /**
+   * A form is held in up to four ways, and turned from one into another only when somebody asks: as triangles, as a
+   * solid in the geometry kernel, as another form that was moved, and as cuts that are still to be made. Fifty cuts one
+   * after another are then made at once, which is ten times faster than one by one, and a tool that is used in fifty
+   * places is handed to the kernel once.
+   */
+  private shape: THREE.BufferGeometry | null = null;
+  /** @internal */ body: Manifold | null = null;
+  private moved: { from: Form; by: THREE.Matrix4 } | null = null;
+  private waiting: { what: 'union' | 'difference'; own: Form; others: Form[] } | null = null;
   /** Takes any three.js geometry; only its shape is kept. */
-  constructor(geometry: THREE.BufferGeometry) { this.geometry = bare(geometry); }
+  constructor(geometry?: THREE.BufferGeometry) { if (geometry) this.shape = bare(geometry); }
+
+  /** The triangles, as a three.js geometry. Not to be changed: copy it first. */
+  get geometry(): THREE.BufferGeometry {
+    if (this.shape) return this.shape;
+    if (this.body || this.waiting) this.shape = fromSolid(this.solid());
+    else {
+      const { from, by } = this.moved!;
+      this.shape = from.geometry.clone().applyMatrix4(by);
+      if (by.determinant() < 0) flipWinding(this.shape);
+    }
+    return this.shape;
+  }
+  /** @internal The form as a solid of the kernel, which stays there for the next operation. Throws when it is not closed. */
+  solid(): Manifold {
+    if (this.body) return this.body;
+    const { waiting, moved } = this;
+    // A form that had to leave the kernel comes back as its triangles.
+    const body = this.shape ? toSolid(this.shape) : waiting ? kernel('Booleans').Manifold[waiting.what]([waiting.own, ...waiting.others].map((f) => f.solid()))
+      : moved!.from.solid().transform(moved!.by.elements as unknown as Parameters<Manifold['transform']>[0]);
+    lodge(this, body);
+    // What it was made of is not needed any more.
+    if (waiting) this.waiting = null;
+    return body;
+  }
+  private static within(body: Manifold) { const f = new Form(); lodge(f, body); tidy(); return f; }
+  private placed(by: THREE.Matrix4) {
+    const f = new Form();
+    // Moves of moves become one.
+    f.moved = this.moved && !this.shape && !this.body ? { from: this.moved.from, by: by.clone().multiply(this.moved.by) } : { from: this, by };
+    return f;
+  }
 
   /** @internal Vertices and triangles of a closed form, turned outwards. */
   static solid(vertices: number[], triangles: number[]) { return outward(mesh(vertices, triangles)); }
@@ -94,23 +137,37 @@ export class Form {
   /** Runs an operation on closed solids in the geometry kernel. */
   private solve(what: string, others: Form[], work: (own: Manifold, others: Manifold[], keep: <M extends { delete(): void }>(m: M) => M) => Manifold): Form {
     kernel(what);
-    return scoped((keep) => {
-      const solids = [this, ...others].map((f, i) => {
-        try { return keep(toSolid(f.geometry)); } catch (error) {
-          throw new KilnError(`${others.length ? `Form ${i + 1} of a boolean` : 'This form'} is not a closed solid (${(error as Error).message}). Open surfaces (a lathe that does not end on the axis, a grid, a patch) cannot be cut; thicken them first.`);
-        }
-      });
-      return new Form(fromSolid(keep(work(solids[0]!, solids.slice(1), keep))));
+    return scoped((keep) => { const solids = this.solids(others); return Form.within(work(solids[0]!, solids.slice(1), keep)); });
+  }
+  /** The solids of forms, or an error that says which one is not closed. */
+  private solids(others: Form[], which = (_: Form) => true): Manifold[] {
+    return [this, ...others].flatMap((f, i) => {
+      if (!which(f)) return [];
+      try { return f.solid(); } catch (error) {
+        if (error instanceof KilnError) throw error;
+        throw new KilnError(`${others.length ? `Form ${i + 1} of a boolean` : 'This form'} is not a closed solid (${(error as Error).message}). Open surfaces (a lathe that does not end on the axis, a grid, a patch) cannot be cut; thicken them first.`);
+      }
     });
   }
+  /** A union or a difference that is made when its result is needed. */
+  private later(what: 'union' | 'difference', others: Form[]): Form {
+    kernel('Booleans');
+    // Forms that are not closed are found here, not where the result is used. What is waiting was looked at before.
+    this.solids(others, (form) => !form.waiting);
+    tidy();
+    const f = new Form(), { waiting } = this;
+    // (a - b) - c is a - (b and c).
+    f.waiting = waiting?.what === what ? { what, own: waiting.own, others: [...waiting.others, ...others] } : { what, own: this, others };
+    return f;
+  }
 
-  move(x: number, y: number, z: number) { return this.with((g) => g.translate(x, y, z)); }
+  move(x: number, y: number, z: number) { return this.placed(new THREE.Matrix4().makeTranslation(x, y, z)); }
   /** Degrees: about the x axis first, then y, then z (the axes stay put, as in Blender's XYZ rotation). */
-  rotate(x: number, y = 0, z = 0) { return this.with((g) => g.applyMatrix4(turn(x, y, z))); }
+  rotate(x: number, y = 0, z = 0) { return this.placed(turn(x, y, z)); }
   /** Turns every triangle over (for a surface that faces the wrong way). */
   flip() { return this.with(flipWinding); }
   scale(x: number, y = x, z = x) {
-    return this.with((g) => { g.scale(x, y, z); if (x * y * z < 0) flipWinding(g); });
+    return this.placed(new THREE.Matrix4().makeScale(x, y, z));
   }
   mirror(axis: Axis) { return this.scale(axis === 'x' ? -1 : 1, axis === 'y' ? -1 : 1, axis === 'z' ? -1 : 1); }
   /** Moved so that its middle is the origin; with `ground`, so that it stands on y = 0. */
@@ -278,7 +335,7 @@ export class Form {
   /** `count` copies turned evenly about an axis through the origin. */
   radial(count: number, axis: Axis = 'y') {
     const spin = (k: number) => new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...AXES[axis]), (2 * Math.PI * k) / count);
-    return Form.join(Array.from({ length: count }, (_, k) => this.with((g) => g.applyMatrix4(spin(k)))));
+    return Form.join(Array.from({ length: count }, (_, k) => this.placed(spin(k))));
   }
   /** `count` copies, each `step` further. */
   array(count: number, step: Vec3) {
@@ -289,8 +346,8 @@ export class Form {
 
   // ---- solids (these need closed forms) ----
   /** Boolean union. */
-  add(...others: Form[]) { return this.solve('Booleans', others, (own, rest) => kernel('Booleans').Manifold.union([own, ...rest])); }
-  subtract(...others: Form[]) { return this.solve('Booleans', others, (own, rest) => kernel('Booleans').Manifold.difference([own, ...rest])); }
+  add(...others: Form[]) { return this.later('union', others); }
+  subtract(...others: Form[]) { return this.later('difference', others); }
   intersect(...others: Form[]) { return this.solve('Booleans', others, (own, rest) => kernel('Booleans').Manifold.intersection([own, ...rest])); }
   /** Cuts the form with a plane across `axis` at a position, and keeps what is below it (or above). The cut is closed. */
   cut(axis: Axis, at = 0, { keep = 'below' }: { keep?: 'below' | 'above' } = {}) {
@@ -312,6 +369,17 @@ export class Form {
     return rolled;
   }
   /**
+   * Rounds every edge that bends more than `angle` degrees with a strip `width` wide on each side, in `segments` steps.
+   * For bodies with flat sides (boxes, plates, whatever booleans leave); it is quick on forms of any size. Things made by
+   * hand or machine have no perfectly sharp edges: the light that a bevel catches is what makes them look real.
+   * `only` picks edges: 'top', 'bottom', 'upright', or a function of an edge's two ends.
+   */
+  bevel(width: number, options: BevelOptions = {}): Form { return beveled(this, width, options); }
+  /** Works the surface with a round brush, stroke by stroke (see `Stroke`). Coarse forms need `refine()` first. */
+  sculpt(strokes: Stroke[]): Form { return sculpted(this, strokes); }
+  /** Breaks a closed form into pieces that fit together (see `Shard`); they crowd around `focus`, where the blow lands. */
+  shatter(options: { pieces?: number; seed?: number; focus?: Vec3; grain?: Vec3 } = {}) { return shattered(this, options); }
+  /**
    * Turns a coarse form into a curved one: edges sharper than `angle` degrees stay, the rest flow into each other.
    * `detail` is the length of the new edges (default: a fortieth of the form's size).
    */
@@ -325,14 +393,14 @@ export class Form {
   /** The separate pieces of a form. */
   pieces(): Form[] {
     kernel('Pieces');
-    return scoped((keep) => keep(toSolid(this.geometry)).decompose().map((piece) => new Form(fromSolid(keep(piece)))));
+    return this.solid().decompose().map((piece) => Form.within(piece));
   }
   /** The outline where a level plane across z cuts the form; `silhouette` is its whole shadow along z. */
   slice(z = 0): Outline { return this.flat((own) => own.slice(z)); }
   silhouette(): Outline { return this.flat((own) => own.project()); }
   private flat(work: (own: Manifold) => { toPolygons(): unknown; delete(): void }) {
     kernel('Slices');
-    return scoped((keep) => new Outline(islandsOf(keep(work(keep(toSolid(this.geometry)))).toPolygons() as Vec2[][])));
+    return scoped((keep) => new Outline(islandsOf(keep(work(this.solid())).toPolygons() as Vec2[][])));
   }
 
   // ---- measuring ----
@@ -421,6 +489,40 @@ function rounded(a: Vec2, p: Vec2, b: Vec2, r: number, steps = 4): Vec2[] {
 }
 
 export const form = {
+  /**
+   * Any three.js geometry as a form (only its shape is kept), or a model from another program, to be cut, bent, melted into others and given finishes like any form:
+   * `form.from(await ctx.model('models/chair.glb'), { fit: 1 })`. `only` takes one of its parts by name; `fit` makes its
+   * longest side that long and stands it on the ground.
+   */
+  from: (model: THREE.BufferGeometry | THREE.Object3D | { scene: THREE.Object3D }, { only, fit }: { only?: string; fit?: number } = {}): Form => {
+    if (model instanceof THREE.BufferGeometry) return new Form(model);
+    const root = 'scene' in model ? model.scene : model, names: string[] = [];
+    root.updateMatrixWorld(true);
+    root.traverse((o) => { if (o.name) names.push(o.name); });
+    const from = only === undefined ? root : root.getObjectByName(only);
+    if (!from) throw new KilnError(`This model has no part called "${only}". Its parts: ${names.slice(0, 40).join(', ') || 'none has a name'}.`);
+    const found: Form[] = [];
+    from.traverse((o) => {
+      const mesh = o as THREE.Mesh, copies = mesh as THREE.InstancedMesh;
+      if (!mesh.isMesh || !mesh.geometry.getAttribute('position')) return;
+      // Packed files store places as whole numbers: read through the accessor, which knows what they stand for.
+      const packed = mesh.geometry.getAttribute('position'), plain = new Float32Array(packed.count * 3);
+      for (let i = 0; i < packed.count; i++) { plain[i * 3] = packed.getX(i); plain[i * 3 + 1] = packed.getY(i); plain[i * 3 + 2] = packed.getZ(i); }
+      const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(plain, 3)).setIndex(mesh.geometry.index ? mesh.geometry.index.clone() : null);
+      for (let i = 0; i < (copies.isInstancedMesh ? copies.count : 1); i++) {
+        const at = mesh.matrixWorld.clone();
+        if (copies.isInstancedMesh) { const own = new THREE.Matrix4(); copies.getMatrixAt(i, own); at.multiply(own); }
+        const placed = weld(g.clone().applyMatrix4(at), 1e-6);
+        if (at.determinant() < 0) flipWinding(placed);
+        found.push(new Form(placed));
+      }
+    });
+    if (!found.length) throw new KilnError(`There are no surfaces in ${only ? `"${only}"` : 'this model'}.`);
+    const all = Form.join(found);
+    if (!fit) return all;
+    const { min, max } = all.bounds, scale = fit / Math.max(...max.map((v, k) => v - min[k]!), 1e-9);
+    return all.move(-(min[0] + max[0]) / 2, -min[1], -(min[2] + max[2]) / 2).scale(scale);
+  },
   /** A box, centred; `bevel` rounds its edges. */
   box: (w: number, h: number, d: number, { bevel = 0, segments = 2 }: { bevel?: number; segments?: number } = {}) =>
     new Form(bevel > 0 ? new RoundedBoxGeometry(w, h, d, segments, Math.min(bevel, w / 2, h / 2, d / 2)) : new THREE.BoxGeometry(w, h, d)),
@@ -428,6 +530,29 @@ export const form = {
   cylinder: (r: number, h: number, { top = r, segments = 48, bevel = 0 }: { top?: number; segments?: number; bevel?: number } = {}) =>
     (bevel > 0 ? form.lathe([[0, -h / 2], ...rounded([0, -h / 2], [r, -h / 2], [top, h / 2], bevel), ...rounded([r, -h / 2], [top, h / 2], [0, h / 2], bevel), [0, h / 2]], { segments })
       : new Form(new THREE.CylinderGeometry(top, r, h, segments))),
+  /**
+   * A screw thread about the y axis, centred: a solid rod of `radius` over the crests, to add to a bolt's head or a
+   * jar's neck. For the nut, subtract one that is a little wider, longer than the hole and has no `lead`. `depth` is
+   * what a metric thread has for its `pitch`; `lead` narrows the ends so that they find their way in.
+   */
+  thread: (radius: number, height: number, { pitch = radius / 4, depth = pitch * 0.5413, segments = 48, lead = true, left = false }: { pitch?: number; depth?: number; segments?: number; lead?: boolean; left?: boolean } = {}) => {
+    if (!(pitch > 0 && depth > 0 && radius > depth && height > 0)) throw new KilnError(`A thread needs a pitch, a height and a depth above 0, and a radius larger than its depth; not radius ${radius}, depth ${depth}, pitch ${pitch}, height ${height}.`);
+    // One turn of the profile, from the root up: a quarter flat, a flank, an eighth flat, a flank. Point j + 4 of the last
+    // column is point j of the first one, a turn further on.
+    const root = radius - depth, shape = [[0, root], [0.25, root], [0.5625, radius], [0.6875, radius]] as const, m = shape.length, turns = Math.ceil(height / 2 / pitch) + 2, rows = 2 * m * turns, from = -pitch * turns; // from the middle, so that threads of any length fit each other
+    const at: number[] = [], faces: number[] = [], v = (i: number, j: number) => (i < segments ? i * (rows + 1) + j : j + m);
+    for (let i = 0; i < segments; i++) for (let j = 0; j <= rows; j++) { const a = (2 * Math.PI * i) / segments, [u, r] = shape[j % m]!; at.push(r * Math.cos(a), from + pitch * (Math.floor(j / m) + u + i / segments), -r * Math.sin(a)); }
+    const low = at.length / 3, high = low + 1; at.push(0, from + pitch / 2, 0, 0, from + pitch * (rows / m + 0.5), 0);
+    for (let i = 0; i < segments; i++) {
+      const top = i < segments - 1 ? rows : rows - m;
+      for (let j = 0; j < top; j++) faces.push(v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j), v(i + 1, j + 1), v(i, j + 1));
+      faces.push(v(i + 1, 0), v(i, 0), low, v(i, top), v(i + 1, top), high);
+    }
+    for (let j = 0; j < m; j++) faces.push(v(0, j), v(0, j + 1), low, v(segments - 1, rows - j), v(segments - 1, rows - j - 1), high);
+    const h = height / 2, wide = radius + depth, slope = Math.min(2 * depth, h);
+    const rod = Form.solid(at, faces).intersect(form.lathe(lead ? [[0, -h], [root, -h], [root + slope, -h + slope], [root + slope, h - slope], [root, h], [0, h]] : [[0, -h], [wide, -h], [wide, h], [0, h]], { segments }));
+    return left ? rod.mirror('x') : rod;
+  },
   sphere: (r: number, { segments = 48 } = {}) => new Form(new THREE.SphereGeometry(r, segments, Math.max(8, Math.round(segments / 2)))),
   /** A geodesic ball: the start for rocks, bushes and clouds (`displace` it). */
   blob: (r: number, { detail = 2 } = {}) => new Form(new THREE.IcosahedronGeometry(r, detail)),
@@ -627,6 +752,4 @@ export const form = {
       return new Form(fromSolid(hull));
     });
   },
-  /** Any three.js geometry as a form (only its shape is kept). */
-  from: (geometry: THREE.BufferGeometry) => new Form(geometry),
 };

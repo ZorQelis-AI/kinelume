@@ -37,12 +37,14 @@ export class BuildError extends Error {
   }
 }
 
-const real = (path: string) => {
+/** A path as the disk has it: links followed, and Windows' short names (RUNNER~1) written out. */
+export const real = (path: string) => {
   try { return realpathSync.native(path); } catch { return resolve(path); }
 };
 /** Case-insensitive on Windows, where C:\A and c:\a are the same folder. */
 const norm = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
-const within = (root: string, path: string) => {
+/** Whether a path is a folder or in it. `relative` cannot tell: from one drive to another it gives back the whole path. */
+export const within = (root: string, path: string) => {
   const r = norm(root);
   const p = norm(path);
   return p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
@@ -203,6 +205,7 @@ export async function bundleStage(entry: string, outdir: string, options: Bundle
       alias: {
         kinelume: join(FRAMEWORK, 'src/index.ts'),
         'kinelume/score': join(FRAMEWORK, 'src/score/index.ts'),
+        'kinelume/edit': join(FRAMEWORK, 'src/edit/index.ts'),
         // One React for KineLume and the project, wherever the package manager put it.
         react: packageDir('react'),
         'react-dom': packageDir('react-dom'),
@@ -239,15 +242,15 @@ export async function bundlePages(outdir: string, names: (keyof typeof PAGES)[] 
 
 /** Rendering must be repeatable, so point out sources of randomness and timing in project files. */
 function repeatable(project: string, inputs: string[], pattern: RegExp, fix: string): Finding[] {
-  const findings: Finding[] = [];
+  const findings: Finding[] = [], home = real(project);
   for (const input of inputs) {
-    const path = resolve(project, input);
-    const inProject = !relative(project, path).startsWith('..') && !input.includes('node_modules');
+    const path = real(resolve(project, input));
+    const inProject = within(home, path) && !input.includes('node_modules');
     if (!inProject || !/\.[jt]sx?$/.test(path)) continue;
     const match = pattern.exec(readFileSync(path, 'utf8'));
     if (match) {
       findings.push({
-        level: 'warning', code: 'nondeterministic', element: relative(project, path),
+        level: 'warning', code: 'nondeterministic', element: relative(home, path),
         message: `${match[1]} is different in every run, so frames can differ between renders.`,
         fix,
       });
@@ -275,7 +278,7 @@ export async function bundleWorld(project: string, src: string, file: string, op
       ...shared,
       stdin: {
         contents: `import * as file from ${JSON.stringify(file)};\n${options.model
-          ? `import { asModel, inspect, toGLB } from 'kinelume/kiln';\n(window.__klModels ??= {})[${JSON.stringify(src)}] = { file, asModel, inspect, toGLB };`
+          ? `import { asModel, inspect, toFile, toOBJ } from 'kinelume/kiln';\n(window.__klModels ??= {})[${JSON.stringify(src)}] = { file, asModel, inspect, toFile, toOBJ };`
           : `(window.__klWorlds ??= {})[${JSON.stringify(src)}] = file;`}`,
         resolveDir: project,
         loader: 'ts',

@@ -38,6 +38,8 @@ export const EFFECTS = {
   gull: once('a seagull calls', 1.6, 0.3, 1.8, 0.32),
   chirp: once('one small bird, close by', 0.7, 0.14, 0.9, 0.3),
   foghorn: once('a ship in the fog', 3, 0.5, 3.6, 0.6),
+  shatter: once('stone or clay that bursts, and its pieces coming down', 2.4, 0.2, 1.6, 0.85),
+  ignite: once('a great fire that catches all at once', 3.2, 0.22, 2.4, 0.9),
   rain: lasting('steady rain', 0.4),
   wind: lasting('wind that rises and falls', 0.45),
   grass: lasting('wind in long grass', 0.35),
@@ -54,5 +56,7 @@ export const EFFECTS = {
   static: lasting('a needle on an old record', 0.25),
   drone: lasting('a dark, slow tone', 0.5, 0.3, 3),
   air: lasting('the sound of a quiet room', 0.2),
+  rubble: lasting('stones that roll and settle', 0.5),
+  flap: lasting('heavy cloth in a strong wind', 0.4),
 } satisfies Record<string, EffectInfo>;
 export type EffectName = keyof typeof EFFECTS;

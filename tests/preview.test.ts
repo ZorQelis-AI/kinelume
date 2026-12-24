@@ -31,7 +31,7 @@ test('the preview plays, follows edits, shows mistakes, takes props, and answers
     const state = async () => (await (await fetch(`${preview.url}/state`)).json()) as PreviewState;
     const text = (id: string) => page.evaluate((i) => document.getElementById(i)!.textContent, id);
     const until = async (what: string, test: () => Promise<boolean>) => {
-      for (const end = performance.now() + 30_000; performance.now() < end; await new Promise((done) => setTimeout(done, 50))) if (await test()) return;
+      for (const end = performance.now() + (process.env.KINELUME_GL === 'software' ? 90_000 : 30_000); performance.now() < end; await new Promise((done) => setTimeout(done, 50))) if (await test()) return;
       assert.fail(`timed out waiting: ${what}`);
     };
     const picture = () => page.evaluate(() => (document.getElementById('frame') as HTMLCanvasElement).toDataURL());

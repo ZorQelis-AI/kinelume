@@ -63,7 +63,7 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 
 | Code | Level | Cause | Fix |
 |---|---|---|---|
-| `audio-peak` | warning | the sounds add up to well over full scale before limiting | lower the loudest effects or the music |
+| `audio-peak` | warning | one moment (`time`) stands out so far that the whole video has to stay quieter than -14 LUFS | lower what plays there, or raise the rest |
 | `audio-silent` | warning | the soundtrack is almost silent | raise gains |
 | `audio` | error | a sound file could not be read, or the mix failed | check the `src` path and that FFmpeg can read the file |
 
