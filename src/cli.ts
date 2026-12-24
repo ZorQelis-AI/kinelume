@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { cp, mkdir, readdir, writeFile } from 'node:fs/promises';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SessionError, SIZES, type SizeName } from './engine/errors';
 import { buildHere } from './engine/here';
@@ -258,9 +258,13 @@ async function init(folder: string) {
     include: ['**/*.ts', '**/*.tsx'],
     exclude: ['node_modules', '.kinelume', 'out'],
   }, null, 2)}\n`);
-  console.log(`Created ${destination}.\nTry:  kinelume render ${join(folder, 'video.tsx')}\nEditor types come from ${FRAMEWORK} (tsconfig.json).`);
+  // The command as it works here: installed in a project it is npx's, in a copy of the sources it is a file.
+  const file = join(FRAMEWORK, 'bin/kinelume.mjs'), near = relative(process.cwd(), file);
+  const command = /[\\/]node_modules[\\/]/.test(FRAMEWORK) ? 'npx kinelume' : `node ${quoted(near.length < file.length ? near : file)}`;
+  console.log(`Created ${destination}.\nWatch it:   ${command} preview ${quoted(folder)}\nRender it:  ${command} render ${quoted(folder)}\nEditor types come from ${FRAMEWORK} (tsconfig.json).`);
 }
 
+const quoted = (path: string) => (/\s/.test(path) ? `"${path}"` : path);
 const round = (n: number) => String(Number(n.toPrecision(3)));
 
 /** Looks at a Kiln model on its own. */

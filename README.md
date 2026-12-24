@@ -20,7 +20,7 @@ export default defineVideo({
 });
 ```
 
-Version 0.5, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine. Not yet on npm.
+Version 0.5, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine.
 
 ## How it works
 
@@ -45,7 +45,7 @@ export default defineModel(() => model({ wall: part(wall, white), railing: part(
 ```
 
 ```powershell
-node bin/kinelume.mjs model films/lighthouse/models/lighthouse.ts
+npx kinelume model films/lighthouse/models/lighthouse.ts
 ```
 
 ### Kiln, Sculta and headless Blender
@@ -74,26 +74,24 @@ Measured on 24 December 2026 on one machine (i5-14400F, Windows 11, Node 24), on
 You need Node.js 22 or newer, Chrome or Edge, and FFmpeg on the PATH. A graphics card helps; `--gl software` works without one, much slower.
 
 ```powershell
-pnpm install
+npm install kinelume
 ```
 
 ```powershell
-pnpm run build
+npx kinelume init my-video
 ```
 
 ```powershell
-node bin/kinelume.mjs init my-video
+npx kinelume preview my-video
 ```
 
 ```powershell
-node bin/kinelume.mjs preview my-video
-```
-
-```powershell
-node bin/kinelume.mjs render my-video
+npx kinelume render my-video
 ```
 
 `init` writes a starter with three scenes, music and sound effects, and a `tsconfig.json` so your editor knows the types. `preview` plays it with sound and follows your edits. `render` writes `my-video/out/video.mp4`.
+
+To work on KineLume itself, or to render the films below, take a copy of this repository, run `pnpm install` and `pnpm run build` in it, and write `node bin/kinelume.mjs` where this page says `npx kinelume`.
 
 ## Sound
 
@@ -111,7 +109,7 @@ export default score({ tempo: 90, beats: 3 }, (m) => {
 ## Your own files
 
 ```powershell
-node bin/kinelume.mjs add my-video C:\Users\me\Downloads\explosion.mov C:\Users\me\Music\bed.mp3 C:\Users\me\models\chair.fbx
+npx kinelume add my-video C:\Users\me\Downloads\explosion.mov C:\Users\me\Music\bed.mp3 C:\Users\me\models\chair.fbx
 ```
 
 `add` copies files into the project and prints what each one is (a song's tempo and first beat, a clip's size and whether it is transparent) and the line that uses it. Then they are part of the video like anything else:
@@ -126,11 +124,11 @@ node bin/kinelume.mjs add my-video C:\Users\me\Downloads\explosion.mov C:\Users\
 ## Editing
 
 ```powershell
-node bin/kinelume.mjs edit my-video/cut.json new my-video/footage/talk.mp4 my-video/footage/street.mp4 my-video/audio/mic.wav
+npx kinelume edit my-video/cut.json new my-video/footage/talk.mp4 my-video/footage/street.mp4 my-video/audio/mic.wav
 ```
 
 ```powershell
-node bin/kinelume.mjs edit my-video/cut.json silence talk
+npx kinelume edit my-video/cut.json silence talk
 ```
 
 ```tsx
@@ -204,19 +202,19 @@ export default defineVideo<{ name: string; vertical?: boolean }>({
 ```
 
 ```powershell
-node bin/kinelume.mjs render video.tsx --props '{"name":"Grace"}'
+npx kinelume render video.tsx --props '{"name":"Grace"}'
 ```
 
 ```powershell
-node bin/kinelume.mjs render video.tsx --batch rows.json -o "out/{index}-{name}.mp4"
+npx kinelume render video.tsx --batch rows.json -o "out/{index}-{name}.mp4"
 ```
 
 `schema` accepts any [Standard Schema](https://standardschema.dev) (zod, valibot, arktype) or a function. A batch validates every row before rendering any, and renders all rows in one session: a scene whose content does not depend on the row renders once for the whole batch.
 
 ## For agents and programs
 
-- **The agent skill** in [skills/kinelume](skills/kinelume) teaches an agent the whole workflow (brief, storyboard, compose, check, look, render, verify, deliver), the API, art direction and every checker message; it ships a starter, four art directions, verified recipes, a Kiln template in two shapes, and scripts (`doctor`, `verify`, `install`). Install it for Claude Code with `node skills/kinelume/scripts/install.mjs`. Tests tie its documents to the source, so it cannot drift silently.
-- **MCP**: `node bin/kinelume.mjs mcp` serves `kinelume_info`, `kinelume_check`, `kinelume_still` and `kinelume_sheet` (return the image), `kinelume_model`, `kinelume_render` (every format and setting) and `kinelume_validate_props` over stdio. Register that command with any MCP client.
+- **The agent skill** in [skills/kinelume](skills/kinelume) teaches an agent the whole workflow (brief, storyboard, compose, check, look, render, verify, deliver), the API, art direction and every checker message; it ships a starter, four art directions, verified recipes, a Kiln template in two shapes, and scripts (`doctor`, `verify`, `install`). Install it for Claude Code with `node node_modules/kinelume/skills/kinelume/scripts/install.mjs`. Tests tie its documents to the source, so it cannot drift silently.
+- **MCP**: `npx kinelume mcp` serves `kinelume_info`, `kinelume_check`, `kinelume_still` and `kinelume_sheet` (return the image), `kinelume_model`, `kinelume_render` (every format and setting) and `kinelume_validate_props` over stdio. Register that command with any MCP client.
 - **Node**: `import { renderVideo, renderStill, checkVideo, validateProps, viewModel, startPreview, Session } from 'kinelume/node'`. Renders take an `AbortSignal` and report progress; `session.reload(props)` reuses one session for many props.
 
 ## KineLume, Remotion and HyperFrames
