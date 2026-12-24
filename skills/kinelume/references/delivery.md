@@ -16,10 +16,11 @@ node <skill>/scripts/verify.mjs out/final.mp4 --expect-duration <s> --expect-siz
 
 - `--draft` renders at half size and is the default way to iterate; the structure, timing, cues and sound are identical to the full render.
 - `--motion-blur 4` (1 to 32) averages sub-frames for filmic motion; it costs GPU time only. Leave it out for crisp UI-style motion or when time matters.
+- `--size 4k` renders a video at 3840 pixels, whatever size it was designed in; everything is drawn at that size. When the user asks for 4K, render it so, never by enlarging a 1080p file (routes-and-performance.md section 5), and give `verify.mjs` `--expect-size 3840x2160`.
 - `render` runs the checks first and stops on errors. After a clean `check` use `--no-check` to skip that step. `--force` renders despite errors: only to show the user a known problem.
 - Output defaults to `out/video.mp4` beside the project file. A path given with `-o` is relative to the folder the command runs in, as usual: run from the project folder, or two projects' `-o out/draft.mp4` overwrite each other. A render is written beside its destination and renamed into place, so a failed or stopped render never damages an earlier file.
 - Progress prints per scene. A first render builds caches; later ones skip unchanged scenes ("cached").
-- The default file is H.264 (hardware-encoded when available) with AAC audio when there is any, tagged BT.709 limited range like any other video. The browser's encoder produces about 13 Mbit/s at 1080p30, so a 52 s film is about 80 MB; `--bitrate 6M` makes it smaller, `--crf 20` (FFmpeg's x264) usually smaller still.
+- The default file is H.264 (hardware-encoded when available) with AAC audio when there is any, tagged BT.709 limited range like any other video. The browser's encoder works at a constant, high quality, so the size follows the picture: a graphic video takes about 5 to 7 Mbit/s in 1080p and 10 to 20 in 4K, moving 3D more. `--bitrate 6M` sets a size instead, `--crf 20` (FFmpeg's x264) is usually smaller at the same look.
 - On a terminal a progress line shows frames done; `--json` prints a result object (`out`, `format`, `codec`, `frames`, `seconds`, `stats`, `timings`) instead.
 
 ## 2. Formats, quality and transparency
@@ -36,7 +37,7 @@ The format follows the `-o` extension, or `--format`. Every format renders scene
 | a folder with `--format png`, or `name.png`, or `frames/%04d.png` | one PNG per frame, numbered from 0 | none | `--transparent` keeps full alpha |
 
 - `--transparent` draws on a transparent background: leave out `Backdrop` (it is opaque) and the theme background is not painted. Effects (grain, bloom, vignette) apply to the visible pixels. Contrast is checked against the theme's `bg` colour, the only background the video names; say so when you deliver an overlay. MP4 and H.264 cannot carry alpha, and the command refuses before rendering.
-- `--crf N` sets constant quality for FFmpeg's encoders (lower is better and larger): H.264 0 to 51 (default 18), H.265 0 to 51 (default 22), VP9 and AV1 0 to 63 (default 30 and 32). `--bitrate 8M` (or `800k`) sets a target bitrate instead, for any codec but ProRes, GIF and PNG.
+- `--crf N` sets constant quality for FFmpeg's encoders (lower is better and larger): H.264 0 to 51 (default 18), H.265 0 to 51 (default 22), VP9 and AV1 0 to 63 (default 30 and 32); above 1440p each default is 3 lower. For a 4K master `--crf 14` keeps what 8-bit video can hold. `--bitrate 8M` (or `800k`) sets a target bitrate instead, for any codec but ProRes, GIF and PNG.
 - `--encoder ffmpeg` encodes H.264 with x264 instead of the browser (smaller files, more CPU); `--crf` implies it.
 - Impossible combinations (a transparent MP4, ProRes in WebM, `--crf` for ProRes) are refused with the reason and exit code 2, before any browser starts.
 
@@ -52,7 +53,7 @@ The format follows the `-o` extension, or `--format`. Every format renders scene
 | `--max-mb N` | with `--share`: raise the CRF until the copy is at most N MB |
 | `--json` | machine-readable report |
 
-Errors it raises: no video; frames missing or repeated; audio shorter or longer than the video by more than 0.25 s; a silent soundtrack; a wrong duration, size or fps. Warnings: no audio track, quiet (under -18 LUFS) or very loud (over -10), true peak above -0.5 dBFS, not H.264, odd dimensions, full-range or non-BT.709 colour, over 100 MB.
+Errors it raises: no video; frames missing or repeated; audio shorter or longer than the video by more than 0.25 s; a silent soundtrack; a wrong duration, size or fps. Warnings: no audio track, quiet (under -18 LUFS) or very loud (over -10), true peak above -0.5 dBFS, not H.264, odd dimensions, full-range or non-BT.709 colour, over 100 MB, and `enlarged`: a file larger than 1440p in which nothing is finer than a picture of half its size could show. Then the video was enlarged somewhere (or everything is out of focus): render it with `--size 4k`.
 
 ## 4. The share copy
 

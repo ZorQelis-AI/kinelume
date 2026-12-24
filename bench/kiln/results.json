@@ -1,0 +1,812 @@
+{
+ "machine": "",
+ "tools": {
+  "kiln": {
+   "cold_ms": {
+    "flange_plate": 125.53670001216233,
+    "l_bracket": 114.2633999697864,
+    "pipe_tee": 125.86419994477183,
+    "slotted_block": 108.59830002300441,
+    "stepped_shaft": 98.61899993848056,
+    "table_frame": 103.7611000938341,
+    "beveled_enclosure": 105.24279996752739,
+    "hex_nut": 110.20600004121661,
+    "subdiv_mug": 127.2222000407055,
+    "pedestal_bowl": 109.5813000574708,
+    "arched_bridge": 111.85019998811185,
+    "chess_pawn": 103.48779999185354,
+    "chain40_holes": 186.34120002388954,
+    "plate20_batch": 164.35059998184443,
+    "plate100_batch": 245.4087999649346,
+    "flange72_batch": 227.5431000161916,
+    "mill_slots_bores": 142.57879997603595,
+    "seq24_bosses_union": 152.58100000210106,
+    "seq30_holes": 175.3690999466926,
+    "bracket_agent": 175.77470000833273
+   },
+   "inside_ms": {
+    "flange_plate": 7.09,
+    "l_bracket": 3.38,
+    "pipe_tee": 5.6,
+    "slotted_block": 1.57,
+    "stepped_shaft": 1.02,
+    "table_frame": 1.27,
+    "beveled_enclosure": 1.33,
+    "hex_nut": 1.8,
+    "subdiv_mug": 3.83,
+    "pedestal_bowl": 1.75,
+    "arched_bridge": 1.61,
+    "chess_pawn": 1.16,
+    "chain40_holes": 32.13,
+    "plate20_batch": 16.93,
+    "plate100_batch": 81.95,
+    "flange72_batch": 72.07,
+    "mill_slots_bores": 11.67,
+    "seq24_bosses_union": 14.18,
+    "seq30_holes": 24.36,
+    "bracket_agent": 31.13
+   },
+   "peak_mb": 95.17056,
+   "models": {
+    "flange_plate": {
+     "triangles": 672,
+     "volume": 2.5757110105268803,
+     "size": [
+      0.4,
+      2.0,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 24956
+    },
+    "l_bracket": {
+     "triangles": 284,
+     "volume": 1.28392768281541,
+     "size": [
+      1.0,
+      2.0,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 11340
+    },
+    "pipe_tee": {
+     "triangles": 516,
+     "volume": 3.1074217327308715,
+     "size": [
+      1.2,
+      2.6,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 19452
+    },
+    "slotted_block": {
+     "triangles": 160,
+     "volume": 5.309819616621305,
+     "size": [
+      1.2,
+      2.0,
+      3.0
+     ],
+     "closed": true,
+     "bytes": 7100
+    },
+    "stepped_shaft": {
+     "triangles": 640,
+     "volume": 3.5787368961464083,
+     "size": [
+      1.8,
+      1.8,
+      3.6
+     ],
+     "closed": true,
+     "bytes": 24092
+    },
+    "table_frame": {
+     "triangles": 76,
+     "volume": 0.45388804138183664,
+     "size": [
+      1.0,
+      1.4,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 4792
+    },
+    "beveled_enclosure": {
+     "triangles": 124,
+     "volume": 1.502440386181126,
+     "size": [
+      1.0,
+      1.6,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 5756
+    },
+    "hex_nut": {
+     "triangles": 176,
+     "volume": 1.3964813157916325,
+     "size": [
+      0.8,
+      1.7321,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 8188
+    },
+    "subdiv_mug": {
+     "triangles": 712,
+     "volume": 0.6883683107754562,
+     "size": [
+      1.2,
+      1.4,
+      1.65
+     ],
+     "closed": true,
+     "bytes": 32996
+    },
+    "pedestal_bowl": {
+     "triangles": 768,
+     "volume": 0.553655479489891,
+     "size": [
+      1.3,
+      2.0,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 28632
+    },
+    "arched_bridge": {
+     "triangles": 128,
+     "volume": 5.370008455969331,
+     "size": [
+      1.2,
+      1.6,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 6172
+    },
+    "chess_pawn": {
+     "triangles": 960,
+     "volume": 0.9653429978120492,
+     "size": [
+      1.3,
+      1.3,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 30240
+    },
+    "chain40_holes": {
+     "triangles": 5292,
+     "volume": 91.00568826997214,
+     "size": [
+      1.0,
+      8.0,
+      12.0
+     ],
+     "closed": true,
+     "bytes": 187896
+    },
+    "plate20_batch": {
+     "triangles": 2652,
+     "volume": 29.297674703526912,
+     "size": [
+      0.5,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 94772
+    },
+    "plate100_batch": {
+     "triangles": 13212,
+     "volume": 46.488373612386674,
+     "size": [
+      0.5,
+      10.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 467264
+    },
+    "flange72_batch": {
+     "triangles": 10144,
+     "volume": 60.78343061293473,
+     "size": [
+      1.0,
+      10.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 359212
+    },
+    "mill_slots_bores": {
+     "triangles": 1652,
+     "volume": 103.50284363532535,
+     "size": [
+      2.0,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 63568
+    },
+    "seq24_bosses_union": {
+     "triangles": 3084,
+     "volume": 35.05674139351869,
+     "size": [
+      1.25,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 112244
+    },
+    "seq30_holes": {
+     "triangles": 3972,
+     "volume": 29.325767939071014,
+     "size": [
+      0.5,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 141336
+    },
+    "bracket_agent": {
+     "triangles": 3192,
+     "volume": 71038.15596511318,
+     "size": [
+      60.0,
+      80.0,
+      120.0
+     ],
+     "closed": true,
+     "bytes": 115652
+    }
+   }
+  },
+  "sculta": {
+   "cold_ms": {
+    "flange_plate": 20.066099939867854,
+    "l_bracket": 16.42959995660931,
+    "pipe_tee": 19.30519996676594,
+    "slotted_block": 14.44870000705123,
+    "stepped_shaft": 15.727399964816868,
+    "table_frame": 13.2232999894768,
+    "beveled_enclosure": 13.81320005748421,
+    "hex_nut": 15.437700087204576,
+    "subdiv_mug": 17.80909998342395,
+    "pedestal_bowl": 14.751499984413385,
+    "arched_bridge": 17.138700000941753,
+    "chess_pawn": 14.94329993147403,
+    "chain40_holes": 75.91889996547252,
+    "plate20_batch": 51.9823000067845,
+    "plate100_batch": 146.90159994643182,
+    "flange72_batch": 117.39190004300326,
+    "mill_slots_bores": 31.38180007226765,
+    "seq24_bosses_union": 39.04189995955676,
+    "seq30_holes": 63.322899979539216,
+    "bracket_agent": 82.54520001355559
+   },
+   "inside_ms": {
+    "flange_plate": 5.6211999617516994,
+    "l_bracket": 2.3722000187262893,
+    "pipe_tee": 4.526600008830428,
+    "slotted_block": 1.5196000458672643,
+    "stepped_shaft": 1.5783000271767378,
+    "table_frame": 0.8824999677017331,
+    "beveled_enclosure": 1.2775999493896961,
+    "hex_nut": 1.9321999279782176,
+    "subdiv_mug": 4.254300030879676,
+    "pedestal_bowl": 1.85779994353652,
+    "arched_bridge": 1.8853000365197659,
+    "chess_pawn": 2.2480000043287873,
+    "chain40_holes": 55.24050001986325,
+    "plate20_batch": 27.0263000857085,
+    "plate100_batch": 118.92459995578974,
+    "flange72_batch": 93.80849997978657,
+    "mill_slots_bores": 15.575199970044196,
+    "seq24_bosses_union": 20.46219992917031,
+    "seq30_holes": 37.29980008210987,
+    "bracket_agent": 55.36639993079007
+   },
+   "peak_mb": 13.63968,
+   "models": {
+    "flange_plate": {
+     "triangles": 672,
+     "volume": 2.5757110066594526,
+     "size": [
+      0.4,
+      2.0,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 20780
+    },
+    "l_bracket": {
+     "triangles": 288,
+     "volume": 1.2839276779215192,
+     "size": [
+      1.0,
+      2.0,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 9640
+    },
+    "pipe_tee": {
+     "triangles": 516,
+     "volume": 3.1074217123029446,
+     "size": [
+      1.2,
+      2.6,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 16292
+    },
+    "slotted_block": {
+     "triangles": 162,
+     "volume": 5.309819579598009,
+     "size": [
+      1.2,
+      2.0,
+      3.0
+     ],
+     "closed": true,
+     "bytes": 6056
+    },
+    "stepped_shaft": {
+     "triangles": 640,
+     "volume": 3.578736896146409,
+     "size": [
+      1.8,
+      1.8,
+      3.6
+     ],
+     "closed": true,
+     "bytes": 20064
+    },
+    "table_frame": {
+     "triangles": 76,
+     "volume": 0.4538880415191657,
+     "size": [
+      1.0,
+      1.4,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 4148
+    },
+    "beveled_enclosure": {
+     "triangles": 108,
+     "volume": 1.497280608583092,
+     "size": [
+      1.0,
+      1.6,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 4340
+    },
+    "hex_nut": {
+     "triangles": 176,
+     "volume": 1.396481361367191,
+     "size": [
+      0.8,
+      1.7321,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 6968
+    },
+    "subdiv_mug": {
+     "triangles": 664,
+     "volume": 0.688473090760349,
+     "size": [
+      1.2,
+      1.4,
+      1.6506
+     ],
+     "closed": true,
+     "bytes": 16424
+    },
+    "pedestal_bowl": {
+     "triangles": 768,
+     "volume": 0.5536554784500572,
+     "size": [
+      1.3,
+      2.0,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 23896
+    },
+    "arched_bridge": {
+     "triangles": 128,
+     "volume": 5.375870239967476,
+     "size": [
+      1.2,
+      1.6,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 4936
+    },
+    "chess_pawn": {
+     "triangles": 960,
+     "volume": 0.9653430060692441,
+     "size": [
+      1.3,
+      1.3,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 24292
+    },
+    "chain40_holes": {
+     "triangles": 5568,
+     "volume": 91.00568807457091,
+     "size": [
+      1.0,
+      8.0,
+      12.0
+     ],
+     "closed": true,
+     "bytes": 160996
+    },
+    "plate20_batch": {
+     "triangles": 2736,
+     "volume": 29.29767502052017,
+     "size": [
+      0.5,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 80356
+    },
+    "plate100_batch": {
+     "triangles": 13318,
+     "volume": 46.48837412455803,
+     "size": [
+      0.5,
+      10.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 389928
+    },
+    "flange72_batch": {
+     "triangles": 10152,
+     "volume": 60.783430648244014,
+     "size": [
+      1.0,
+      10.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 298376
+    },
+    "mill_slots_bores": {
+     "triangles": 1690,
+     "volume": 103.50284364039385,
+     "size": [
+      2.0,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 54224
+    },
+    "seq24_bosses_union": {
+     "triangles": 3142,
+     "volume": 35.05674037331182,
+     "size": [
+      1.25,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 94668
+    },
+    "seq30_holes": {
+     "triangles": 4208,
+     "volume": 29.325767956952827,
+     "size": [
+      0.5,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 121636
+    },
+    "bracket_agent": {
+     "triangles": 3222,
+     "volume": 71038.1557739578,
+     "size": [
+      60.0,
+      80.0,
+      120.0
+     ],
+     "closed": true,
+     "bytes": 97860
+    }
+   }
+  },
+  "blender": {
+   "cold_ms": {
+    "flange_plate": 2592.2143000061624,
+    "l_bracket": 733.8334500673227,
+    "pipe_tee": 742.1296000247821,
+    "slotted_block": 744.8194500175305,
+    "stepped_shaft": 724.218649964314,
+    "table_frame": 736.4041500259191,
+    "beveled_enclosure": 793.0368500528857,
+    "hex_nut": 814.3557500443421,
+    "subdiv_mug": 852.5101999985054,
+    "pedestal_bowl": 842.914649983868,
+    "arched_bridge": 756.4779999665916,
+    "chess_pawn": 732.4498000089079,
+    "chain40_holes": 1372.3639500094578,
+    "plate20_batch": 902.098200051114,
+    "plate100_batch": 900.090699957218,
+    "flange72_batch": 819.9704999569803,
+    "mill_slots_bores": 818.6627500108443,
+    "seq24_bosses_union": 884.7685999935493,
+    "seq30_holes": 1147.4430499365553,
+    "bracket_agent": 789.6996000199579
+   },
+   "inside_ms": {
+    "flange_plate": 12.65,
+    "l_bracket": 9.66,
+    "pipe_tee": 14.51,
+    "slotted_block": 7.14,
+    "stepped_shaft": 4.85,
+    "table_frame": 6.13,
+    "beveled_enclosure": 5.61,
+    "hex_nut": 6.9,
+    "subdiv_mug": 12.4,
+    "pedestal_bowl": 4.7,
+    "arched_bridge": 6.21,
+    "chess_pawn": 4.48,
+    "chain40_holes": 662.76,
+    "plate20_batch": 33.72,
+    "plate100_batch": 143.05,
+    "flange72_batch": 129.39,
+    "mill_slots_bores": 137.34,
+    "seq24_bosses_union": 225.07,
+    "seq30_holes": 449.19,
+    "bracket_agent": 85.09
+   },
+   "peak_mb": 231.284736,
+   "models": {
+    "flange_plate": {
+     "triangles": 672,
+     "volume": 2.5757110272427535,
+     "size": [
+      0.4,
+      2.0,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 28444
+    },
+    "l_bracket": {
+     "triangles": 288,
+     "volume": 1.2839276813440053,
+     "size": [
+      1.0,
+      2.0,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 12664
+    },
+    "pipe_tee": {
+     "triangles": 516,
+     "volume": 3.107421931870815,
+     "size": [
+      1.2,
+      2.6,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 22432
+    },
+    "slotted_block": {
+     "triangles": 160,
+     "volume": 5.309819565488761,
+     "size": [
+      1.2,
+      2.0,
+      3.0
+     ],
+     "closed": true,
+     "bytes": 7512
+    },
+    "stepped_shaft": {
+     "triangles": 640,
+     "volume": 3.5787368961464083,
+     "size": [
+      1.8,
+      1.8,
+      3.6
+     ],
+     "closed": true,
+     "bytes": 27772
+    },
+    "table_frame": {
+     "triangles": 76,
+     "volume": 0.45388800375366145,
+     "size": [
+      1.0,
+      1.4,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 4152
+    },
+    "beveled_enclosure": {
+     "triangles": 124,
+     "volume": 1.5024402954030887,
+     "size": [
+      1.0,
+      1.6,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 6168
+    },
+    "hex_nut": {
+     "triangles": 176,
+     "volume": 1.3964813317732805,
+     "size": [
+      0.8,
+      1.7321,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 8500
+    },
+    "subdiv_mug": {
+     "triangles": 664,
+     "volume": 0.6883673744480149,
+     "size": [
+      1.2,
+      1.4,
+      1.65
+     ],
+     "closed": true,
+     "bytes": 33148
+    },
+    "pedestal_bowl": {
+     "triangles": 768,
+     "volume": 0.553655479489891,
+     "size": [
+      1.3,
+      2.0,
+      2.0
+     ],
+     "closed": true,
+     "bytes": 33080
+    },
+    "arched_bridge": {
+     "triangles": 132,
+     "volume": 5.375870307412235,
+     "size": [
+      1.2,
+      1.6,
+      4.0
+     ],
+     "closed": true,
+     "bytes": 6848
+    },
+    "chess_pawn": {
+     "triangles": 960,
+     "volume": 0.965342997812049,
+     "size": [
+      1.3,
+      1.3,
+      2.4
+     ],
+     "closed": true,
+     "bytes": 48100
+    },
+    "chain40_holes": {
+     "triangles": 5484,
+     "volume": 91.00568903456758,
+     "size": [
+      1.0,
+      8.0,
+      12.0
+     ],
+     "closed": true,
+     "bytes": 223176
+    },
+    "plate20_batch": {
+     "triangles": 2652,
+     "volume": 29.297674701588807,
+     "size": [
+      0.5,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 109416
+    },
+    "plate100_batch": {
+     "triangles": 13212,
+     "volume": 46.48837359300569,
+     "size": [
+      0.5,
+      10.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 541424
+    },
+    "flange72_batch": {
+     "triangles": 10184,
+     "volume": 60.783430818198724,
+     "size": [
+      1.0,
+      10.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 417656
+    },
+    "mill_slots_bores": {
+     "triangles": 1752,
+     "volume": 103.50284356446019,
+     "size": [
+      2.0,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 71848
+    },
+    "seq24_bosses_union": {
+     "triangles": 3148,
+     "volume": 35.056741628530766,
+     "size": [
+      1.25,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 132360
+    },
+    "seq30_holes": {
+     "triangles": 4060,
+     "volume": 29.325767831786095,
+     "size": [
+      0.5,
+      6.0,
+      10.0
+     ],
+     "closed": true,
+     "bytes": 166060
+    },
+    "bracket_agent": {
+     "triangles": 3272,
+     "volume": 71038.1560556951,
+     "size": [
+      60.0,
+      80.0,
+      120.0
+     ],
+     "closed": true,
+     "bytes": 135696
+    }
+   }
+  }
+ }
+}

@@ -66,6 +66,9 @@ async function heard(file: string): Promise<Stereo> {
   return out;
 }
 
+/** The tempo of a recording, from its first minute and a half. */
+export const tempoIn = async (file: string) => tempoOf(await heard(file));
+
 const tidy = (name: string) => name.normalize('NFKD').replace(/[^\w.%-]+/g, '-').replace(/-+/g, '-').replace(/^-|-(?=\.\w+$)/g, '') || 'file';
 const digest = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex');
 

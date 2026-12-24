@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { weld } from './mesh';
 import { asModel, Part, Repeat, type Child, type Finish, type Modelled } from './model';
+import { Held, Rig } from './rig';
 import type { ModelReport, PartReport } from '../shared/types';
 import type { Vec3 } from './outline';
 
@@ -9,7 +10,11 @@ export type { ModelReport, PartReport };
 
 /** Counts edges by how their faces meet. */
 export function edgesOf(geometry: THREE.BufferGeometry) {
-  const g = weld(geometry, 1e-5);
+  // What the kernel made is closed as it is; joining points that lie very near each other could only spoil it.
+  const own = geometry.index ? meetings(geometry) : null;
+  return own && !own.open && !own.tangled ? own : meetings(weld(geometry, 1e-5));
+}
+function meetings(g: THREE.BufferGeometry) {
   const index = g.index!.array, count = g.getAttribute('position').count;
   const seen = new Map<number, [there: number, back: number]>();
   for (let i = 0; i < index.length; i += 3) {
@@ -36,6 +41,8 @@ export function inspect(thing: Modelled): ModelReport {
   const problems: ModelReport['problems'] = [];
   const box = new THREE.Box3();
   const visit = (child: Child, path: string, places: THREE.Matrix4[]) => {
+    if (child instanceof Rig) return;
+    if (child instanceof Held) return visit(child.child, path, places);
     if (child instanceof Repeat) return visit(child.child, path, places.flatMap((m) => child.places.map((p) => m.clone().multiply(p))));
     if (!(child instanceof Part)) {
       for (const [name, c] of child.children) visit(c, path ? `${path}/${name}` : name, places.map((m) => m.clone().multiply(child.matrix)));

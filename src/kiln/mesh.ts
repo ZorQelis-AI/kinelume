@@ -2,6 +2,9 @@
 // uses it too, for the meshes it is given.
 import * as THREE from 'three';
 
+/** Thrown for a model that cannot be built, with what to change. */
+export class KilnError extends Error {}
+
 const DEG = Math.PI / 180;
 
 /**

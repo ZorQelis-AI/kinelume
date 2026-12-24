@@ -157,3 +157,57 @@ test('compressing the sound does not let a peak out over the mix', { timeout: 12
     assert.ok(peak <= -1 && peak > -4, `${codec}: ${peak} dB`);
   }
 });
+
+/** A region of a frame as RGB triples. */
+function pixels(png: Buffer, crop: string): number[][] {
+  const rgb = execFileSync('ffmpeg', ['-v', 'error', '-f', 'png_pipe', '-i', '-', '-vf', `crop=${crop}`, '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { input: png, maxBuffer: 1 << 28 });
+  return Array.from({ length: rgb.length / 3 }, (_, i) => [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!]);
+}
+const spread = (list: number[][]) => { const mean = [0, 1, 2].map((k) => list.reduce((s, p) => s + p[k]!, 0) / list.length); return { mean, deviation: Math.sqrt(list.reduce((s, p) => s + p.reduce((q, v, k) => q + (v - mean[k]!) ** 2, 0), 0) / list.length) }; };
+
+test('an SVG filter that makes its own picture stays in its own scene, layer and element', { timeout: 120_000 }, async () => {
+  const session = await Session.open(project(`import { Layer, Motion, Scene, defineTheme, defineVideo } from 'kinelume';
+const theme = defineTheme({ colors: { bg: '#000000', surface: '#000000', text: '#ffffff', muted: '#888888', accent: '#ff0000', accent2: '#ff0000' }, effects: { grain: 0, vignette: 0 } });
+const Noise = ({ id }) => <svg width="320" height="180" style={{ position: 'absolute', inset: 0 }}><filter id={id} x="0" y="0" width="100%" height="100%"><feFlood floodColor="#ff0000" /></filter><rect width="320" height="180" filter={'url(#' + id + ')'} /></svg>;
+export default defineVideo({ width: 320, height: 180, fps: 10, theme, render: () => <><Scene id="a" duration={1}>
+    <Layer><Motion style={{ position: 'absolute', left: 40, top: 40, width: 120, height: 60 }}><i style={{ position: 'absolute', left: 10, top: 10, width: 20, height: 20, background: '#00ff00' }} /></Motion><Motion at={0.9} style={{ position: 'absolute', inset: 0 }}><Noise id="n1" /></Motion></Layer>
+    <Layer id="screen" texture size={[320, 180]}><Noise id="n2" /></Layer></Scene>
+  <Scene id="b" duration={1}><Layer><Noise id="n3" /></Layer></Scene></> });`), { cache: false });
+  try {
+    const frame = await session.png(3), { mean } = spread(pixels(frame, '60:40:90:50')), green = spread(pixels(frame, '10:10:55:55')).mean;
+    assert.ok(Math.max(...mean) < 3, `nothing beside the square: ${mean}`);
+    assert.ok(green[1]! > 250 && green[0]! < 5, `the square is itself: ${green}`);
+    assert.ok(spread(pixels(await session.png(15), '60:40:90:50')).mean[0]! > 240, 'and in its own scene the filter paints');
+  } finally { await session.close(); }
+});
+
+test('ink draws edges, paint calms texture and keeps edges, wash begins with paper', { timeout: 180_000 }, async () => {
+  const world = `import * as THREE from 'three';
+import { defineWorld } from 'kinelume/world';
+export default defineWorld((ctx) => {
+  ctx.scene.background = new THREE.Color('#9fb0a0');
+  const n = 160, data = new Uint8Array(n * n * 4), rnd = ctx.random(4);
+  for (let i = 0; i < n * n; i++) { const v = 90 + 120 * rnd(); data.set([v, v * 0.8, v * 0.6, 255], i * 4); }
+  const map = new THREE.DataTexture(data, n, n); map.magFilter = THREE.NearestFilter; map.needsUpdate = true;
+  const box = (x, ink) => { const m = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), new THREE.MeshBasicMaterial({ map })); m.position.x = x; m.userData.ink = ink; ctx.root.add(m); };
+  box(-1.4, true); box(1.4, false);
+  return { camera: () => ({ position: [0, 0, 6], target: [0, 0, 0], fov: 35 }) };
+});`;
+  const frame = async (look: string) => {
+    const session = await Session.open(project(`import { Scene, Scene3D, World, defineTheme, defineVideo } from 'kinelume';
+const theme = defineTheme({ effects: { grain: 0, vignette: 0 } });
+export default defineVideo({ width: 1280, height: 720, fps: 10, theme, render: () => <Scene id="a" duration={1}><Scene3D lighting="none" samples={8} look={${look}}><World src="world.ts" /></Scene3D></Scene> });`, { 'world.ts': world }), { cache: false });
+    try { assert.deepEqual(session.findings.filter((f) => f.level === 'error'), []); return await session.png(5); } finally { await session.close(); }
+  };
+  const [plain, inked, painted, paper] = await Promise.all([frame('{}'), frame('{ ink: 1, inkWidth: 5 }'), frame('{ paint: 1 }'), frame('{ ink: 1, inkWidth: 5, wash: 0, paper: "#f1e8d6" }')]);
+  const side = (png: Buffer, left: boolean) => Math.min(...pixels(png, left ? '80:8:156:360' : '80:8:1044:360').map((p) => p[0]! + p[1]! + p[2]!));
+  assert.ok(side(inked, true) < side(plain, true) - 90, `the box has an outline: ${side(plain, true)} → ${side(inked, true)}`);
+  assert.ok(Math.abs(side(inked, false) - side(plain, false)) < 40, `the one with userData.ink = false has none: ${side(plain, false)} → ${side(inked, false)}`);
+  const texture = (png: Buffer) => spread(pixels(png, '160:160:300:280')).deviation;
+  assert.ok(texture(painted) < texture(plain) * 0.6, `strokes instead of noise: ${texture(plain)} → ${texture(painted)}`);
+  const [box, wall] = [spread(pixels(painted, '60:160:280:280')).mean, spread(pixels(painted, '60:160:40:280')).mean];
+  assert.ok(Math.hypot(...box.map((v, i) => v - wall[i]!)) > 40, `the edge between them is still there: ${box} | ${wall}`);
+  const sheet = spread(pixels(paper, '120:60:20:20')).mean;
+  assert.ok(sheet[0]! > 215 && sheet[2]! > 180 && sheet[0]! > sheet[2]!, `paper where nothing is painted: ${sheet}`);
+  assert.ok(side(paper, true) < 450, 'with the drawing on it');
+});

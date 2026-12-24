@@ -47,6 +47,11 @@ if (!wanted.length || wanted.includes('films')) {
   await frames(join(examples, 'first-light/video.tsx'), [second(15.4, 'first-light')]);
   await frames(join(examples, 'showcase/stills.tsx'), [[{ second: 21, width: 1920, height: 1080 }, 0, (png) => jpeg(png, join(assets, 'film-showcase.jpg'))]]);
 }
+if (!wanted.length || wanted.includes('stories')) {
+  const story = (t, fps, name) => [{}, Math.round(t * fps), (png) => jpeg(png, join(assets, `film-${name}.jpg`))];
+  await frames(join(films, 'twice-fired/video.tsx'), [story(58.6, 24, 'twice-fired')]);
+  await frames(join(films, 'last-letter/video.tsx'), [story(3.1, 30, 'last-letter')]);
+}
 // The covers of the other films are moments of theirs, words and all.
 if (!wanted.length || wanted.includes('covers')) {
   const cover = (name, props, t) => [props, Math.round(t * 30), (png) => writeFileSync(join(out, `cover-${name}.png`), png)];
@@ -54,11 +59,11 @@ if (!wanted.length || wanted.includes('covers')) {
   await frames(join(films, 'marbles/video.tsx'), [cover('marbles-tall', {}, 3.1)]);
   await frames(join(films, 'race/video.tsx'), [cover('race-tall', {}, 7.9)]);
 }
-const SIZES = ['hero', 'architecture', 'films', 'social', 'cover-showcase-wide', 'cover-showcase-tall', 'cover-lighthouse-wide', 'cover-lighthouse-tall', 'card-announce', 'card-kiln', 'card-code', 'card-speed', 'avatar', 'avatar-light'];
+const SIZES = ['hero', 'architecture', 'films', 'social', 'cover-showcase-wide', 'cover-showcase-tall', 'cover-lighthouse-wide', 'cover-lighthouse-tall', 'cover-twice-fired-wide', 'cover-last-letter-wide', 'card-announce', 'card-kiln', 'card-code', 'card-speed', 'avatar', 'avatar-light'];
 const names = wanted.filter((n) => SIZES.includes(n)), needs = wanted.length && !names.length;
 await frames(join(here, 'video.tsx'), (names.length ? names : needs ? [] : SIZES).map((name) => [{ name }, 0, (png) => writeFileSync(join(out, `${name}.png`), png)]));
 // The README's own copies are kept with the sources.
-for (const name of ['hero', 'architecture', 'films', 'cover-lighthouse-wide']) {
+for (const name of ['hero', 'architecture', 'films', 'cover-lighthouse-wide', 'cover-twice-fired-wide']) {
   if (names.length ? names.includes(name) : !needs) await jpeg(readFileSync(join(out, `${name}.png`)), join(here, `${name}.jpg`));
 }
 console.log(`Pictures in ${out}`);

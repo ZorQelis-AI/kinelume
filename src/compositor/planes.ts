@@ -1,6 +1,7 @@
 // Photographs on the GPU: their textures, where each one is at a moment, and drawing them.
 import * as THREE from 'three';
 import { evaluate } from '../shared/anim';
+import { GRADE_VECTORS, gradeNumbers } from '../shared/grade';
 import { planeState, type PlaneState } from '../shared/timeline';
 import type { PlaneDoc, Rect, SceneDoc, VideoDoc } from '../shared/types';
 import * as glsl from './shaders';
@@ -32,7 +33,10 @@ const BLENDS = {
 
 export function createPlanes(renderer: THREE.WebGLRenderer, doc: VideoDoc, width: number, height: number) {
   const shown = new Map<string, Shown>();
+  /** Elements that 3D surfaces show: worlds may still take copies of their pictures. */
+  const textured = new Set(doc.scenes.flatMap((s) => s.layers.flatMap((l) => (l.kind === 'html' && l.texture ? l.planes.map((p) => p.id) : []))));
   const screens = new Map<string, THREE.Texture>();
+  const scales = new Map(doc.scenes.flatMap((s) => s.layers.flatMap((l) => (l.kind === 'html' ? l.planes.map((p) => [p.id, p.capture.scale] as const) : []))));
   const rects = new Map(doc.scenes.flatMap((s) => s.layers.flatMap((l) => (l.kind === 'html' ? l.planes.map((p) => [p.id, p.rect] as const) : []))));
 
   // Photographs fetched and decoded ahead of use, so decoding overlaps with encoding the previous frame.
@@ -73,6 +77,8 @@ export function createPlanes(renderer: THREE.WebGLRenderer, doc: VideoDoc, width
     texture.generateMipmaps = mips;
     texture.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     texture.needsUpdate = true;
+    // Once a photograph is on the graphics card, the copy in this page's memory is not needed.
+    texture.onUpdate = mips && 'close' in image && !textured.has(id) ? () => { texture.onUpdate = null; texture.image = { width: image.width, height: image.height }; image.close(); } : null;
     shown.set(id, { texture, rect, size });
     const screen = screens.get(id);
     if (screen) {
@@ -191,9 +197,10 @@ export function createPlanes(renderer: THREE.WebGLRenderer, doc: VideoDoc, width
       uMap: null, uModel: new THREE.Matrix4(), uRect: new THREE.Vector4(), uSize: new THREE.Vector2(doc.width, doc.height),
       uDistance: distance, uGrow: 0, uOpacity: 1, uBlur: 0, uGlow: 0, uReveal: 1, uResolution: new THREE.Vector2(width, height),
       uTexel: new THREE.Vector2(), uSpan: new THREE.Vector2(0, 1),
-      uClips: 0, uClipFrom: vectors(() => new THREE.Matrix3()), uClipRect: vectors(() => new THREE.Vector4()), uClipRadii: vectors(() => new THREE.Vector4()),
+      uGrade: Array.from({ length: GRADE_VECTORS }, () => new THREE.Vector4()), uClips: 0, uClipFrom: vectors(() => new THREE.Matrix3()), uClipRect: vectors(() => new THREE.Vector4()), uClipRadii: vectors(() => new THREE.Vector4()),
     }).map(([k, value]) => [k, { value }])),
   });
+  const grades = new Map<PlaneDoc, number[]>();
   const mesh = new THREE.Mesh(corners, material);
   mesh.frustumCulled = false;
   const root = new THREE.Scene().add(mesh);
@@ -230,6 +237,8 @@ export function createPlanes(renderer: THREE.WebGLRenderer, doc: VideoDoc, width
         (u.uClipRect!.value as THREE.Vector4[])[i]!.set(...clip.rect);
         (u.uClipRadii!.value as THREE.Vector4[])[i]!.set(...clip.radii);
       });
+      const grade = grades.get(p) ?? grades.set(p, gradeNumbers(p.grade)).get(p)!;
+      (u.uGrade!.value as THREE.Vector4[]).forEach((v, i) => v.fromArray(grade, i * 4));
       u.uOpacity!.value = at.opacity;
       u.uBlur!.value = at.blur * perPixel;
       u.uGlow!.value = state.glow * perPixel;
@@ -245,7 +254,7 @@ export function createPlanes(renderer: THREE.WebGLRenderer, doc: VideoDoc, width
 
   const owns = (texture: THREE.Texture) => [...screens.values()].includes(texture);
 
-  return { rects, setPhoto, prefetch, show, lend, screen, owns, drop, place, draw };
+  return { rects, scales, setPhoto, prefetch, show, lend, screen, owns, drop, place, draw };
 }
 
 export type Planes = ReturnType<typeof createPlanes>;

@@ -1,13 +1,13 @@
 // Where a segment's frames go: the browser's encoder, or FFmpeg. Both write beside the final file and rename.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { statSync } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fpsArg } from '../shared/format';
 import type { LiveFrame } from '../shared/types';
 import type { CompositorPage, Photo } from './compositor';
-import { atomicWrite } from './fsutil';
+import { atomicWrite, publish } from './fsutil';
 import { rawFormat, rawInput, segmentEncoder, type OutputPlan } from './output';
 import type { serve } from './server';
 
@@ -65,7 +65,7 @@ export async function openSink(context: SinkContext, key: string, frames: number
   }
 
   const format = rawFormat(plan, comp.width, comp.height);
-  const { args } = segmentEncoder(plan, await ffmpegEncoders(), fps, format);
+  const { args } = segmentEncoder(plan, await ffmpegEncoders(), fps, format, comp.width * comp.height);
   const frameBytes = comp.width * comp.height * (format === 'i420' ? 1.5 : 4);
   const partial = `${finalFile}.${context.runId}.part`;
   const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', ...rawInput(format, comp.width, comp.height, fpsArg(fps)), ...args, '-f', 'matroska', partial], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
@@ -103,7 +103,7 @@ export async function openSink(context: SinkContext, key: string, frames: number
         await rm(partial, { force: true });
         throw explain('FFmpeg could not encode the video');
       }
-      await rename(partial, finalFile);
+      await publish(partial, finalFile);
       await finalise();
     },
     abort: async () => {

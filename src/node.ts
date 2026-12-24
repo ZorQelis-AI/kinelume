@@ -11,7 +11,7 @@ import { Session, SessionError, type RenderOptions, type RenderResult, type Sess
 import type { Finding } from './shared/types';
 
 export { Session, SessionError, propsFindings, validateProps } from './engine/session';
-export type { RenderOptions, RenderProgress, RenderResult, SessionOptions } from './engine/session';
+export type { RenderOptions, RenderProgress, RenderResult, SessionOptions, SizeName } from './engine/session';
 export { CODECS, FORMATS, OutputError, planOutput } from './engine/output';
 export type { Codec, Format, OutputPlan, OutputRequest } from './engine/output';
 export { runChecks } from './checks/checks';

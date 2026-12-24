@@ -259,7 +259,7 @@ export interface BeamOptions {
   dust?: number;
   grain?: number;
   drift?: Triple;
-  /** Steps through the volume per sample. */
+  /** Steps through the volume (default 20); the samples of a picture share them. */
   steps?: number;
 }
 
@@ -284,7 +284,7 @@ export function beam(ctx: WorldContext, o: BeamOptions): THREE.Mesh<THREE.Cylind
       uniform vec2 uResolution, uDust;
       uniform vec3 uColor, uShape, uDrift;
       uniform mat4 uInverse;
-      uniform float uPower, uTurn, uTime;
+      uniform float uPower, uTurn, uTime, uEase;
       varying vec3 vWorld;
       varying float vDepth;
       ${noiseGLSL}
@@ -302,7 +302,7 @@ export function beam(ctx: WorldContext, o: BeamOptions): THREE.Mesh<THREE.Cylind
         if (a > 1e-6) near = max(near, (-b - sqrt(max(0.0, b * b - a * c))) / a);
         if (abs(d.z) > 1e-6) { float z0 = -o.z / d.z, z1 = (uShape.x - o.z) / d.z; near = max(near, min(z0, z1)); }
         if (reach <= near) discard;
-        const float N = ${(o.steps ?? 20).toFixed(1)};
+        float N = max(4.0, ceil(${(o.steps ?? 20).toFixed(1)} * uEase));
         float stride = (reach - near) / N;
         float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uTurn);
         float sum = 0.0;

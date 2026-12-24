@@ -4,8 +4,8 @@
 // off the network. Interception streams a request body through the debugging connection; a 3 MB frame took about
 // 230 ms that way and 20 ms without it. WebSockets are not intercepted. They are kept local by the content policy
 // (connect-src 'self': only this server), and this endpoint takes only the session's token, so nothing new is
-// reachable. Messages are binary: one byte for the length of the label, the label ("raw/<segment>" or "photo/<key>"),
-// then the data. Each is answered, in order, with "ok" or an error once the data has been dealt with.
+// reachable. A text message names what comes ("raw/<segment>" or "photo/<key>"), the binary message after it is the
+// data. Each pair is answered, in order, with "ok" or an error once the data has been dealt with.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -37,59 +37,69 @@ export function acceptUplink(request: IncomingMessage, socket: Duplex, host: str
     const head = payload.length < 126 ? Buffer.from([0x80 | opcode, payload.length]) : Buffer.from([0x80 | opcode, 126, payload.length >> 8, payload.length & 255]);
     socket.write(Buffer.concat([head, payload]));
   };
-  let pending: Buffer[] = [];
-  let buffered = 0;
-  let message: Buffer[] = [];
-  let messageSize = 0;
+  /** The label of the data that follows: labels come as text messages, data as binary ones. */
+  let label: RegExpExecArray | null = null;
+  // A 4K frame is 12 MB in some two hundred chunks: each is copied once, to its place in the message, and no further.
+  let head = Buffer.alloc(0);
+  let body: { opcode: number; fin: boolean; mask: Buffer; data: Buffer; filled: number } | null = null;
+  let parts: Buffer[] = [];
+  let partsOpcode = 0;
   // Messages are handled one after another, in arrival order.
   let queue = Promise.resolve();
 
-  const take = (n: number) => {
-    const all = pending.length === 1 ? pending[0]! : Buffer.concat(pending, buffered);
-    pending = all.length > n ? [all.subarray(n)] : [];
-    buffered = all.length - n;
-    return all.subarray(0, n);
+  const whole = (opcode: number, data: Buffer) => {
+    if (opcode === 0x1) { label = /^([a-z]+)\/([A-Za-z0-9_][\w.-]*)$/.exec(data.toString('utf8')); return; }
+    const to = label;
+    label = null;
+    queue = queue.then(async () => {
+      try {
+        if (!to) throw new Error('unreadable label');
+        await receive(to[1]!, to[2]!, data);
+        send(0x1, Buffer.from('ok'));
+      } catch (error) {
+        send(0x1, Buffer.from(`error: ${(error as Error).message}`.slice(0, 120)));
+      }
+    });
   };
-  const peek = (n: number) => (pending[0]!.length >= n ? pending[0]! : Buffer.concat(pending, buffered)).subarray(0, n);
+  const frame = ({ opcode, fin, mask, data }: NonNullable<typeof body>) => {
+    unmask(data, mask);
+    if (opcode === 0x8) { send(0x8, Buffer.alloc(0)); socket.end(); return; }
+    if (opcode === 0x9) { send(0xa, data); return; }
+    if (opcode === 0xa) return;
+    if (opcode) partsOpcode = opcode;
+    parts.push(data);
+    if (parts.reduce((sum, part) => sum + part.length, 0) > limit) { socket.destroy(); return; }
+    if (!fin) return;
+    const all = parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+    parts = [];
+    whole(partsOpcode, all);
+  };
 
   socket.on('data', (chunk: Buffer) => {
-    pending.push(chunk);
-    buffered += chunk.length;
-    for (;;) {
-      if (buffered < 2) return;
-      const first = peek(2);
-      const fin = (first[0]! & 0x80) !== 0;
-      const opcode = first[0]! & 0x0f;
-      let length = first[1]! & 0x7f;
-      let header = 2;
-      if (length === 126) { if (buffered < 4) return; length = peek(4).readUInt16BE(2); header = 4; }
-      else if (length === 127) { if (buffered < 10) return; length = Number(peek(10).readBigUInt64BE(2)); header = 10; }
-      if (messageSize + length > limit) { socket.destroy(); return; }
-      if (buffered < header + 4 + length) return;
-      const frame = take(header + 4 + length);
-      const mask = frame.subarray(header, header + 4);
-      const payload = frame.subarray(header + 4);
-      unmask(payload, mask);
-      if (opcode === 0x8) { send(0x8, Buffer.alloc(0)); socket.end(); return; }
-      if (opcode === 0x9) { send(0xa, Buffer.from(payload)); continue; }
-      if (opcode === 0xa) continue;
-      message.push(Buffer.from(payload));
-      messageSize += payload.length;
-      if (!fin) continue;
-      const data = message.length === 1 ? message[0]! : Buffer.concat(message, messageSize);
-      message = [];
-      messageSize = 0;
-      queue = queue.then(async () => {
-        try {
-          const nameLength = data[0] ?? 0;
-          const label = /^([a-z]+)\/([A-Za-z0-9_][\w.-]*)$/.exec(data.subarray(1, 1 + nameLength).toString('utf8'));
-          if (!label) throw new Error('unreadable label');
-          await receive(label[1]!, label[2]!, data.subarray(1 + nameLength));
-          send(0x1, Buffer.from('ok'));
-        } catch (error) {
-          send(0x1, Buffer.from(`error: ${(error as Error).message}`.slice(0, 120)));
-        }
-      });
+    let at = 0;
+    while (at < chunk.length || body?.data.length === 0) {
+      if (body) {
+        const n = Math.min(body.data.length - body.filled, chunk.length - at);
+        chunk.copy(body.data, body.filled, at, at + n);
+        body.filled += n;
+        at += n;
+        if (body.filled < body.data.length) return;
+        const done = body;
+        body = null;
+        frame(done);
+        continue;
+      }
+      // A header is 2 to 14 bytes, and may itself arrive in pieces.
+      const need = head.length < 2 ? 2 : 2 + ((head[1]! & 0x7f) === 126 ? 2 : (head[1]! & 0x7f) === 127 ? 8 : 0) + 4;
+      const n = Math.min(need - head.length, chunk.length - at);
+      head = Buffer.concat([head, chunk.subarray(at, at + n)]);
+      at += n;
+      if (head.length < need || need === 2) continue;
+      const short = head[1]! & 0x7f;
+      const length = short === 126 ? head.readUInt16BE(2) : short === 127 ? Number(head.readBigUInt64BE(2)) : short;
+      if (!(head[1]! & 0x80) || length > limit) { socket.destroy(); return; }
+      body = { opcode: head[0]! & 0x0f, fin: (head[0]! & 0x80) !== 0, mask: Buffer.from(head.subarray(need - 4)), data: Buffer.allocUnsafeSlow(length), filled: 0 };
+      head = Buffer.alloc(0);
     }
   });
   socket.on('error', () => socket.destroy());

@@ -5,14 +5,16 @@ import { watch, type FSWatcher } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { runChecks } from '../checks/checks';
 import type { Props } from '../index';
 import type { PreviewEvent, PreviewState } from '../preview/protocol';
 import type { Finding } from '../shared/types';
 import { bundlePages } from './bundle';
+import { editsIn, historyOf, operate, peaks, travel } from './editing';
 import { SessionError } from './errors';
 import { FRAMEWORK, packageDir } from './paths';
+import { contained } from './server';
 import { Session, type SessionOptions } from './session';
 
 export interface PreviewOptions extends Pick<SessionOptions, 'gl' | 'props' | 'allowPaths' | 'log'> {
@@ -68,9 +70,22 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
       width: doc.width, height: doc.height, fps: doc.fps, frames: session.frames, duration: doc.duration, sound: doc.audio.length > 0,
       scenes: doc.scenes.map(({ id, first, frames, transition }) => ({ id, first, frames, transition: transition?.duration ?? 0 })),
       cues: Object.entries(doc.cues).filter(([name]) => !name.startsWith('beat.')).map(([name, time]) => ({ name, time })).sort((a, b) => a.time - b.time),
-      props: session.shownProps,
+      props: session.shownProps, edit: cutting,
     };
   };
+  /** The edit this video is made from: the one whose clips are its scenes. */
+  let cutting: PreviewState['edit'] = null, editFile = '';
+  /** Waveforms of its files, worked out once. */
+  const heard = new Map<string, Promise<Uint8Array>>();
+  const findEdit = async () => {
+    const ids = new Set(session.doc.scenes.map((s) => s.id));
+    const found = (await editsIn(session.project).catch(() => [])).find(({ edit }) => { const main = edit.tracks.find((t) => t.kind === 'video' && !t.hidden) ?? edit.tracks.find((t) => t.kind === 'graphics'); const on = main?.clips.filter((c) => !c.off) ?? []; return on.length > 0 && on.every((c) => ids.has(c.id)); });
+    if (!found) { cutting = null; return; }
+    const { now, steps } = await historyOf(found.file, found.edit);
+    editFile = found.file;
+    cutting = { file: relative(session.project, found.file).replace(/\\/g, '/'), edit: found.edit, undo: now > 0 ? steps[now]!.what : null, redo: steps[now + 1]?.what ?? null };
+  };
+  await findEdit();
   const publish = () => tell({ type: 'state', state: state() });
 
   // ---- one thing at a time: the session draws one frame at a time ----
@@ -109,6 +124,7 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
     return inTurn(async () => {
       try {
         await work();
+        await findEdit();
         broken = null;
       } catch (error) {
         broken = findingsOf(error);
@@ -169,6 +185,17 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
         const wanted = Number(sent);
         if (![0.25, 0.5, 1].includes(wanted)) return send(response, 400);
         void change('scale', () => session.reload(props, { scale: wanted }));
+      } else if (url.pathname === '/edit' || url.pathname === '/undo') {
+        if (!cutting) return send(response, 409, undefined, 'This video is not made from an edit.');
+        try {
+          if (url.pathname === '/undo') await travel(editFile, Number(sent) < 0 ? -1 : 1);
+          else {
+            const { do: name, args } = sent as { do?: unknown; args?: unknown };
+            if (typeof name !== 'string' || !Array.isArray(args)) return send(response, 400, undefined, 'An operation needs a name and its arguments.');
+            await operate(editFile, name, args);
+          }
+        } catch (error) { return send(response, 422, undefined, (error as Error).message); }
+        // The watcher sees the new file and draws the video again.
       } else return send(response, 404);
       return send(response, 202);
     }
@@ -199,6 +226,16 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
           send(response, 500);
         }
       });
+    }
+    if (url.pathname === '/peaks') {
+      const wanted = url.searchParams.get('src') ?? '';
+      // Only files that the edit names, and only inside the project.
+      const path = cutting?.edit.tracks.some((t) => t.clips.some((c) => c.src === wanted)) ? await contained(session.project, wanted) : null;
+      if (!path) return send(response, 404);
+      const known = heard.get(path) ?? peaks(path);
+      heard.set(path, known);
+      known.catch(() => heard.delete(path));
+      return send(response, 200, 'application/octet-stream', await known);
     }
     if (url.pathname === '/sound') {
       // Mixed on a thread of its own, so frames go on meanwhile.

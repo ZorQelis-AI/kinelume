@@ -1,4 +1,5 @@
 // What the preview's server and page say to each other.
+import type { Edit } from '../edit';
 import type { Finding } from '../shared/types';
 
 export interface PreviewState {
@@ -22,5 +23,7 @@ export interface PreviewState {
   cues: { name: string; time: number }[];
   /** What the video was drawn with: its defaults, with the given props over them. */
   props: Record<string, unknown>;
+  /** The edit it is made from, when there is one: its file, and what undoing and redoing would do. */
+  edit: { file: string; edit: Edit; undo: string | null; redo: string | null } | null;
 }
 export type PreviewEvent = { type: 'state'; state: PreviewState };

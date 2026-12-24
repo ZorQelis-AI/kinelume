@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Form, turn, type Axis } from './form';
 import { fromSolid, kernel, KilnError, scoped } from './kernel';
+import { fieldOf } from './solid';
 import type { Vec3 } from './outline';
 
 /** Distance to the surface: negative inside, positive outside. It may be too short, never too long. */
@@ -16,6 +17,23 @@ const grown = ({ min, max }: Box, by: number): Box => ({ min: min.map((v) => v -
 const around = (a: Box, b: Box): Box => ({ min: a.min.map((v, i) => Math.min(v, b.min[i]!)) as Vec3, max: a.max.map((v, i) => Math.max(v, b.max[i]!)) as Vec3 });
 const toBox = (b: Box, x: number, y: number, z: number) =>
   Math.hypot(Math.max(b.min[0] - x, 0, x - b.max[0]), Math.max(b.min[1] - y, 0, y - b.max[1]), Math.max(b.min[2] - z, 0, z - b.max[2]));
+
+/**
+ * The same field (turned inside out, as the kernel wants it) for a grid of points `edge` apart, without working it out where
+ * nothing is: most points of a grid are far from any surface, and the distance at the middle of a block of them says so.
+ */
+function near(at: Distance, { min, max }: Box, edge: number) {
+  const step = edge * 3, [nx, ny, nz] = max.map((v, i) => Math.ceil((v - min[i]!) / step) + 1) as Vec3, known = new Float64Array(nx * ny * nz).fill(NaN);
+  // Half the diagonal of a block and what the kernel looks at round a point, with room for fields that are not quite true.
+  const far = 1.15 * (step * 0.8661 + edge * 1.75);
+  const cell = (v: number, from: number, n: number) => Math.min(n - 1, Math.max(0, Math.floor((v - from) / step)));
+  return ([x, y, z]: readonly [number, number, number]) => {
+    const i = cell(x, min[0], nx), j = cell(y, min[1], ny), k = cell(z, min[2], nz), n = i + nx * (j + ny * k);
+    let middle = known[n]!;
+    if (middle !== middle) known[n] = middle = at(min[0] + (i + 0.5) * step, min[1] + (j + 0.5) * step, min[2] + (k + 0.5) * step);
+    return middle > far || middle < -far ? -middle : -at(x, y, z);
+  };
+}
 
 export class Field {
   constructor(readonly at: Distance, readonly box: Box) {}
@@ -84,9 +102,9 @@ export class Field {
     const size = this.box.max.map((v, i) => v - this.box.min[i]!);
     if (size.some((s) => !(s > 0)) || size.some((s) => !Number.isFinite(s))) throw new KilnError('This field is empty: its parts do not overlap.');
     const n = Math.max(8, Math.min(400, detail)), edge = Math.max(...size) / n;
-    const { at } = this;
+    const { at } = this, space = grown(this.box, edge * 1.5);
     return scoped((keep) => {
-      const solid = keep(Solid.levelSet(([x, y, z]) => -at(x, y, z), grown(this.box, edge * 1.5), edge));
+      const solid = keep(Solid.levelSet(near(at, space, edge), space, edge));
       if (solid.isEmpty()) throw new KilnError('This field has no inside: everything was cut away, or it is thinner than one step of its detail.');
       return new Form(fromSolid(solid));
     });
@@ -139,6 +157,8 @@ export const sdf = {
     const r = (i: number) => (Array.isArray(radius) ? radius[Math.min(i, radius.length - 1)]! : radius);
     return points.slice(1).map((p, i) => roundCone(points[i]!, p, r(i), r(i + 1))).reduce((a, b) => a.union(b, blend));
   },
+  /** The distance field of any closed form: to melt a turned, cut or lettered shape into others, or to make its triangles even. */
+  of: (form: Form) => fieldOf(form),
   /** Many fields melted together. */
   blend: (radius: number, ...fields: Field[]) => {
     if (!fields.length) throw new KilnError('Nothing to blend.');

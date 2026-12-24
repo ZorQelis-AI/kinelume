@@ -2,6 +2,61 @@
 
 KineLume follows semantic versioning. Before 1.0, a minor version (0.x) may contain breaking changes; each is listed with how to migrate.
 
+## 0.5.0
+
+True 4K, a cutting room, and a modeler that needs no other 3D program beside it.
+
+### 4K
+
+- **Every pixel is drawn.** `--size 4k` (also `720p`, `1080p`, `1440p`, `8k`) draws text, photographs, footage and every sample of 3D at the size of the output. Nothing is enlarged anywhere: stripes one pixel wide come out of every kind of layer as stripes one pixel wide, and a test holds that.
+- **Clean where it is hard, quick where it is easy.** A frame of 3D is the mean of many samples. They are spread better (a Sobol sequence over pixel, lens, shutter and lamps), and each small tile of the picture gets as many as it needs: it stops when two halves of its samples agree, and gets up to twice the usual number where they do not (blur, glitter, thin bright edges). Against frames with 256 samples the finished picture is within 46 to 51 dB; a 1080p frame enlarged reaches 43 to 47.
+- **Materials show more at 4K, not the same larger**: every `finish.surface` has marks as fine as a pixel (`fine`). Grain is as fine as the output, and gentler in 4K, where a video encoder would spend its bits on it.
+- **The browser's encoder works at constant quality** instead of towards a bitrate, so the first seconds of a scene are as good as the rest. FFmpeg's encoders get a finer setting above 1440p.
+- **Ready sooner.** Elements that do not touch each other are photographed together, without the other scenes in the way: 144 photographs of one scene take 2 s instead of 16. What is checked before a render of a 145-second film in 4K takes 19 s instead of 84.
+- **Lighter encoding**: x264 keeps 1.7 GB in memory for 4K instead of 3.7, for the same file.
+- A still at the very moment a transition between two 3D scenes ends could fail when the video had motion blur.
+- **The card's memory is counted**, not guessed. Buffers and shadow maps are lent from scene to scene, pictures are let go once they are on the card, and textures are no finer than the output can show. 0.4 forgot `--scale` in its estimate and gave up in films with many 3D scenes.
+- **A render goes on when the graphics card gives up.** A lost context, a crashed page or a step that never ends used to stop a render for good; a fresh browser now continues with the frame that failed.
+- **`verify.mjs` knows an enlarged file.** 4K without any detail finer than 1080p is reported as `enlarged`.
+- **No more small steps** along bumps and fine lines of 3D surfaces, at any size: they were left by the blocks of two by two pixels a graphics card works in, and now lie differently in every sample.
+
+### Editing (new)
+
+- **`kinelume edit`**, **`<Sequence>`** and `kinelume/edit`: a cut as a JSON file, with split, trim, ripple, roll, slip, slide, insert, overwrite, speed, crossfades, linked sound, markers, and undo that lasts. Tools that listen and look: `silence`, `words`, `shots`, `beats`, `sync`. OpenTimelineIO and EDL in both directions. Agents have `kinelume_edit`.
+- **The preview is a cutting table** when a video is made from an edit: drag, trim, roll, slip, split, ripple, zoom, waveforms, colour and levels for the chosen clip.
+- **Speed** for footage and sound: slow, fast, still, backwards, and ramps; speech keeps its pitch.
+- **Colour**: `grade` with lift, gamma, gain, shadows, highlights, white balance, vibrance and single colours, for a scene or one element; `halation`, `letterbox`.
+- **Sound**: `fx` chains (`voice`, `narrator`, `telephone`, `hall`, ... or your own of 15 effects), `<Bus>`, `duck` for any sound, and `carve`, which lowers music only where the words are.
+
+### Kiln
+
+- **Real materials**: `finish.surface('oak')` and 33 more, worked out in space: no pictures, no seams, no texture coordinates. Edges wear, and snow, ash or moss lies on what faces up.
+- **`cage`**: pull, inset, bridge and cut faces, then smooth them (Catmull-Clark, with creases). **`.bevel`** rounds every edge of whatever booleans left.
+- **`rig`, `skin`, `hold`, `reach`, `stride`**: skeletons, bodies that stretch over them, limbs that arrive where they should, feet that do not slide. `morphs` for other shapes of a part. `<Model parts>` moves bones by name, lets a hand `reach` a place, and blends `morphs`.
+- **Work on models from elsewhere**: `form.from(await ctx.model('chair.glb'))` is a form like any other, to cut, bend and break. Exported `.glb` files carry skeletons, skins and morphs.
+- **Files for other programs and printers**: `kinelume model x.ts -o x.stl` (`.3mf`, `.obj`, `.ply`, `.glb`), and `toFile`, `toSTL`, `to3MF`, `toOBJ`, `toPLY` in code.
+- **Screw threads**: `form.thread`, for bolts, nuts, jars and lamp sockets.
+- **Without a browser**: `kinelume model x.ts --trust` builds a model file of your own in Node in about a third of a second. A plain Node program can `import 'kinelume/kiln'` (also `/edit` and `/score`).
+- **Booleans four to eight times as fast** when many follow each other: solids stay in the kernel between operations, and cuts in a row are made at once. Bevels can choose their edges (`only: 'top'`).
+- `.shatter`, `.sculpt`, `sdf.of(form)`; `path` for lines through space; `scatter`, `ring`, `rows` for places. Finishes take `sheen`, `iridescence`, `thick`.
+
+### Worlds
+
+- `fire` and `smoke` that have an inside, `tumble` for things that fall and break, `cloth`; `near` and `far` for the camera of a landscape.
+- Four sounds: `shatter`, `ignite`, `rubble`, `flap`.
+
+### Also
+
+- **Installed with pnpm**, models that need the kernel of Kiln could not be built: packages there are links into a store, which KineLume's own server took for a way out of the folder.
+- The agent skill could not be installed from an installed KineLume.
+- With the project on another drive than KineLume (Windows), `check` warned about KineLume's own files.
+- A browser that is slow to end on a busy computer no longer leaves Windows' complaints in the output.
+- The mixer no longer squashes loud moments before it sets the loudness: a mix that would not fit is turned down as a whole. `audio-peak` now says when, and only if it matters.
+- Soft shapes (`sdf...mesh()`) with a lot of detail are made up to 2.5 times as fast, point for point the same.
+- Two renders of one project at the same moment could fail on Windows when both had made the same cache file.
+- `clean` keeps the history of edits.
+- New film: [Twice Fired](films/twice-fired), 113 s. The bird in The Last Letter is a bird now, and its flowers no longer vanish edge-on.
+
 ## 0.4.0
 
 An audit of the whole engine and of Kiln: every defect below was reproduced on the earlier code first, fixed, and measured again.
@@ -67,9 +122,17 @@ Measured on one machine (RTX 5060 Ti, i5-14400F, Windows 11), old and new in tur
 
 - **`kinelume/score`**: a score says who plays what and when, as plain data. 59 instruments worked out from how the real ones sound (plucked and bowed strings, piano, bars and bells, voices, brass, flutes, reeds, synthesisers, drums), recordings and sound effects as players, written lines (`'C4 E4:2 . [G4 B4]!'`) and rhythms (`'x..xo.X.'`), chords laid out by voice leading, sections with a tempo and metre of their own, echo, ducking, automation and one shared room. `times(score, track)` hands the picture the beats.
 - **`Music style`** had one chord sequence and one arrangement for every video. It now writes a piece: harmony, groove, melody and players follow a `seed`, which by default belongs to the theme. Five new styles: `minimal`, `acoustic`, `lofi`, `orchestral`, `electronic`.
-- **46 sound effects** instead of 12, among them places that last as long as a scene (`rain`, `sea`, `wind`, `fire`, `projector`, `night`). Every use is another take. `pitch`, `pan` and `volume` over time for every sound.
+- **50 sound effects** instead of 12, among them places that last as long as a scene (`rain`, `sea`, `wind`, `fire`, `projector`, `night`). Every use is another take. `pitch`, `pan` and `volume` over time for every sound.
 - Compressing the sound could push single peaks over full scale (by 4 dB in one film). The compressed sound is measured now and stays below -1 dB; AAC has 256 kbit/s.
 - A new reverb, stable filters, and band-limited oscillators. Existing videos with generated sound will sound different.
+
+### Drawn and painted
+
+- **`look.ink`** draws a pen line round solid things and along their edges; it swells and thins, and blurs with the lens. **`look.paint`** lays a 3D scene down in brush strokes that follow its shapes. **`look.wash`** lets the painting arrive on the paper. All three can be animated, and a world can return them from `look(t)`.
+- **`films/last-letter`**, a 55-second animated short made with them: a character who walks on listed footfalls, reaches, mends himself and sits down; meadows, trees and four seasons.
+- Four sound effects: `step`, `creak`, `chirp` and `grass`.
+- Two renders of one project at the same time could fail on Windows with "Permission denied": the second replaced a finished cache file with the same bytes while the first was opening it. It is left alone now.
+- An SVG filter that makes its own picture (`feTurbulence`, `feFlood`, `feImage`) showed up in the photographs of elements in other scenes and layers.
 
 ### Files from anywhere
 

@@ -1,6 +1,6 @@
-# KineLume design, version 0.4
+# KineLume design, version 0.5
 
-The map of the code and the contracts between its parts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); what changed in 0.4 is in section 13 and [CHANGELOG.md](CHANGELOG.md).
+The map of the code and the contracts between its parts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); what changed in 0.5 is in section 15 and [CHANGELOG.md](CHANGELOG.md).
 
 Replaces the v0.1 proposal (a native engine without a browser). The change: HTML, CSS, React and GSAP are now first-class, so the engine keeps a browser and instead makes it do far less work.
 
@@ -151,3 +151,12 @@ The two films in `examples/` were made with the skill's own instructions, and ev
 - **Never wait for a page to draw.** Anything that completes only when a tab paints (`img.decode()`, `requestAnimationFrame`) can wait for ever in a page behind another one, and on the stage animation frames belong to the render clock anyway. The browser driver's own `waitForFunction` polls with them by default: a page that was not ready at the first look was never looked at again. The stage now waits for files, and is asked by a timer.
 - **A default may be shared, a result may not.** `standardMaterial` cached its result; the first caller who changed one changed them all. Sharing now happens where nobody holds the object.
 - **Offsets, not mitres, when details vanish.** A bevel moves each corner inwards while that keeps the outline's shape. When it would not, the layers are true offsets and the bands between them are triangulated, which holds for any outline.
+
+## 15. Version 0.5: a large picture, a cutting room, a figure that walks
+
+- **Draw at the size you promise.** An earlier build of 0.5 drew each sample at half the width and height, every one at another place between the pixels, and laid them together. It was quick, and it was wrong: relief and texture were measured across large pixels, and thin bright lines came out as dots. Compared with a frame of 256 full samples it was hardly nearer than an enlarged 1080p frame in some shots. Now every sample is drawn whole, and the time is won where it does not show: a tile stops when two halves of its samples agree.
+- **Trouble of the machine is not trouble of the video.** A lost graphics context used to end a render that was fine. The two are told apart in one function (`machineTrouble`), and only the first kind is tried again.
+- **An edit is data, and an operation is a function.** The command line, the agent and the mouse all call the same pure functions, so no two of them can disagree about what a ripple trim is. The file is JSON with a clip to a line: a cut is a change that a colleague can review.
+- **Nothing of the person's is ever dropped.** Edits are written with a rename that retries, compared with the disk before they are written, and remembered in a history that `clean` leaves alone.
+- **Materials in space.** Wood, stone and glaze are worked out from the place of a point, not looked up in a picture. There is no unwrapping, no seam and no download, and a broken pillar is stone on the inside as well.
+- **Look at it at full size.** Two flaws of the earlier 4K (stairs along bumps, dotted highlights) could not be seen in any reduced frame and hardly in one number for the whole picture. They were found by looking at 100 % and more, and by measuring the finest detail by itself.

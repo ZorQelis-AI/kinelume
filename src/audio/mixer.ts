@@ -25,12 +25,12 @@ const helpers: Helpers = {
 async function mix({ doc, roots, out, cache }: MixRequest): Promise<MixReply> {
   const plain = `${out}.plain`;
   try {
-    const { peak } = await mixAudio(doc, roots, plain, cache, helpers);
-    let note: string | undefined;
+    const { peak, loudest } = await mixAudio(doc, roots, plain, cache, helpers);
+    let note: string | undefined, short = 0;
     // Silence has no loudness to match.
-    const matched = peak > 0.002 && await normalise(plain, out).then(() => true, (error: Error) => { note = `Loudness matching skipped: ${error.message}`; return false; });
+    const matched = peak > 0.002 && await normalise(plain, out).then((made) => { short = made.short; return true; }, (error: Error) => { note = `Loudness matching skipped: ${error.message}`; return false; });
     if (!matched) await rename(plain, out);
-    return { peak, note };
+    return { peak, loudest, short, note };
   } finally {
     await rm(plain, { force: true });
   }

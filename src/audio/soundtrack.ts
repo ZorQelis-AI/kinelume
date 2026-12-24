@@ -19,8 +19,12 @@ import { loudness, type SoundRoots } from './mix';
 export interface Soundtrack {
   /** 48 kHz stereo, at streaming loudness. */
   file: string;
-  /** Loudest sample before the limiter; 1 is full scale. */
+  /** Loudest sample of the sounds added up; 1 is full scale. */
   peak: number;
+  /** Where it is, in seconds. */
+  loudest?: number;
+  /** How many dB below streaming loudness the whole had to stay, because that moment stands out so far. */
+  short?: number;
 }
 
 const run = promisify(execFile);
@@ -29,7 +33,7 @@ let serial = 0;
 const unfinished = (file: string) => `${file}.${process.pid}-${++serial}.tmp`;
 
 export interface MixRequest { doc: VideoDoc; roots: SoundRoots; out: string; cache: string }
-export interface MixReply { peak?: number; note?: string; error?: string }
+export interface MixReply { peak?: number; loudest?: number; short?: number; note?: string; error?: string }
 
 /** Everything that shapes the sound, so that an unchanged soundtrack is not mixed again. */
 function key(doc: VideoDoc, roots: SoundRoots) {
@@ -42,7 +46,7 @@ function key(doc: VideoDoc, roots: SoundRoots) {
   });
   const cues = Object.fromEntries(doc.audio.flatMap((a) => (typeof a.at === 'string' ? [[a.at, Object.entries(doc.cues).filter(([name]) => String(a.at).trim().startsWith(name))]] : [])));
   const scenes = doc.scenes.map(({ id, start, duration }) => [id, start, duration]);
-  return createHash('sha256').update(JSON.stringify(['mix5', doc.audio, cues, scenes, doc.duration, [doc.theme.name, doc.theme.colors, doc.theme.sound], files])).digest('hex').slice(0, 24);
+  return createHash('sha256').update(JSON.stringify(['mix6', doc.audio, cues, scenes, doc.duration, [doc.theme.name, doc.theme.colors, doc.theme.sound], files])).digest('hex').slice(0, 24);
 }
 
 /** Runs the mixer (mixer.ts) in a worker thread; from the sources it needs the TypeScript loader. */
@@ -64,8 +68,8 @@ export async function soundtrack(doc: VideoDoc, roots: SoundRoots, cache: string
   const file = join(cache, `mix-${key(doc, roots)}.wav`);
   if (useCache) {
     try {
-      const { peak, bytes } = JSON.parse(await readFile(`${file}.json`, 'utf8')) as { peak: number; bytes: number };
-      if (statSync(file).size === bytes) return { file, peak };
+      const { bytes, ...known } = JSON.parse(await readFile(`${file}.json`, 'utf8')) as Omit<Soundtrack, 'file'> & { bytes: number };
+      if (statSync(file).size === bytes) return { file, ...known };
     } catch { /* not made yet */ }
   }
   await mkdir(cache, { recursive: true });
@@ -76,8 +80,9 @@ export async function soundtrack(doc: VideoDoc, roots: SoundRoots, cache: string
     if (reply.note) log(reply.note);
     const bytes = statSync(partial).size;
     await publish(partial, file);
-    await atomicWrite(`${file}.json`, JSON.stringify({ peak: reply.peak, bytes }));
-    return { file, peak: reply.peak! };
+    const known = { peak: reply.peak!, loudest: reply.loudest, short: reply.short };
+    await atomicWrite(`${file}.json`, JSON.stringify({ ...known, bytes }));
+    return { file, ...known };
   } finally {
     await rm(partial, { force: true });
   }

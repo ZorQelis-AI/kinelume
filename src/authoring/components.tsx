@@ -1,9 +1,10 @@
 // Structure and timing in React; appearance in whatever HTML and CSS you put inside.
+import { speedProblem } from '../shared/timemap';
 import {
   Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore,
   type CSSProperties, type ElementType, type ReactNode, type Ref,
 } from 'react';
-import type { AudioSpec, Effects, MotionSpec, MusicStyle, PresetName, SceneDoc, SfxName, TransitionName, TransitionSpec } from '../shared/types';
+import type { AudioFx, AudioSpec, Duck, Effects, Speed, MotionSpec, MusicStyle, PresetName, SceneDoc, SfxName, TransitionName, TransitionSpec } from '../shared/types';
 import type { Score } from '../score';
 import { EFFECTS } from '../score/effects';
 import { STYLES } from '../score/instruments';
@@ -209,7 +210,7 @@ export interface KeySpec {
  * ("smoke/%04d.png"). It is seeked to the exact time of every frame, so playback is frame-accurate. `blend="screen"` lays
  * fire, smoke or light leaks filmed on black over what is below.
  */
-export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, chromaKey, fps, fit = 'cover', style, className, ...motion }: MotionProps & {
+export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, chromaKey, fps, fit = 'cover', speed, keepPitch, fx, bus, volume, fadeIn = 0.02, fadeOut = 0.05, style, className, ...motion }: MotionProps & Pick<FileSound, 'fx' | 'bus' | 'volume' | 'fadeIn' | 'fadeOut' | 'keepPitch'> & {
   src: string;
   /** Makes a green or blue screen transparent: `true` finds its colour by itself. */
   chromaKey?: boolean | string | KeySpec;
@@ -219,6 +220,8 @@ export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, 
   fit?: 'cover' | 'contain' | 'fill';
   /** Where in the file to start, in seconds. */
   from?: number;
+  /** Slow motion (0.5), fast (2), a still (0), backwards (-1), or a ramp: `[[0, 1], [1, 0.2], [2, 0.2], [2.3, 1.5]]`. The file's sound goes with it. */
+  speed?: Speed;
   loop?: boolean;
   /** When it starts playing, in seconds from the start of the scene. */
   timelineAt?: number;
@@ -227,16 +230,18 @@ export function Video({ src, from = 0, loop = false, timelineAt = 0, sound = 0, 
 }) {
   const scene = useContext(SceneContext);
   const end = Math.min(scene?.duration ?? Infinity, motion.until ?? Infinity);
+  const wrong = speedProblem(speed);
+  if (wrong) throw new Error(`The speed of <Video src="${src}"> ${wrong}.`);
   const key: KeySpec | null = !chromaKey ? null : chromaKey === true ? {} : typeof chromaKey === 'string' ? { color: chromaKey } : chromaKey;
   const query = new URLSearchParams({ footage: '1', ...(key ? { key: key.color ?? 'auto', ...(key.similarity === undefined ? {} : { similarity: String(key.similarity) }), ...(key.blend === undefined ? {} : { blend: String(key.blend) }) } : {}), ...(fps ? { fps: String(fps) } : {}) });
   return (
     <Motion {...motion} live style={style} className={className}>
       <video
         src={`${asset(src)}?${query}`} muted playsInline preload="auto" data-kl-video=""
-        data-kl-from={from} data-kl-at={timelineAt} data-kl-loop={loop ? '1' : '0'}
+        data-kl-from={from} data-kl-at={timelineAt} data-kl-loop={loop ? '1' : '0'} data-kl-speed={speed === undefined ? undefined : JSON.stringify(speed)}
         style={{ width: '100%', height: '100%', objectFit: fit, display: 'block' }}
       />
-      {sound ? <AudioMarker type="sfx" src={src} at={timelineAt} from={from} loop={loop} gain={Number(sound)} fadeIn={0.02} fadeOut={0.05} duration={Number.isFinite(end) ? Math.max(0, end - timelineAt) : undefined} /> : null}
+      {sound ? <AudioMarker type="sfx" src={src} at={timelineAt} from={from} loop={loop} gain={Number(sound)} fadeIn={fadeIn} fadeOut={fadeOut} speed={speed} keepPitch={keepPitch} fx={fx} bus={bus} volume={volume} duration={Number.isFinite(end) ? Math.max(0, end - timelineAt) : undefined} /> : null}
     </Motion>
   );
 }
@@ -320,6 +325,15 @@ interface FileSound {
   volume?: [seconds: number, level: number][];
   at?: number | string;
   gain?: number;
+  /** Effects: a chain by name ('narrator', 'telephone', 'hall') or your own list. */
+  fx?: AudioFx;
+  /** Sends it to a `<Bus>`. */
+  bus?: string;
+  /** How much it steps back while someone speaks (music: 0.7 by itself). */
+  duck?: Duck;
+  /** Files: faster, slower, ramped or backwards (see `Speed`). Speech keeps its pitch unless `keepPitch` is false. */
+  speed?: Speed;
+  keepPitch?: boolean;
 }
 
 const known = (what: string, name: string, names: readonly string[]) => { if (!names.includes(name)) throw new Error(`There is no ${what} "${name}". Use ${names.join(', ')}.`); };
@@ -346,6 +360,9 @@ export const Music = ({ style = 'ambient', arc, seed, score, src, at = 0, gain =
   if (written) known('music style', style, STYLES);
   return <AudioMarker type="music" {...(written ? { style, arc, seed } : { score, src })} at={at} gain={gain} {...file} />;
 };
+
+/** A group of sounds with one fader and one chain of effects: `<Bus name="fx" fx="hall" />`, and `bus="fx"` on the sounds. 'music', 'sfx' and 'voice' are there already. */
+export const Bus = ({ name, gain = 1, ...rest }: { name: string; gain?: number; fx?: AudioFx; duck?: Duck; volume?: [seconds: number, level: number][] }) => <AudioMarker type="bus" bus={name} at={0} gain={gain} {...rest} />;
 
 /** A recording of someone speaking. Music plays quieter under it. */
 export const Voice = ({ at = 0, gain = 1, ...file }: FileSound & { src: string }) => <AudioMarker type="voice" at={at} gain={gain} {...file} />;

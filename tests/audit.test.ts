@@ -1,12 +1,13 @@
 // Regression tests for the defects found in the audit. These need no browser.
 import type { RawDocument } from '../src/shared/types';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { defineTheme, themes } from '../src/authoring/theme';
+import { publish } from '../src/engine/fsutil';
 import { contained, inside, serve } from '../src/engine/server';
 import { parseCue, resolveDocument, ValidationError } from '../src/shared/timeline';
 
@@ -45,6 +46,17 @@ test('impossible frame rates and sizes are refused, bad durations and values are
 test('sound gains are made finite', () => {
   const { doc } = resolveDocument(document({ audio: [{ type: 'sfx', sound: 'pop', at: 0, gain: NaN, scene: null }, { type: 'sfx', sound: 'pop', at: 0, gain: 99, scene: null }] }));
   assert.deepEqual(doc.audio.map((a) => a.gain), [1, 4]);
+});
+
+test('colours, bars and speeds that cannot be are reported, and left out', () => {
+  for (const [grade, why] of [[{ exposure: '1' }, /exposure "1": use a number/], [{ only: { color: 'blue', saturation: 1 } }, /the colour "blue": write it as #rrggbb/], [{ brightness: 1 }, /no "brightness"/], [{ lift: [0, 1] }, /lift \[0,1\]/]] as const) {
+    const { doc, findings } = resolveDocument(document({}, { effects: { grade: grade as never, letterbox: NaN } }));
+    assert.ok(findings.some((f) => f.code === 'invalid-value' && why.test(f.message)), JSON.stringify(findings)); assert.ok(findings.some((f) => /letterbox/.test(f.message)));
+    assert.deepEqual([doc.scenes[0]!.effects.grade, doc.scenes[0]!.effects.letterbox], [undefined, undefined]);
+  }
+  assert.deepEqual(resolveDocument(document({}, { effects: { grade: { exposure: 0.2, gain: [1, 1.1, 1], only: { color: '#00f', hue: 10 } }, letterbox: 2.39 } })).findings, []);
+  const { doc, findings } = resolveDocument(document({ audio: [{ type: 'sfx', src: 'a.wav', at: 0, gain: 1, scene: null, speed: 'slow' as never }] }));
+  assert.match(findings[0]!.message, /speed of a\.wav is "slow"/); assert.equal(doc.audio[0]!.speed, undefined);
 });
 
 test('a partial theme keeps the defaults for everything left out', () => {
@@ -98,3 +110,16 @@ test('path containment refuses escapes, including through links', async () => {
   } catch { /* links need extra rights on some systems */ }
 });
 
+test('a finished cache file is not replaced by the same bytes, which another program may be opening; other bytes replace it', async () => {
+  const final = join(folder, 'mix.m4a'), ours = `${final}.part`;
+  const bytes = Buffer.alloc(3_000_000, 'kinelume');
+  const damaged = Buffer.from(bytes);
+  damaged[damaged.length - 1]! ^= 1;
+  const publishing = async (data: Buffer) => { writeFileSync(ours, data); await publish(ours, final); assert.ok(!existsSync(ours), 'nothing is left behind'); return statSync(final, { bigint: true }).ino; };
+  const first = await publishing(damaged);
+  const repaired = await publishing(bytes);
+  assert.notEqual(repaired, first, 'a file of the same length with one other byte is replaced');
+  assert.ok(readFileSync(final).equals(bytes));
+  assert.equal(await publishing(bytes), repaired, 'the same bytes leave the file alone');
+  assert.notEqual(await publishing(bytes.subarray(1)), repaired, 'a file of another length is replaced');
+});

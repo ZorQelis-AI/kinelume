@@ -2,7 +2,7 @@
 // Needs Chrome and FFmpeg for the last test.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -63,7 +63,7 @@ function hoistedInstall() {
   const modules = join(project, 'node_modules');
   const home = join(modules, 'kinelume');
   mkdirSync(home, { recursive: true });
-  for (const part of ['bin', 'dist', 'src', 'package.json', join('skills', 'kinelume', 'templates')]) cpSync(join(root, part), join(home, part), { recursive: true });
+  for (const part of ['bin', 'dist', 'src', 'package.json', 'skills']) cpSync(join(root, part), join(home, part), { recursive: true });
   for (const name of Object.keys(manifest.dependencies)) {
     mkdirSync(dirname(join(modules, name)), { recursive: true });
     symlinkSync(realpathSync(join(root, 'node_modules', name)), join(modules, name), 'junction');
@@ -84,4 +84,13 @@ test('installed with hoisted dependencies, the command makes a project that type
   const info = run('info', 'demo', '--json');
   assert.equal(info.status, 0, info.stderr);
   assert.equal(JSON.parse(info.stdout).frames, 540);
+  // The packages are links that lead out of node_modules here, as pnpm makes them: Kiln's kernel must be found all the same.
+  writeFileSync(join(project, 'demo', 'cut.ts'), "import { defineModel, finish, form, part } from 'kinelume/kiln';\nexport default defineModel(() => part(form.box(2, 1, 1).subtract(form.cylinder(0.2, 2)), finish.matte('#c96')));\n");
+  const model = run('model', join('demo', 'cut.ts'), '-o', 'cut.glb', '--json');
+  assert.equal(model.status, 0, model.stdout + model.stderr);
+  assert.ok(existsSync(join(project, 'cut.glb')));
+  // Installed, KineLume is itself inside a node_modules folder; its skill still installs whole.
+  const install = spawnSync(process.execPath, [join(project, 'node_modules', 'kinelume', 'skills', 'kinelume', 'scripts', 'install.mjs'), '--target', join(folder, 'agent')], { encoding: 'utf8' });
+  assert.equal(install.status, 0, install.stderr);
+  for (const part of ['SKILL.md', join('references', 'api.md'), join('scripts', 'verify.mjs'), join('templates', 'starter', 'video.tsx'), '.kinelume-home']) assert.ok(existsSync(join(folder, 'agent', 'kinelume', part)), part);
 });

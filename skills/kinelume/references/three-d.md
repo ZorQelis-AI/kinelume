@@ -1,6 +1,6 @@
 # 3D: modelling, camera, light, screens
 
-Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code · 12 Hard things, and where they are done
+Contents: 1 How it works · 2 Units and placing things · 3 Camera · 4 Shapes · 5 Materials and light · 6 Instances, text, glTF · 7 Screens · 8 Composing with copy · 9 Cost and pitfalls · 10 Worlds: your own three.js · 11 Kiln: models written in code · 12 Hard things, and where they are done · 13 Drawn and painted: a storybook look
 
 ## 1. How it works
 
@@ -144,6 +144,11 @@ export default defineWorld<{ warm: boolean }>(async (ctx, props) => {
 | `studio(panels)` | a dark room with softboxes, for `ctx.environment` |
 | `page(ctx, layerId, width, height, { order })` | an HTML layer as a flat piece in 3D, facing +z, in its own colours. With `order` 1, 2, ... the page is see-through where it is empty, and higher orders are drawn over lower ones. `pageMaterial(ctx, layerId, { transparent })` is its material, for a mesh of your own |
 | `shown(ctx, color)`, `shownGLSL` (`kShown(vec3)`) | a colour as the light that comes out as that colour: backgrounds, fog and unlit brand colours (below) |
+| `fire(ctx, { size, at, bright, colors, wild, rise, scale })`, `smoke(ctx, { size, at, shape, color, light, glow, ambient, density, scale, drift })` | flames, and smoke, steam, dust or mist, with an inside: a camera can stand in them, solid things stand in them, light shines through them. They come as a box; `shape` is `column`, `ground` (mist that lies low) or `cloud`. `.setAlive(0 to 1)` lights them and lets them die. Put a lamp beside a fire: it lights only the eye. For flames that read as flames keep the camera outside the box and `bright` low (0.1 to 0.4) |
+| `tumble(bodies, { floor, blow, bounce, grip, seconds })` | things that fall, tumble and break apart, worked out once and read at any moment: `.at(t, i, mesh)`. `.hits` lists what struck the ground, when and how hard, for the sound. Bodies are `{ at, geometry, volume, velocity, spin }`: give it the shards of `form.shatter` |
+| `cloth({ width, height, start, pin, wind, balls, seconds })` | flags, curtains, capes: `.geometry` for your mesh, `.update(t)` before it is drawn. `pin(u, v)` holds points, or moves them when it returns a function of time |
+| `sourceTime(t, from, speed)` | a ramp such as `[[0, 1], [0.4, 0.13], [3.3, 0.13], [3.9, 1]]` (see editing.md section 5) turned into physics seconds: slow motion for `tumble`, a walk, anything |
+| `surfaced(material, surfaceSpec('oak', options))` | the materials of `finish.surface` (section 11) on a three.js material of your own; `SURFACES` are their names. `surfaceNoiseGLSL` with a uniform `uNoise: noiseUniform()` gives `sNoise sFbm sCells` for your shaders: one texture read each, many times cheaper than `noiseGLSL` |
 | `noiseGLSL` | `kNoise kFbm kCurl kHash` for your shaders |
 | `curve keys tween spin` | the value system of section 5 in api.md. `evaluate(value, t, 0)` reads one at time `t` (the last argument is for a missing value) |
 | `ease(name, share)` | an easing by itself: `ease('outCubic', t / 1.6)`; below 0 and above 1 it stays at the ends |
@@ -154,7 +159,7 @@ What makes it look like film, in order of effect: a dark room with a few bright 
 
 **One place, several scenes.** For a camera that travels through a film, use the same world in every scene and give each scene its start: `<World src="worlds/bench.ts" props={{ from: 10 }} />`. The world works with `T = from + t` everywhere, so nothing jumps at a cut, each scene is cached by itself, and `from` can leave out what that scene never shows.
 
-**Traps.** The camera sees from 0.1 to 200 units: keep a sky dome's radius under about 130, or its far side is cut off behind the subject. Things that belong together but move apart (a light and its target, a camera inside a crowded set) need a look at every second of the move: `kinelume sheet video.tsx --from 24 --to 28 --count 20`.
+**Traps.** The camera sees from 0.1 to 200 units: keep a sky dome's radius under about 130, or its far side is cut off behind the subject; for landscapes let `camera(t)` return `near: 1, far: 2000`. Things that belong together but move apart (a light and its target, a camera inside a crowded set) need a look at every second of the move: `kinelume sheet video.tsx --from 24 --to 28 --count 20`.
 
 Three.js comes from KineLume (do not install another copy for rendering); add `@types/three` to the project for editor types. Model with Kiln (section 11); a `.glb` made elsewhere loads with `ctx.gltf`.
 
@@ -187,12 +192,14 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 </Scene3D>
 ```
 
-**Look at it before you film it:** `kinelume model models/clock.ts` writes a picture from six sides, lists every part with its size, volume and triangles, and names what is wrong with it (gaps, faces turned inside out, edges where more than two faces meet). `check` reports the same as `model-defect`. `-o clock.glb` writes a file for other tools.
+**Look at it before you film it:** `kinelume model models/clock.ts` writes a picture from six sides, lists every part with its size, volume and triangles, and names what is wrong with it (gaps, faces turned inside out, edges where more than two faces meet). `check` reports the same as `model-defect`. `-o clock.glb` writes a file for other tools, `.stl` or `.3mf` for a printer, `.obj` or `.ply` for the rest. With `--trust` a model file that you wrote yourself is built in Node, without a browser, in about a third of a second.
 
 - `parts` moves a part on top of where the model puts it, about its own origin: build anything that turns centred on its axle, or give a `pivot`. A part inside another is `'door/handle'`.
+- Bones are parts too: `parts={{ 'arm.L': { rotation: [0, 0, tween(0, 40)] }, 'hand.L': { reach: [0.4, keys([0, 0.2], [1, 0.9]), 0.3], pole: [1, 0, -1] } }}` turns one and lets a hand arrive somewhere (the two bones before it bend, their joint towards `pole`). `morphs: { smile: keys([0, 0], [0.4, 1]) }` blends to the other shapes of a part. Models from other programs (`Gltf`) take the same.
 - A hinge in a world: `.move().move()` on one model only adds up, so wrap it: `model({ leaf: door.move(-hinge, 0, 0) }).move(hinge, 0, front)` turns about the hinge.
 - `materials={{ brass: material.matte('#222') }}` replaces a finish by name. A part made with `{ uv: 'plane' }` can take `material.screen('app')`: a phone with a live screen.
-- The file gets `(props, ctx)`: `ctx.texture(path)`, `ctx.json(path)`, `ctx.theme`. Editing a file it loads renders the scene again.
+- Work on a model from elsewhere: `form.from(await ctx.model('models/chair.glb'), { fit: 1 })` is its shape as a form, to cut, `.shatter`, `.bevel`, melt (`sdf.of`) or give a `finish.surface`; `only: 'seat'` takes one part. Cuts need a closed surface: `kinelume model` says where one is open.
+- The file gets `(props, ctx)`: `ctx.texture(path)`, `ctx.json(path)`, `ctx.model(path)`, `ctx.theme`. Editing a file it loads renders the scene again.
 - In a world, call the model file's function and add the result's `toObject()` to `ctx.root`: `const pot = (await teapot({}, ctx)) as Model; ctx.root.add(pot.toObject())`. `getObjectByName('wheel')` finds a part.
 - `toObject((finish, part) => material)` gives every part a material of your choice; start from `standardMaterial(finish)`, which is a new one each time and yours to change (a glow over time, a shader patch).
 
@@ -213,15 +220,19 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 | `form.lathe(profile, { segments, closed, smooth, axis })` | `[radius, height]` points turned about y (or `axis: 'z'`); ends on the axis make a solid, `closed` a ring, otherwise a surface facing away from the axis; `smooth: 8` curves through the points |
 | `form.sweep(outline, path, { closed, up, twist, size })` | an outline carried along a 3D path: rails, mouldings, handles, roads; `size(share)` changes it on the way |
 | `form.tube(points, radius, { sides, closed })` | a wire through 3D points; `radius` may be one per point; it does not twist |
+| `form.thread(radius, height, { pitch, depth, lead, left })` | a screw thread as a solid rod about y, to `add` to a head; for the nut `subtract` one 2 to 3 % wider, longer than the hole, with `lead: false` |
 | `form.hull(...forms and points)` | the tightest convex solid around them |
 | `form.grid(width, depth, { cells, height: (x, z) => y, keep })` | terrain; `cells` is one number (64) or `[across, along]`; `keep(x, z, y)` drops cells (under water) |
-| `form.patch((u, v) => [x, y, z], { cells })`, `form.loft(rows, { caps, closed })`, `form.polygon(points)`, `form.from(geometry)` | sails, hulls, shells; flat pieces from `[x, y]` or `[x, y, z]` points (`form.polygon(outline.rect(3, 2, { round: 0.2 }).loops[0].outer)` is a screen); a three.js geometry |
+| `form.patch((u, v) => [x, y, z], { cells })`, `form.loft(rows, { caps, closed })`, `form.polygon(points)` | sails, hulls, shells; flat pieces from `[x, y]` or `[x, y, z]` points (`form.polygon(outline.rect(3, 2, { round: 0.2 }).loops[0].outer)` is a screen) |
 | `.move`, `.rotate(x, y, z)` (degrees: about x, then y, then z), `.scale`, `.mirror('x')`, `.center({ ground })`, `.flip()` | placing |
 | `.bend(degrees, { along, towards })`, `.twist(degrees, axis)`, `.taper(size, axis)`, `.refine(length)`, `.warp((p, i) => ...)` (change `p`, or return `[x, y, z]`), `.displace({ amount, scale, octaves, seed, along })` | bending and roughening; `refine` first gives a coarse form the points to bend |
 | `.add(...forms)`, `.subtract(...forms)`, `.intersect(form)`, `.cut(axis, at, { keep })` | booleans on closed forms (an open surface is refused: `thicken` it first) |
 | `.shell(t, { open: '+y' })`, `.thicken(t, { centre })` | walls: a hollow case, open on a flat side; a surface made solid |
 | `.round(r)`, `.fillet(r)` | rounds the outer edges, or fills the inner corners, of any solid (up to a few thousand triangles; a `bevel` is cheaper) |
 | `.smooth({ angle, detail })`, `.simplify(tolerance)` | a coarse form made curved; fewer triangles |
+| `.bevel(width, { angle, segments, only })` | rounds every edge of a body with flat sides, whatever booleans left it; `only: 'top'`, `'bottom'` or `'upright'`, or your own `(from, to) => boolean` over the ends of an edge, rounds some. Real things have no perfectly sharp edges: do this last, to nearly everything |
+| `.sculpt(strokes)` | works the surface with a round brush: `{ at, radius, amount, kind, by, mirror }`; `kind` is `pull push smooth flatten pinch move`. `refine` first |
+| `.shatter({ pieces, seed, focus, grain })` | pieces that fit together, each `{ form, at, volume }`, crowded round `focus`; for `tumble` |
 | `.merge(...forms)`, `.radial(count, axis)`, `.array(count, step)`, `.at(points)`, `.pieces()` | copies, without a boolean; the separate pieces |
 | `.slice(z)`, `.silhouette()` | an outline back from a form |
 | `.triangles`, `.bounds`, `.volume`, `.toArrays()`, `Form.join(forms)` | measuring |
@@ -231,17 +242,40 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 | `sdf.sphere(r)`, `ellipsoid(rx, ry, rz)`, `box(w, h, d, { round })`, `cylinder(r, h, { round })`, `torus(radius, tube)`, `limb(points, radii)`, `field(fn, min, max)` | a `Field`; `limb` is an arm, a leg or a branch through points with a radius at each |
 | `sdf.blend(radius, ...fields)`, `.union(f, blend)`, `.subtract(f, blend)`, `.intersect(f, blend)`, `.mirror(axis, blend)` | joined over a radius |
 | `.move`, `.rotate`, `.scale`, `.grow(r)`, `.shell(t)`, `.ripple(most, fn)` | |
+| `sdf.of(form)` (or `fieldOf(form)`) | the field of any closed form, to melt a turned or lettered shape into others |
 | `.mesh({ detail })` | the surface as a form; `detail` is triangle edges along its longest side (96; 200 shows fingers) |
+
+| Cages: `cage` | A few large faces, pulled into shape and smoothed: cars, furniture, faces, soft goods |
+|---|---|
+| `cage.box(w, h, d, { cells })`, `cage.cylinder(r, h, { sides, rings, top })`, `cage.sheet(w, d, { cells })`, `cage.from(points, faces)`, `cage.of(form)` | a `Cage`: points and faces to pull on |
+| `.extrude(pick, distance, { scale, turn, towards, each, tag })`, `.inset(pick, amount)`, `.remove(pick)`, `.bridge(from, to)`, `.slice(axis, at)` | `pick` chooses faces: `'+y'` (those that look that way), `'new'` (those the last step made), a name given with `tag`, `'all'`, or a function of the face |
+| `.move(pick, [x, y, z])` or `.move((p) => [...])`, `.scale(pick, size)`, `.rotate(pick, x, y, z)`, `.mirror(axis)`, `.merge(other)`, `.tag(pick, name)`, `.crease(pick, sharpness)`, `.creaseAbove(angle)` | shaping; creases stay sharp when it is smoothed |
+| `.smooth(levels)` or `.form()` | the end of a cage: either gives a `Form` for everything above, `smooth` rounded by Catmull-Clark subdivision, `form` with its sides flat |
+
+| Lines and places | |
+|---|---|
+| `path.line(points)`, `path.through(points)`, `path.bezier(a, handle, handle, b)`, `path.helix({ radius, height, turns })`, `path.circle(radius, { degrees })`, `path.hang(a, b, slack)` | a `Curve` through space, for `form.sweep` and `form.tube` (`.points`), and for placing: `.point(share)`, `.direction(share)`, `.places({ every })`, `.resample`, `.wobble(amount)` |
+| `scatter(form, { count, scale, align, apart, keep, sink })`, `ring(count, radius)`, `rows([x, y, z], gap, { jitter })` | places for `repeat`: rocks on a hill, columns round a temple, crates in a store. `keep(at, normal)` says where they may be |
+
+| Bodies that move: `rig` | |
+|---|---|
+| `rig({ hips: { at }, 'arm.L': { at, from: 'hips' }, 'hand.L': { at, from: 'arm.L', to } })` | a `Rig`; names ending in `.L` get a twin `.R`. Put it in the model beside its body |
+| `skin(part, bones, { only, firm, soft, weigh })` | the part follows the bones, stretching smoothly over the joints. `weigh(p)` gives your own shares when limbs lie close to the body |
+| `hold(part or model, bones, 'hand.L')` | fixed to one bone, where it was modelled |
+| `reach(root, ['arm.L', 'fore.L', 'hand.L'], target, { pole, end })` | bends a limb so that its end arrives: feet on steps, hands on things. `stride(distance, { step, lift, width, stand })` says where both feet and the hips are when somebody has walked so far, without sliding |
+| `part(form, finish, { morphs: { smile: (p) => ... } })` | other shapes of the same part, blended with `mesh.morphTargetInfluences` |
 
 | Finishes, parts, models | |
 |---|---|
+| `finish.surface(name, { color, second, under, scale, rough, metal, bump, amount, fine, edges, cover, seed })` | a real material, worked out in space: no pictures, no seams, nothing to unwrap. `SURFACES` has the names: oak walnut pine driftwood, marble granite rock slate concrete plaster asphalt soil sand snow ice, bark, steel brass copper rust and cast iron, paint and car paint, leather canvas denim wool skin, carbon scales porcelain celadon terracotta. `scale` is the size of one ring, stone or stitch; `edges: [0.6, 0.02]` wears edges about 0.02 wide (`bevel` them first); `cover: { color, amount }` lays snow, ash or moss on whatever faces up. All finishes also take `coat`, `sheen`, `iridescence`, and `thick` for coloured glass |
 | `finish.metal(color, { rough, name })`, `plastic`, `matte`, `enamel(color, { coat })`, `glass({ tint, ior, rough, amount })`, `glow(color, strength, { base })` | a `Finish`. All take `name`, `double` (seen from behind too: cloth, leaves), `opacity`, `wear` (see `wear` in section 10) and `maps: { color, normal, rough, metal, glow }` from `ctx.texture` |
 | `part(forms, finish, { smooth, uv })` | one finish; `smooth` is the crease angle: edges sharper than it stay crisp (0 faceted, 30 default, 180 smooth everywhere). `uv` lays pictures on: `'box'`, `'plane'`, `'cylinder'`, `'sphere'`, or `{ map, axis, size }` |
 | `model({ name: part, other: model })`, `.move`, `.rotate`, `.scale`, `.with(name, child)`, `.triangles` | named parts; nest models for things that move together |
 | `repeat(part or model, places)` | one thing in many places, stored and drawn once: bolts, trees, windows. A place is `[x, y, z]` or `{ at, turn, scale }`; a negative scale mirrors |
 | `defineModel((props, ctx) => ...)`, `asModel(thing)` | a model file; anything modelled, as a `Model` |
 | `.toObject(materials?)` | a `THREE.Group` of named meshes with `standardMaterial(finish)` materials |
-| `inspect(model)`, `toGLB(model)` | what `kinelume model` prints; a `.glb` (names, materials, texture coordinates, shared copies; pictures are left out) |
+| `toFile(model, kind, { unit, up })`, `toSTL`, `toOBJ`, `toPLY`, `to3MF` | the bytes of a file of that kind (`FILE_KINDS`): every part and copy in its place. STL and 3MF stand z up, as printers want it; `unit` (3MF) says what 1 is, normally a millimetre |
+| `inspect(model)`, `toGLB(model)` | what `kinelume model` prints; a `.glb` (names, materials, texture coordinates, shared copies, skeletons with skins, morphs; pictures and the patterns of `finish.surface` are left out) |
 | `noise(x, y, z)`, `fbm(x, y, z, octaves)`, `random(seed)` (`.range`, `.int`, `.pick`), `normals(geometry, crease)`, `KilnError`, `Outline`, `Form`, `Field`, `Part`, `Model`, `Repeat` | the same on every machine and run |
 
 Costs and habits: a model is rebuilt each time its scene is loaded, so keep it to about a second (the lighthouse, 200 000 triangles, takes about half a second). Take randomness from `random(seed)` and `noise`, never `Math.random`. In Node, `await ready()` once before booleans, lettering or `sdf` (`node --import tsx make.ts`); worlds and models have it done.
@@ -262,4 +296,28 @@ Paths are in KineLume's own folder. Read the file before writing your own.
 | Many screens that play | `films/hundred/worlds/wall.ts` | Frames laid out in one picture, a cell chosen in the shader (`flat` varyings for its number); `kShown` for true colours |
 | Something that bounces in time with sound | `films/marbles/tune.ts` | The arc between two hits is worked out from their times, and the sound is made from the same list |
 | A cut into a picture | `examples/first-light/worlds/projector.ts`, `make.mjs` | The picture in the scene is the next scene's first frame, and the camera stops where it fills the view |
+| A character who acts: walking on given footfalls, reaching for things, sitting down | `films/last-letter/look/actor.ts`, `story.ts` | Hands and feet are placed first, the joints between find their own bend. A list of footfalls (when, which foot, where) moves the feet and is played as steps and creaks, so both always agree |
+| Grass, flowers and trees by the thousand | `films/last-letter/look/nature.ts` | One draw call per kind, bent by the wind in the vertex shader; lit as if each stood upright, so a meadow is one surface and not a million edges |
+| Seasons, a day that passes | `films/last-letter/look/paint.ts` (`HOURS`, `seasonAt`), `worlds/seasons.ts` | One function says how much of each season there is at a place; every material asks it. A front that moves through the picture changes everything at once |
+| A character that is its own lamp; clay, cracks, glaze and gold in one material | `films/twice-fired/models/bearer.ts`, `look/clay.ts`, `look/actor.ts` | One `sdf` body with a hollow chest and head, `rig` and `skin` with weights by which limb a point is nearest. A shadow-casting light stands inside him, so the arch of his chest and his eyes are drawn on the world. The cracks are cells of noise in body space: the same ones leak light in the fall and are filled with gold at the end |
+| A pillar that bursts in slow motion | `films/twice-fired/worlds/hall.ts` | `form.shatter`, `tumble` with a `blow`, and `sourceTime` for the slowed second. The next scene reads the last moment of the same fall, so the rubble he lies in is the rubble that fell |
+| Mountains, mist, a burning beacon | `films/twice-fired/look/land.ts`, `worlds/peak.ts` | Ridged noise bent by slower noise; a fine net near the camera and a coarse one that widens with distance; `cover` for snow; `fire`, `smoke` with `shape: 'ground'` |
 | Snow on trees and rocks | `examples/astra/worlds/winter.ts` | Laid in the shader by which way a surface faces, after the normal is known |
+
+## 13. Drawn and painted: a storybook look
+
+```tsx
+<Scene3D lighting="none" samples={48} look={{ ink: 0.88, paint: 0.52, ao: 0.6, aoRadius: 0.3, glow: 0.07 }}><World src="worlds/road.ts" /></Scene3D>
+```
+
+| Look | What it does |
+|---|---|
+| `ink` (0 to 1), `inkWidth` (1.6 px at 1080p), `inkColor` (`#2b211b`), `inkReach` (60) | A pen line on the near side of every step in depth and, thinner, where a surface folds. It swells and thins like a hand's, blurs with the lens, and has thinned to a third at `inkReach` units |
+| `paint` (0 to 1) | An anisotropic Kuwahara filter: texture becomes strokes that follow the shapes, edges stay. 0.3 for close views with writing in them, 0.5 for landscapes |
+| `wash` (1), `paper` (`#f1e8d6`) | The painting arriving: 0 is the drawing on paper, 1 all of it. `keys([0.2, 0], [3, 1])` opens a film as a sketch that is painted in |
+
+- Ink needs a scene that fills the frame (a background or a sky dome): the line is kept in the picture's transparency.
+- Grass, foliage, wires and crowds of small things get a line round every blade, which is black mush. Take them out with `mesh.userData.ink = false`: they are then drawn after the line, and cover it where they stand in front. Such things cast no shadow; give them an unseen twin that does (`leaves` in `films/last-letter/look/nature.ts`).
+- The look multiplies what the scene gives it. Light in two soft tones instead of a smooth ramp, blotches in the colours, and haze that takes the colour of the hour do most of the work: `films/last-letter/look/paint.ts` is a material and a sky to copy.
+- A camera's tone curve makes dark colours glow. Painted shadows are muted: `lift` in the same file.
+- In a world, `look(t)` may return `ink`, `paint` and `wash`.

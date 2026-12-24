@@ -1,7 +1,9 @@
 // A model as a binary glTF (.glb): named nodes, one mesh per part, physically based materials with the extensions
-// three.js, Blender and most engines read (emissive strength, transmission, IOR, clearcoat).
+// three.js, Blender and most engines read (emissive strength, transmission, IOR, clearcoat), skeletons with skins, and the
+// other shapes of a part (morph targets).
 import * as THREE from 'three';
 import { asModel, finishKey, Model, Part, type Child, type Finish, type Modelled } from './model';
+import { Held, Rig } from './rig';
 
 const linear = (hex: string) => {
   const c = new THREE.Color(hex);
@@ -17,11 +19,11 @@ export function toGLB(thing: Modelled): Uint8Array {
   const used = new Set<string>();
   const materials = new Map<string, number>();
 
-  const view = (data: ArrayBufferView, target: number) => {
+  const view = (data: ArrayBufferView, target?: number) => {
     const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     const pad = (4 - (length % 4)) % 4;
     if (pad) { chunks.push(new Uint8Array(pad)); length += pad; }
-    json.bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes.byteLength, target });
+    json.bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes.byteLength, ...(target ? { target } : {}) });
     chunks.push(bytes);
     length += bytes.byteLength;
     return json.bufferViews.length - 1;
@@ -49,6 +51,19 @@ export function toGLB(thing: Modelled): Uint8Array {
     return json.materials.length - 1;
   };
   const meshes = new Map<Part, number>();
+  /** The skeletons of the model being written: where its bones are among the nodes, and the skin that uses them. */
+  const skeletons = new Map<Rig, { bones: number[]; skin?: number }>();
+  const skinOf = (bones: Rig) => {
+    const at = skeletons.get(bones)!;
+    if (at.skin === undefined) {
+      // At rest no bone is turned: the way back to a bone is only the way back to its place.
+      const back = new Float32Array(bones.bones.flatMap(({ at: [x, y, z] }) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1]));
+      json.accessors.push({ bufferView: view(back), componentType: 5126, count: bones.bones.length, type: 'MAT4' });
+      (json.skins ??= []).push({ joints: at.bones, inverseBindMatrices: json.accessors.length - 1 });
+      at.skin = json.skins.length - 1;
+    }
+    return at.skin!;
+  };
   const mesh = (part: Part): number => {
     const known = meshes.get(part);
     if (known !== undefined) return known;
@@ -62,7 +77,9 @@ export function toGLB(thing: Modelled): Uint8Array {
       return json.accessors.length - 1;
     };
     const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    const joints = g.getAttribute('skinIndex') as THREE.BufferAttribute | undefined, weights = g.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
     const attributes = {
+      ...(joints && weights ? { JOINTS_0: accessor(new Uint16Array(joints.array), 'VEC4', joints.count, 5123, 34962), WEIGHTS_0: accessor(new Float32Array(weights.array), 'VEC4', weights.count, 5126, 34962) } : {}),
       // glTF counts a picture's rows from the top.
       ...(uv ? { TEXCOORD_0: accessor(Float32Array.from(uv.array, (v, i) => (i % 2 ? 1 - v : v)), 'VEC2', uv.count, 5126, 34962) } : {}),
       POSITION: accessor(new Float32Array(position.array), 'VEC3', position.count, 5126, 34962, { min: box.min.toArray(), max: box.max.toArray() }),
@@ -70,7 +87,12 @@ export function toGLB(thing: Modelled): Uint8Array {
     };
     const primitive: any = { attributes, material: material(part.finish) };
     if (g.index) primitive.indices = accessor(new Uint32Array(g.index.array), 'SCALAR', g.index.count, 5125, 34963);
-    json.meshes.push({ primitives: [primitive] });
+    const shapes = Object.keys(part.morphs), { position: moved = [], normal: turned = [] } = g.morphAttributes as { position?: THREE.BufferAttribute[]; normal?: THREE.BufferAttribute[] };
+    if (shapes.length) primitive.targets = moved.map((m, i) => {
+      const box3 = new THREE.Box3().setFromBufferAttribute(m);
+      return { POSITION: accessor(new Float32Array(m.array), 'VEC3', m.count, 5126, 34962, { min: box3.min.toArray(), max: box3.max.toArray() }), ...(turned[i] ? { NORMAL: accessor(new Float32Array(turned[i]!.array), 'VEC3', m.count, 5126, 34962) } : {}) };
+    });
+    json.meshes.push({ primitives: [primitive], ...(shapes.length ? { weights: shapes.map(() => 0), extras: { targetNames: shapes } } : {}) });
     meshes.set(part, json.meshes.length - 1);
     return json.meshes.length - 1;
   };
@@ -81,8 +103,34 @@ export function toGLB(thing: Modelled): Uint8Array {
     const own = child instanceof Model ? child.matrix : new THREE.Matrix4();
     const matrix = place ? place.clone().multiply(own) : own;
     if (!matrix.equals(new THREE.Matrix4())) n.matrix = matrix.toArray();
-    if (child instanceof Model) n.children = [...child.children].map(([childName, c]) => node(childName, c));
-    else if (child instanceof Part) n.mesh = mesh(child);
+    if (child instanceof Model) {
+      const inside: number[] = [];
+      // Skeletons first: what follows them has to find them.
+      const boned = (bones: Rig, called: string) => {
+        if (skeletons.has(bones)) return skeletons.get(bones)!;
+        const first = json.nodes.length + 1;
+        json.nodes.push({ name: called, children: bones.bones.flatMap((b, i) => (b.parent < 0 ? [first + i] : [])) });
+        inside.push(first - 1);
+        bones.bones.forEach((b, i) => {
+          const from = b.parent >= 0 ? bones.bones[b.parent]!.at : [0, 0, 0], on = bones.bones.flatMap((c, k) => (c.parent === i ? [first + k] : []));
+          json.nodes.push({ name: b.name, translation: b.at.map((v, k) => v - from[k]!), ...(on.length ? { children: on } : {}) });
+        });
+        const made = { bones: bones.bones.map((_, i) => first + i) };
+        skeletons.set(bones, made);
+        return made as { bones: number[]; skin?: number };
+      };
+      for (const [childName, c] of child.children) if (c instanceof Rig) boned(c, childName);
+      for (const [childName, c] of child.children) {
+        if (c instanceof Rig) continue;
+        if (c instanceof Part && c.skin) boned(c.skin.rig, 'rig');
+        if (c instanceof Held) {
+          const { rig: bones, bone } = c, i = bones.index(bone), [x, y, z] = bones.bones[i]!.at, on = json.nodes[boned(bones, 'rig').bones[i]!];
+          (on.children ??= []).push(node(childName, c.child as Child, new THREE.Matrix4().makeTranslation(-x, -y, -z)));
+        } else inside.push(node(childName, c));
+      }
+      n.children = inside;
+    } else if (child instanceof Rig || child instanceof Held) { /* written with the model they are in */ }
+    else if (child instanceof Part) { n.mesh = mesh(child); if (child.skin && skeletons.has(child.skin.rig)) n.skin = skinOf(child.skin.rig); }
     // Copies share one mesh; each has a node of its own, which every program can read.
     else n.children = child.places.map((m, i) => node(`${name}.${i + 1}`, child.child, m));
     return index;

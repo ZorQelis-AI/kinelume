@@ -63,6 +63,7 @@ for (const [file, codec, audio, options] of [
     assert.equal(video.pix_fmt, 'yuv420p');
     assert.deepEqual([video.color_range, video.color_space, video.color_primaries], ['tv', 'bt709', 'bt709']);
     assert.equal(info.streams.find((s) => s.codec_type === 'audio')?.codec_name, audio);
+    near(pixel(out, 0, 60, 140).slice(0, 3), BACKGROUND, 8, 'the very first frame is itself, not a later one: the box has not faded in');
     near(pixel(out, 9, 60, 140).slice(0, 3), ORANGE, 8, 'the box after its fade-in');
     near(pixel(out, 9, 300, 10).slice(0, 3), BACKGROUND, 8, 'the background');
   });

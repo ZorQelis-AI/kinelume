@@ -1,10 +1,12 @@
-# Continuous integration: types, build and unit tests everywhere; the whole rendering suite on Linux and macOS.
+# Continuous integration on Linux, macOS and Windows: types, build and unit tests on every supported Node, and the whole
+# suite with real Chrome and FFmpeg. A draft pull request runs nothing; "Ready for review" starts everything.
 name: ci
 
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 concurrency:
@@ -15,8 +17,9 @@ permissions:
   contents: read
 
 jobs:
-  # Everything that needs no browser: types, build, unit tests.
+  # Everything that needs neither a browser nor FFmpeg.
   unit:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -34,14 +37,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run build
-      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts tests/sound.test.ts
+      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts tests/kiln-more.test.ts tests/sound.test.ts
 
-  # The whole suite, rendering with real Chrome and FFmpeg. Runners have no usable GPU, so WebGL runs on SwiftShader.
+  # The whole suite in three parts. Runners have no usable graphics card, so WebGL runs on the processor (SwiftShader).
   render:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -63,12 +68,30 @@ jobs:
       - name: FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
-      - run: ffmpeg -hide_banner -encoders | grep -E "libx264|libx265|libvpx-vp9|libsvtav1|libaom-av1|prores_ks" || true
+      - name: FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg --no-progress -y
+      - name: What this FFmpeg can encode
+        shell: bash
+        run: ffmpeg -hide_banner -encoders | grep -E "libx264|libx265|libvpx-vp9|libsvtav1|libaom-av1|prores_ks" || true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
       # The runner's own Google Chrome: plain Chromium cannot play H.264 footage.
       - name: Chrome
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version; else google-chrome --version; fi
-      - run: pnpm test
+          case "$RUNNER_OS" in
+            macOS) "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version ;;
+            Windows) powershell -NoProfile -Command "(Get-Item 'C:/Program Files/Google/Chrome/Application/chrome.exe').VersionInfo.ProductVersion" ;;
+            *) google-chrome --version ;;
+          esac
+      # Two files at a time: every one of them starts browsers of its own.
+      - run: node --import tsx --test --test-concurrency=2 --test-shard=${{ matrix.part }}/3 "tests/*.test.ts"
+
+  # One name to require before a merge or a release.
+  green:
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [unit, render]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.unit.result }}" = success && test "${{ needs.render.result }}" = success

@@ -101,6 +101,19 @@ export async function contained(root: string, path: string): Promise<string | nu
   }
 }
 
+/**
+ * A file of an installed package. pnpm links every package to its place in a store (.pnpm/three@0.187/node_modules/three),
+ * so the package's own link is followed, as Node does; from there on nothing may lead out of the package. A link to a
+ * folder that is not in any node_modules is not a package, and stays closed.
+ */
+export async function packaged(modules: string, path: string): Promise<string | null> {
+  const parts = path.split('/'), name = parts.splice(0, path.startsWith('@') ? 2 : 1).join('/');
+  const link = inside(modules, name);
+  if (!link || !parts.length) return null;
+  const home = await realpath(link).catch(() => null);
+  return home && /[\\/]node_modules[\\/]/.test(home) ? contained(home, parts.join('/')) : null;
+}
+
 /** Dotfiles and folders (.env, .git, .kinelume) are never served. */
 const hidden = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith('.') && part !== '.' && part !== '..');
 
@@ -228,7 +241,7 @@ export async function serve(roots: ServerRoots, log: (message: string) => void =
         const type = TYPES[extname(relative).toLowerCase()];
         if (strict && !type) return send(response, 404);
         for (const folder of folders) {
-          const file = ready ?? await contained(folder, relative);
+          const file = ready ?? await (prefix === '/npm/' ? packaged : contained)(folder, relative);
           const info = file ? await stat(file).catch(() => null) : null;
           if (!file || !info?.isFile()) continue;
           // Footage is read from the middle, and most MP4 files keep their index at the end: both need byte ranges.

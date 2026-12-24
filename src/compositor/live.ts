@@ -62,14 +62,20 @@ export function createLive(doc: VideoDoc, planes: Planes, width: number, height:
     (host as any).requestPaint();
   });
 
-  /** Isolates an element and draws it into the corner of the host canvas. */
-  async function drawElement(id: string, f: Framing, knockOut: boolean) {
-    const { host, frame, win, pad } = page!;
+  /** Has elements painted, apart from everything else; they must not touch each other. */
+  async function paint(ids: string[], frames: Framing[], knockOut: boolean) {
+    const { host, win } = page!;
     // Resizing the canvas drops what its children last painted, so it comes before the paint that is drawn.
-    if (host.width < f.width) host.width = f.width;
-    if (host.height < f.height) host.height = f.height;
-    win.__kl.isolate(id, knockOut);
+    const wide = Math.max(...frames.map((f) => f.width)), high = Math.max(...frames.map((f) => f.height));
+    if (host.width < wide) host.width = wide;
+    if (host.height < high) host.height = high;
+    win.__kl.isolate(ids, knockOut);
     await painted(host);
+  }
+
+  /** Draws what was painted into the corner of the host canvas, as one element is framed. */
+  function drawElement(f: Framing) {
+    const { host, frame, pad } = page!;
     const ctx = host.getContext('2d')!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, f.width, f.height);
@@ -117,6 +123,7 @@ export function createLive(doc: VideoDoc, planes: Planes, width: number, height:
     if (!page) throw new Error('Live elements are not drawn in this page.');
     if (fresh) drawn.clear();
     let count = 0;
+    page.win.__kl.only(shots.map((s) => s.scene).sort((a, b) => a - b));
     for (const shot of shots) {
       const changed = new Set((await page.win.__kl.prepare(shot.scene, shot.t, shot.planes)) as string[]);
       const places = new Map<unknown, Map<string, Placed>>();
@@ -132,7 +139,8 @@ export function createLive(doc: VideoDoc, planes: Planes, width: number, height:
         const blurred = !!at && at.blur + at.state.glow > 0;
         const how = `${Object.values(f).map((v) => v.toFixed(4)).join()},${blurred}`;
         if (drawn.get(id) === how && !changed.has(id)) continue;
-        const image = copy(await drawElement(id, f, false), f.width, f.height, images.get(id));
+        await paint([id], [f], false);
+        const image = copy(drawElement(f), f.width, f.height, images.get(id));
         images.set(id, image);
         planes.show(id, image, [f.left, f.top, f.width / f.x, f.height / f.y], blurred || !exact);
         drawn.set(id, how);
@@ -142,17 +150,31 @@ export function createLive(doc: VideoDoc, planes: Planes, width: number, height:
     return count;
   }
 
-  /** Draws one element at its photograph scale; the page stays at the moment `t` of its scene. */
-  async function photograph(id: string, sceneIndex: number, t: number, knockOut: boolean): Promise<ImageBitmap> {
+  /** How an element is framed for its photograph: all of it, at its photograph scale. */
+  function whole(id: string): Framing {
+    const { plane } = all.get(id)!, [left, top, w, h] = plane.rect, scale = plane.capture.scale * draft;
+    return { left, top, x: scale, y: scale, width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+  }
+
+  /**
+   * Draws elements at their photograph scale and hands them over one by one; the page stays at the moment `t` of its
+   * scene. Elements that do not touch each other are painted together: captions of a minute need a dozen paints, not
+   * hundreds.
+   */
+  async function photograph(ids: string[], sceneIndex: number, t: number, knockOut: boolean, take: (id: string, image: ImageBitmap) => Promise<void> | void) {
     if (!page) throw new Error('Elements are not drawn in this page.');
-    const { plane } = all.get(id)!;
-    const [left, top, w, h] = plane.rect;
-    const scale = plane.capture.scale * draft;
+    page.win.__kl.only([sceneIndex]);
     await page.win.__kl.prepare(sceneIndex, t, []);
-    const f = { left, top, x: scale, y: scale, width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
-    const image = await createImageBitmap(await drawElement(id, f, knockOut), 0, 0, f.width, f.height, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' });
-    drawn.delete(id);
-    return image;
+    for (const group of apart(ids.map((id) => ({ id, rect: all.get(id)!.plane.rect })))) {
+      const frames = group.map(whole);
+      await paint(group, frames, knockOut);
+      for (const [i, id] of group.entries()) {
+        const f = frames[i]!;
+        const image = await createImageBitmap(drawElement(f), 0, 0, f.width, f.height, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' });
+        drawn.delete(id);
+        await take(id, image);
+      }
+    }
   }
 
   /** Frees the canvases of elements that are no longer needed. */
@@ -164,6 +186,18 @@ export function createLive(doc: VideoDoc, planes: Planes, width: number, height:
 }
 
 export type Live = ReturnType<typeof createLive>;
+
+/** Space kept between elements that are painted together: a shadow may be a little wider than it was measured. */
+const GAP = 12;
+/** Sorts elements into groups within which none comes near another. */
+export function apart(items: { id: string; rect: Rect }[]): string[][] {
+  const groups: { ids: string[]; rects: Rect[] }[] = [];
+  for (const { id, rect } of items) {
+    const [x, y, w, h] = rect, free = groups.find((g) => g.rects.every(([a, b, c, d]) => x + w + GAP <= a || a + c + GAP <= x || y + h + GAP <= b || b + d + GAP <= y));
+    if (free) { free.ids.push(id); free.rects.push(rect); } else groups.push({ ids: [id], rects: [rect] });
+  }
+  return groups.map((g) => g.ids);
+}
 
 const CLERK = `onmessage = async ({ data: { n, image } }) => {
   try {

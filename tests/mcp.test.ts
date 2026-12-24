@@ -1,6 +1,6 @@
 // The MCP server, driven the way an agent's client drives it: JSON-RPC lines over stdio. Needs Chrome and FFmpeg.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -60,7 +60,7 @@ after(() => {
 test('tools are listed with input schemas', async () => {
   const { result } = await request('tools/list');
   const names = result.tools.map((t: { name: string }) => t.name);
-  assert.deepEqual(names, ['kinelume_info', 'kinelume_check', 'kinelume_still', 'kinelume_sheet', 'kinelume_model', 'kinelume_render', 'kinelume_validate_props']);
+  assert.deepEqual(names, ['kinelume_info', 'kinelume_check', 'kinelume_still', 'kinelume_sheet', 'kinelume_model', 'kinelume_edit', 'kinelume_render', 'kinelume_validate_props']);
   for (const tool of result.tools) assert.equal(tool.inputSchema.type, 'object');
 });
 
@@ -106,6 +106,16 @@ test('render writes the format asked for; bad requests and bad props are readabl
   assert.equal(invalid.structuredContent.findings[0].code, 'invalid-props');
   const verdicts = await callTool('kinelume_validate_props', { video: project, sets: [{ title: 'ok' }, { title: '' }] });
   assert.deepEqual(verdicts.structuredContent.sets.map((s: { valid: boolean }) => s.valid), [true, false]);
+});
+
+test('an edit is started, cut and undone; mistakes say what would be right', { timeout: 60_000 }, async () => {
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x90:rate=25:duration=4', '-f', 'lavfi', '-i', 'sine=duration=4', '-pix_fmt', 'yuv420p', join(folder, 'take.mp4')], { windowsHide: true });
+  const cut = join(folder, 'cut.json'), run = (...command: (string | number)[]) => callTool('kinelume_edit', { edit: cut, command });
+  const made = await run('new', join(folder, 'take.mp4')); assert.ok(!made.isError, JSON.stringify(made)); assert.match(made.content[0].text, /Sequence edit=/);
+  const split = await run('split', 1.5); assert.deepEqual(split.structuredContent.edit.tracks[0].clips.map((c: { duration: number }) => c.duration), [1.52, 2.48]);
+  assert.equal((await run('undo')).structuredContent.edit.tracks[0].clips.length, 1); assert.equal((await run('redo')).structuredContent.edit.tracks[0].clips.length, 2);
+  const wrong = await run('trim', 'nobody', '--end', 2); assert.equal(wrong.isError, true); assert.match(wrong.content[0].text, /no clip "nobody"\. Clips: take/);
+  assert.match((await run('help')).content[0].text, /slip <clip>/);
 });
 
 test('unknown methods and malformed lines get JSON-RPC errors; nothing else reaches stdout', async () => {

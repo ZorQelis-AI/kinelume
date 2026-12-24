@@ -23,6 +23,9 @@ Optional, used by the examples and tests only:
 
 Generated sound: the music and sound effects are synthesised by code in src/audio; there are no samples.
 
+In the films: fonts under OFL-1.1 (the licence is beside each), and in films/twice-fired a voice made with
+Kokoro-82M (Apache-2.0).
+
 External programs, not distributed with KineLume: Chrome or Edge, and FFmpeg
 (whose licence depends on how your copy was built). Video codecs such as H.264
 may be covered by patents.

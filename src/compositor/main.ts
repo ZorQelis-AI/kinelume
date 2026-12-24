@@ -3,21 +3,27 @@
 // depends on its largest scene, not on its length.
 import * as THREE from 'three';
 import { ease } from '../shared/anim';
-import { sceneOf, seedOf, TRANSITIONS } from '../shared/timeline';
-import type { Direction, Effects, LayerDoc, LiveFrame, Measurement, Rect, VideoDoc } from '../shared/types';
+import { GRADE_VECTORS, gradeNumbers, mixGrades } from '../shared/grade';
+import { overlaps, sceneOf, seedOf, SHUTTER, TRANSITIONS } from '../shared/timeline';
+import type { Direction, Effects, LayerDoc, LiveFrame, Measurement, Rect, SceneDoc, VideoDoc } from '../shared/types';
 import { createEncoding, encoderConfig, probeEncoder } from './encode';
 import { createClerks, createLive } from './live';
 import { mediaUrl } from '../shared/media';
+import { createLedger } from './memory';
 import { colourLook } from './models';
 import { createOptics } from './optics';
 import { createPlanes, premultiplied } from './planes';
 import { createScene3D, inspectModel, type Scene3D } from './scene3d';
 import * as glsl from './shaders';
+import type { FileKind } from '../kiln/files';
+import { createGather, look } from './gather';
 import { base64, createSheet } from './sheet';
 
 // Worlds (project files written in three.js) must use this copy of three.js: objects of another copy would not draw.
 (window as any).__klThree = THREE;
 
+/** Photographs being saved may hold this many bytes at once. */
+const IN_FLIGHT = 120e6;
 const WAYS: Record<Direction, [number, number]> = { left: [-1, 0], right: [1, 0], up: [0, 1], down: [0, -1] };
 const BACKDROPS = ['gradient', 'aurora', 'grid', 'spotlight'];
 const PARTICLES = ['dust', 'bokeh', 'confetti', 'sparks'];
@@ -31,6 +37,8 @@ export interface CompositorOptions {
   transparent?: boolean;
   /** Bits per second for the browser's H.264 encoder; null uses 0.22 bits per pixel per frame. */
   bitrate?: number | null;
+  /** Give every pixel of a 3D scene every sample, also where fewer are enough (see gather.ts): slower, to compare. */
+  thorough?: boolean;
 }
 
 const colours = new Map<string, THREE.Vector3>();
@@ -65,6 +73,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   const renderer = new THREE.WebGLRenderer({
     canvas, antialias: false, alpha: transparent, premultipliedAlpha: !transparent, preserveDrawingBuffer: true, powerPreference: 'high-performance',
   });
+  const ledger = createLedger(renderer.getContext() as WebGL2RenderingContext);
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.autoClear = false;
   renderer.shadowMap.enabled = true;
@@ -85,13 +94,15 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
   const target = (w: number, h: number) => new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), { type: floatType, depthBuffer: false });
-  const current = target(width, height);
-  const previous = target(width, height);
-  const composed = target(width, height);
-  const accumulated = target(width, height);
-  const sum3d = target(width, height);
+  /**
+   * Full-size buffers, lent for as long as they are needed. At 4K one takes 66 MB, so what a frame does not use must not
+   * take any: a video without transitions never makes the buffers for them.
+   */
+  const idle: THREE.WebGLRenderTarget[] = [];
+  const borrow = () => idle.pop() ?? target(width, height);
+  const giveBack = (...lent: THREE.WebGLRenderTarget[]) => { idle.push(...lent); };
   const optics = createOptics(renderer, width, height, floatType);
-  const bloom = [2, 4, 8].map((d) => [target(width / d, height / d), target(width / d, height / d)] as const);
+  let bloom: (readonly [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget])[] | null = null;
 
   const view = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
@@ -111,6 +122,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     renderer.render(quadScene, view);
   };
 
+  const gather = createGather({ renderer, width, height, draw, borrow, giveBack, thorough: options.thorough });
   const backdrop = material(glsl.backdropFragment, { uTime: 0, uType: 0, uIntensity: 1, uAspect: width / height, uColors: [] }, { depthTest: false, depthWrite: false });
   const transition = material(glsl.transitionFragment, { uFrom: null, uTo: null, uProgress: 0, uType: 0, uAspect: width / height, uDirection: new THREE.Vector2(), uSeed: 0, uColor: rgb(doc.theme.colors.bg) });
   /** Shaders that projects bring for their transitions, by source. */
@@ -120,7 +132,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   const post = material(glsl.postFragment, {
     uMap: null, uBloom1: null, uBloom2: null, uBloom3: null, uSeed: 0, uAspect: width / height,
     uBloom: 0, uGrain: 0, uVignette: 0, uAberration: 0, uExposure: 0, uContrast: 0, uSaturation: 0, uTemperature: 0, uTransparent: transparent ? 1 : 0,
-    uLut: null, uLutAmount: 0, uLutSize: 2,
+    uLut: null, uLutAmount: 0, uLutSize: 2, uHalation: 0, uLetterbox: 0, uGrade: Array.from({ length: GRADE_VECTORS }, () => new THREE.Vector4()),
   });
   const copy = material(glsl.copyFragment, { uMap: null, uOpacity: 1 });
   /** Colour looks (.cube files), by path. */
@@ -129,9 +141,6 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
   });
 
-  const gather = material(glsl.gatherFragment, { uMap: null, uOpacity: 1 }, {
-    transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-  });
   const over = material(glsl.copyFragment, { uMap: null, uOpacity: 1 }, premultiplied);
 
   // Shaders are compiled by the graphics driver, on its own time. Asked for now, they are ready when the first frame is.
@@ -210,51 +219,43 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     loaded.delete(index);
   }
 
-  /** The frame being drawn. Its 3D images are kept, so that motion blur of the 2D layers does not draw them again. */
-  const shot = { images: new Map<LayerDoc, THREE.WebGLRenderTarget>(), spare: [] as THREE.WebGLRenderTarget[] };
-  const SHUTTER = 0.5;
+  /** The 3D images of the frame being drawn: motion blur of the 2D layers must not draw them again. */
+  const images = new Map<LayerDoc, THREE.WebGLRenderTarget>();
 
-  /** 0 to count - 1 in a fixed random order: moments must not follow the order of the points on the lens. */
-  const orders = new Map<number, number[]>();
-  function shuffled(count: number) {
-    let order = orders.get(count);
-    if (!order) {
-      order = Array.from({ length: count }, (_, i) => i);
-      const rng = random(count);
-      for (let i = count - 1; i > 0; i--) {
-        const j = Math.floor(rng() * (i + 1));
-        [order[i], order[j]] = [order[j]!, order[i]!];
-      }
-      orders.set(count, order);
-    }
-    return order;
-  }
+  /** A frame that is only measured (is this text readable?) needs no more samples than smooth edges take. */
+  let hasty = false;
+  /**
+   * How many samples a tile may get when `asked` are asked for. What a scene asks for is enough for most of a picture; what
+   * races past or lies far out of focus shows as separate copies then, so it may have twice as many. Drafts do without, and
+   * so does a painted picture: its brush strokes smooth away what the others would, at nearly half the time.
+   */
+  const limit = (asked: number, painted: boolean) => (hasty ? Math.min(8, asked) : asked < 16 || options.scale < 1 || options.thorough ? asked : Math.min(128, Math.max(32, painted ? asked : asked * 2)));
+
+  /** The part of the height that a letterbox leaves open (from 0 to 1), and a little more. */
+  const seen = (shape = 0): [number, number] => {
+    const share = shape > width / height ? width / height / shape : 1;
+    return [Math.max(0, 0.48 - share / 2), Math.min(1, 0.52 + share / 2)];
+  };
 
   /**
    * The light a 3D scene sends to the film during one frame: an average of samples spread over the shutter's opening and
    * the lens. Averaging light, before tone mapping, is what makes a moving spark a bright streak instead of a grey one.
    */
-  function exposeWorld(layer: LayerDoc, world: Scene3D, centre: number): THREE.WebGLRenderTarget {
-    const known = shot.images.get(layer);
+  function exposeWorld(layer: LayerDoc, world: Scene3D, centre: number, bars?: [number, number]): THREE.WebGLRenderTarget {
+    const known = images.get(layer);
     if (known) return known;
-    const count = world.count(options.motionBlur);
-    renderer.setRenderTarget(sum3d);
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear();
-    const moments = shuffled(count);
-    for (let i = 0; i < count; i++) {
-      const moment = moments[i]!;
-      const offset = options.motionBlur > 1 ? ((moment + 0.5) / count - 0.5) * SHUTTER / doc.fps : 0;
-      gather.uniforms.uMap!.value = world.sampleAt(centre + offset, i, count);
-      gather.uniforms.uOpacity!.value = 1 / count;
-      draw(gather, sum3d);
-    }
-    const image = shot.spare.pop() ?? target(width, height);
+    const settings = world.settings(centre), asked = world.count(options.motionBlur), count = limit(asked, settings.paint > 0);
+    const light = gather.expose(count, (i, hold) => {
+      const offset = options.motionBlur > 1 ? ((look(i).moment - 0.5) * SHUTTER) / doc.fps : 0;
+      return world.sampleAt(centre + offset, i, count, hold);
+    }, { asked, exposure: settings.exposure, bars });
+    const image = borrow();
     renderer.setRenderTarget(image);
     renderer.setClearColor(0x000000, 0);
     renderer.clear();
-    optics.develop(sum3d.texture, image, world.settings(centre), 1);
-    shot.images.set(layer, image);
+    optics.develop(light.texture, image, settings, 1);
+    giveBack(light);
+    images.set(layer, image);
     return image;
   }
 
@@ -293,17 +294,17 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
    * Composite of a scene at local time `local`, `offset` seconds from its frame's own time, before effects; returns the
    * effects to apply. Time before a scene's start belongs to the scene before it.
    */
-  function composite(index: number, local: number, to: THREE.WebGLRenderTarget, hidden: Set<string>, offset: number): Effects {
+  function composite(index: number, local: number, to: THREE.WebGLRenderTarget, hidden: Set<string>, offset: number): Effects & { grading?: number[] } {
     if (local < 0 && index > 0) return composite(index - 1, doc.scenes[index - 1]!.duration + local, to, hidden, offset);
     const scene = doc.scenes[index]!;
-    renderScene(index, local, current, hidden, offset);
     const move = scene.transition;
     if (!move || index === 0 || local >= move.duration) {
-      copy.uniforms.uMap!.value = current.texture;
-      draw(copy, to);
+      renderScene(index, local, to, hidden, offset);
       return scene.effects;
     }
     const before = doc.scenes[index - 1]!;
+    const current = borrow(), previous = borrow();
+    renderScene(index, local, current, hidden, offset);
     renderScene(index - 1, before.duration + local, previous, hidden, offset);
     const progress = ease(move.ease ?? 'inOutCubic', local / move.duration);
     if (move.type === 'glsl') {
@@ -323,13 +324,37 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
       u.uDirection!.value.set(...WAYS[move.direction ?? (move.type === 'wipe' ? 'right' : 'left')]);
       draw(transition, to);
     }
+    giveBack(current, previous);
     // One look at a time: it fades out with its scene, and the other one in.
     const look = (progress < 0.5 ? before : scene).effects.lut ?? before.effects.lut ?? scene.effects.lut, share = (e: Effects) => (look && e.lut === look ? e.lutAmount ?? 1 : 0);
-    return { ...Object.fromEntries(EFFECTS.map((k) => [k, (before.effects[k] ?? 0) * (1 - progress) + (scene.effects[k] ?? 0) * progress])), lut: look, lutAmount: share(before.effects) * (1 - progress) + share(scene.effects) * progress };
+    const [one, two] = [before.effects, scene.effects];
+    return { ...Object.fromEntries(EFFECTS.map((k) => [k, (before.effects[k] ?? 0) * (1 - progress) + (scene.effects[k] ?? 0) * progress])),
+      halation: (one.halation ?? 0) * (1 - progress) + (two.halation ?? 0) * progress, letterbox: progress < 0.5 ? one.letterbox : two.letterbox,
+      grading: mixGrades(gradeNumbers(one.grade), gradeNumbers(two.grade), progress), lut: look, lutAmount: share(before.effects) * (1 - progress) + share(scene.effects) * progress };
   }
 
   // The finished frame, 8-bit like the canvas: the encoder, the read-back paths and the canvas all start from it.
   const final = new THREE.WebGLRenderTarget(width, height, { type: THREE.UnsignedByteType, depthBuffer: false });
+
+  /** Whether the flat layers of a scene look the same at all these moments: then one of them is enough. */
+  function resting(scene: SceneDoc, moments: number[]) {
+    for (const layer of scene.layers) {
+      if (layer.kind === 'backdrop') { if (layer.speed) return false; }
+      else if (layer.kind === 'particles') { if (moments.some((t) => t >= layer.at)) return false; }
+      else if (layer.kind === '3d') { if (layer.spec.at > 0 && moments.some((t) => t >= layer.spec.at && t < layer.spec.at + 0.6 || (t < layer.spec.at) !== (moments[0]! < layer.spec.at))) return false; }
+      else if (!layer.texture) {
+        const [first, ...rest] = moments.map((t) => planes.place(scene, layer.planes, t));
+        for (const other of rest) {
+          if (other.size !== first!.size) return false;
+          for (const [id, a] of first!) {
+            const b = other.get(id);
+            if (!b || a.opacity !== b.opacity || a.blur !== b.blur || a.state.glow !== b.state.glow || a.state.reveal !== b.state.reveal || !a.matrix.equals(b.matrix)) return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
 
   /** Draws frame `frame` into `final` (effects applied); nothing is shown on the canvas. */
   function renderFinal(frame: number, hide: string[] = []) {
@@ -339,30 +364,36 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     const scene = doc.scenes[index]!;
     const local = frame - scene.first;
     const t = local / doc.fps;
-    let effects: Effects;
-    let source = composed;
-    shot.spare.push(...shot.images.values());
-    shot.images.clear();
-    if (options.motionBlur > 1) {
+    let effects: Effects & { grading?: number[] };
+    giveBack(...images.values());
+    images.clear();
+    // The 3D first: the buffers it is gathered in are free again when the flat layers need theirs.
+    const moving = index > 0 && overlaps(scene, t, doc.fps, options.motionBlur);
+    for (const layer of scene.layers) if (layer.kind === '3d' && t >= layer.spec.at) exposeWorld(layer, worlds.get(layer)!, t, moving ? undefined : seen(scene.effects.letterbox));
+    if (moving) for (const layer of doc.scenes[index - 1]!.layers) if (layer.kind === '3d') exposeWorld(layer, worlds.get(layer)!, doc.scenes[index - 1]!.duration + t);
+    let source = borrow();
+    // A shutter never stays open across a cut: the first frame of a scene shows nothing of the scene before it.
+    const earliest = scene.transition ? -Infinity : -t;
+    const moments = Array.from({ length: Math.max(1, options.motionBlur) }, (_, i) => (options.motionBlur > 1 ? Math.max(earliest, ((i + 0.5) / options.motionBlur - 0.5) * SHUTTER / doc.fps) : 0));
+    if (moments.length > 1 && (moving || !resting(scene, moments.map((offset) => t + offset)))) {
       // Every frame is a pure function of time, so motion blur is an average of nearby times.
-      renderer.setRenderTarget(accumulated);
+      const sum = borrow();
+      renderer.setRenderTarget(sum);
       renderer.setClearColor(0x000000, 0);
       renderer.clear();
-      // A shutter never stays open across a cut: the first frame of a scene shows nothing of the scene before it.
-      const earliest = scene.transition ? -Infinity : -t;
-      for (let i = 0; i < options.motionBlur; i++) {
-        const offset = Math.max(earliest, ((i + 0.5) / options.motionBlur - 0.5) * SHUTTER / doc.fps);
-        const sample = composite(index, t + offset, composed, hidden, offset);
-        if (i === Math.floor(options.motionBlur / 2)) effects = sample; // grade and bloom follow the frame's own time
-        add.uniforms.uMap!.value = composed.texture;
-        add.uniforms.uOpacity!.value = 1 / options.motionBlur;
-        draw(add, accumulated);
+      for (const [i, offset] of moments.entries()) {
+        const sample = composite(index, t + offset, source, hidden, offset);
+        if (i === Math.floor(moments.length / 2)) effects = sample; // grade and bloom follow the frame's own time
+        add.uniforms.uMap!.value = source.texture;
+        add.uniforms.uOpacity!.value = 1 / moments.length;
+        draw(add, sum);
       }
-      source = accumulated;
-    } else effects = composite(index, t, composed, hidden, 0);
+      giveBack(source);
+      source = sum;
+    } else effects = composite(index, t, source, hidden, 0);
 
-    const amount = effects!.bloom ?? 0;
-    if (amount > 0) {
+    if ((effects!.bloom ?? 0) > 0 || (effects!.halation ?? 0) > 0) {
+      bloom ??= [2, 4, 8].map((d) => [target(width / d, height / d), target(width / d, height / d)] as const);
       let input = source;
       bloom.forEach(([a, b], level) => {
         if (level === 0) { bright.uniforms.uMap!.value = input.texture; draw(bright, a); }
@@ -378,21 +409,27 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     }
     const u = post.uniforms;
     u.uMap!.value = source.texture;
-    u.uBloom1!.value = bloom[0]![0].texture;
-    u.uBloom2!.value = bloom[1]![0].texture;
-    u.uBloom3!.value = bloom[2]![0].texture;
+    for (const i of [0, 1, 2]) u[`uBloom${i + 1}`]!.value = bloom?.[i]![0].texture ?? null;
     u.uSeed!.value = ((local * 0.6180339887 + (seedOf(scene.id) % 9973) / 9973) % 1) * 100; // never repeats within a scene
     for (const k of EFFECTS) u[`u${k[0]!.toUpperCase()}${k.slice(1)}`]!.value = effects![k] ?? 0;
+    // Grain is one pixel wide. A larger picture has more of it, each less seen, and to an encoder it is all detail to keep.
+    u.uGrain!.value *= Math.min(1, 1080 / Math.min(width, height));
+    u.uHalation!.value = effects!.halation ?? 0;
+    u.uLetterbox!.value = effects!.letterbox ?? 0;
+    const grading = effects!.grading ?? gradeNumbers(effects!.grade);
+    (u.uGrade!.value as THREE.Vector4[]).forEach((v, i) => v.fromArray(grading, i * 4));
     const look = effects!.lut ? looks.get(effects!.lut) : undefined;
     u.uLut!.value = look ?? null;
     u.uLutAmount!.value = look ? effects!.lutAmount ?? 1 : 0;
     u.uLutSize!.value = look?.image.width ?? 2;
     draw(post, final);
+    giveBack(source);
   }
 
   /** Draws a frame and shows it on the canvas (for stills, checks and previews). */
-  function renderFrame(frame: number, hide: string[] = []) {
-    renderFinal(frame, hide);
+  function renderFrame(frame: number, hide: string[] = [], quick = false) {
+    hasty = quick;
+    try { renderFinal(frame, hide); } finally { hasty = false; }
     copy.uniforms.uMap!.value = final.texture;
     copy.uniforms.uOpacity!.value = 1;
     draw(copy, null);
@@ -440,20 +477,22 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
    */
   async function photograph(sceneIndex: number, items: { plane: string; key: string }[]) {
     const ready: Promise<void>[] = [];
-    const files: Promise<void>[] = [];
-    for (const { plane, key } of items) {
-      const { shown, saved } = take(await live.photograph(plane, sceneIndex, 0, false));
+    const files: { done: Promise<void>; bytes: number }[] = [];
+    const keys = new Map(items.map(({ plane, key }) => [plane, key]));
+    await live.photograph(items.map(({ plane }) => plane), sceneIndex, 0, false, async (plane, picture) => {
+      const { shown, saved } = take(picture), key = keys.get(plane)!;
       const file = saved.then((png) => encoding.post('photo', key, png));
       file.catch(() => { /* reported by `saved` */ });
-      files.push(file);
+      const [, , w, h] = planes.rects.get(plane)!;
+      files.push({ done: file, bytes: w * h * (planes.scales.get(plane)! * options.scale) ** 2 * 4 });
       saving.add(file);
       void file.then(() => saving.delete(file), () => {});
       const show = shown.then((image) => { planes.show(plane, image, planes.rects.get(plane)!, true); inHand.add(plane); });
       show.catch(() => { /* thrown below */ });
       ready.push(show);
-      // A few pictures ahead of the threads is enough; more would only fill memory.
-      if (files.length >= 12) await files[files.length - 12];
-    }
+      // A few pictures ahead of the threads is enough; more would only fill memory, and large ones fill it quickly.
+      while (files.length >= 12 || files.reduce((sum, f) => sum + f.bytes, 0) > IN_FLIGHT) await files.shift()!.done;
+    });
     await Promise.all(ready);
   }
   /** Resolves once every photograph taken so far is in the cache. */
@@ -462,7 +501,7 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
   /** Shows an element without its letters until `putBack` (see `Session.drawWithoutText`). */
   let putBack: (() => void) | null = null;
   async function knockOut(plane: string, sceneIndex: number, t: number) {
-    putBack = planes.lend(plane, await live.photograph(plane, sceneIndex, t, true));
+    await live.photograph([plane], sceneIndex, t, true, (id, picture) => { putBack = planes.lend(id, picture); });
   }
 
   /** Mean and spread of luminance in a rectangle of the composition, for checks. */
@@ -520,6 +559,10 @@ async function setup(doc: VideoDoc, options: CompositorOptions) {
     startSegment: encoding.startSegment, finishSegment: encoding.finishSegment, abortSegment: encoding.abortSegment, flushRaw: encoding.flushRaw,
     /** GPU problems since the last call. */
     errors: () => errors.splice(0),
+    /** What this page holds on the graphics card. */
+    memory: ledger.report, bytes: ledger.bytes,
+    /** What the last 3D picture took: samples drawn, and samples per pixel on average. */
+    spent: () => ({ ...gather.spent }),
     tile: sheet.tile, sheet: sheet.picture,
     models: (index: number) => doc.scenes[index]!.layers.flatMap((layer) => worlds.get(layer)?.models() ?? []),
     /** The canvas as an image file, in base64. */
@@ -536,10 +579,10 @@ export type Compositor = Awaited<ReturnType<typeof setup>>;
 (window as any).__setup = async (doc: VideoDoc, options: CompositorOptions) => {
   (window as any).__comp = await setup(doc, options);
 };
-/** Builds a model on its own: what it is made of, and its GLB file when asked for. */
-(window as any).__inspectModel = async (src: string, props: unknown, glb: boolean) => {
-  const { report, file } = await inspectModel(src, props);
-  return { report, glb: glb ? await base64(file()) : null };
+/** Builds a model on its own: what it is made of, and a file of it when asked for (an OBJ brings its materials). */
+(window as any).__inspectModel = async (src: string, props: unknown, kind: FileKind | null, materials?: string) => {
+  const { report, file } = await inspectModel(src, props), made = kind && file(kind, { materials });
+  return { report, file: made ? await base64(made.obj) : null, mtl: made?.mtl ? await base64(made.mtl) : null };
 };
 // The browser's first encoder query takes about a second (the media stack starts up); later ones are instant. Start it
 // as soon as this page loads, while the stage page is still laying the video out.

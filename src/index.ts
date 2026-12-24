@@ -7,6 +7,8 @@ import type { Theme } from './shared/types';
 export * from './authoring/components';
 export * from './authoring/three';
 export { Captions, type CaptionsProps } from './authoring/captions';
+export { Sequence } from './authoring/sequence';
+export type { AudioEffect, AudioFx, ChainName, Duck, Grade, Speed } from './shared/types';
 export { parseCaptions, splitCaptions, type Caption, type CaptionWord } from './shared/captions';
 export { defineTheme, themes } from './authoring/theme';
 export type { ThemeInput } from './authoring/theme';
