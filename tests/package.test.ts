@@ -76,7 +76,10 @@ test('installed with hoisted dependencies, the command makes a project that type
   assert.ok(!existsSync(join(project, 'node_modules', 'kinelume', 'node_modules')));
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { cwd: project, encoding: 'utf8', timeout: 240_000 });
   assert.equal(run('--version').stdout.trim(), manifest.version);
-  assert.equal(run('init', 'demo').status, 0);
+  const init = run('init', 'demo');
+  assert.equal(init.status, 0);
+  // What it tells a newcomer to type has to work in this folder.
+  assert.match(init.stdout, /npx kinelume preview demo\r?\n.*npx kinelume render demo\r?\n/);
   // Editor types resolve outside the repository, from the installed package.
   const tsc = join(root, 'node_modules', 'typescript', JSON.parse(readFileSync(join(root, 'node_modules', 'typescript', 'package.json'), 'utf8')).bin.tsc);
   const types = spawnSync(process.execPath, [tsc, '-p', join(project, 'demo')], { encoding: 'utf8' });
