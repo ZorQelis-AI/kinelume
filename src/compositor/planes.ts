@@ -15,6 +15,9 @@ interface Shown { texture: THREE.Texture; rect: Rect; size: string }
 /** A plane at a moment. `matrix` takes a point of the scene as laid out to where the camera sees it, in CSS pixels. */
 export interface Placed { matrix: THREE.Matrix4; world: THREE.Matrix4; opacity: number; state: PlaneState; blur: number }
 
+/** So many photographs are fetched and decoded side by side. */
+const AT_ONCE = 24;
+
 const RAD = Math.PI / 180;
 const move = (x: number, y: number, z = 0) => new THREE.Matrix4().makeTranslation(x, y, z);
 const scale = (x: number, y: number) => new THREE.Matrix4().makeScale(x, y, 1);
@@ -42,13 +45,28 @@ export function createPlanes(renderer: THREE.WebGLRenderer, doc: VideoDoc, width
   // Photographs fetched and decoded ahead of use, so decoding overlaps with encoding the previous frame.
   const decoded = new Map<string, Promise<ImageBitmap>>();
   const decode = (blob: Blob) => createImageBitmap(blob, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' });
+  // A few at a time: a scene with a thousand small elements (long captions) would ask for more at once than Chrome can take.
+  let loading = 0;
+  const queue: (() => void)[] = [];
   const load = async (url: string) => {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Could not load a photograph (${response.status}): ${url}`);
-    return decode(await response.blob());
+    if (loading >= AT_ONCE) await new Promise<void>((go) => { queue.push(go); });
+    loading++;
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Could not load a photograph (${response.status}): ${url}`);
+      return await decode(await response.blob());
+    } finally {
+      loading--;
+      queue.shift()?.();
+    }
   };
   function prefetch(urls: string[]) {
-    for (const url of urls) if (!decoded.has(url)) decoded.set(url, load(url));
+    for (const url of urls) {
+      if (decoded.has(url)) continue;
+      const picture = load(url);
+      picture.catch(() => { /* thrown where it is used */ });
+      decoded.set(url, picture);
+    }
   }
 
   /** `mips: false` for photographs that are replaced every frame: they are shown at about their own size. */

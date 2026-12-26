@@ -50,20 +50,22 @@ export function inspect(thing: Modelled): ModelReport {
     }
     const { form } = child;
     const own = new THREE.Box3().setFromBufferAttribute(form.geometry.getAttribute('position') as THREE.BufferAttribute);
-    for (const m of places) box.union(own.clone().applyMatrix4(m));
+    // One bad point must not take the measure of the whole model along.
+    const sound = !own.isEmpty() && [...own.min.toArray(), ...own.max.toArray()].every(Number.isFinite);
+    if (sound) for (const m of places) box.union(own.clone().applyMatrix4(m));
     const { open, tangled } = edgesOf(form.geometry);
     const closed = open === 0 && tangled === 0;
     const { volume } = form;
     const problem = (message: string, fix: string) => problems.push({ part: path, message, fix });
     if (!form.triangles) problem('It has no triangles.', 'Check the size of what is cut away from it.');
-    else if (own.isEmpty() || ![...own.min.toArray(), ...own.max.toArray()].every(Number.isFinite)) problem('Some of its points are not numbers.', 'Look for a division by zero or a square root of a negative number in the code that makes it.');
+    else if (!sound) problem('Some of its points are not numbers.', 'Look for a division by zero or a square root of a negative number in the code that makes it.');
     else if (closed && volume < 0) problem('It is inside out: its faces point inwards, so it looks hollow and dark.', 'Call .flip() on it, or turn the order of its points round.');
     else if (open && !child.finish.double && !child.finish.glass) problem(`It is an open surface (${open} edges with nothing behind them), which cannot be seen from behind.`, 'Give it a thickness with .thicken(t), close it, or set `double: true` on its finish.');
     if (tangled) problem(`${tangled} edges join more than two faces, or neighbours that face opposite ways: shading and booleans go wrong there.`, 'Join overlapping pieces with .add(...) instead of .merge(...), and check hand-made triangles.');
     if (child.finish.maps && !child.uv) problem('It has pictures on it but no texture coordinates.', "Add { uv: 'box' } (or 'plane', 'cylinder', 'sphere') to its part.");
     parts.push({
       name: path || 'part', triangles: form.triangles, copies: places.length, closed, openEdges: open, tangledEdges: tangled, volume: closed ? volume : null,
-      size: own.getSize(new THREE.Vector3()).toArray() as Vec3, finish: describe(child.finish),
+      size: (sound ? own.getSize(new THREE.Vector3()).toArray() : [0, 0, 0]) as Vec3, finish: describe(child.finish),
     });
   };
   const root = asModel(thing);

@@ -21,9 +21,17 @@ class RenderDate extends RealDate {
     return BASE + nowMs;
   }
 }
-(globalThis as { Date: DateConstructor }).Date = RenderDate as unknown as DateConstructor;
+// `Date()` without `new` gives the time as text.
+(globalThis as { Date: DateConstructor }).Date = new Proxy(RenderDate, { apply: () => new RenderDate().toString() }) as unknown as DateConstructor;
+Object.defineProperty(RenderDate.prototype, 'constructor', { value: Date });
+for (const name of ['format', 'formatToParts'] as const) {
+  const own = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, name)!, write = (of: Intl.DateTimeFormat) => (own.get ? own.get.call(of) : own.value.bind(of)) as (date?: Date | number) => unknown;
+  // Without a date it would write the computer's own time.
+  Object.defineProperty(Intl.DateTimeFormat.prototype, name, { configurable: true, get(this: Intl.DateTimeFormat) { const run = write(this); return (date?: Date | number) => run(date ?? BASE + nowMs); } });
+}
 Math.random = next;
 performance.now = () => nowMs;
+Object.defineProperty(performance, 'timeOrigin', { value: BASE });
 crypto.getRandomValues = (<T extends ArrayBufferView | null>(array: T): T => {
   if (array) {
     const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
@@ -31,6 +39,10 @@ crypto.getRandomValues = (<T extends ArrayBufferView | null>(array: T): T => {
   }
   return array;
 }) as typeof crypto.getRandomValues;
+crypto.randomUUID = () => {
+  const hex = [...crypto.getRandomValues(new Uint8Array(16))].map((b, i) => (i === 6 ? (b & 0x0f) | 0x40 : i === 8 ? (b & 0x3f) | 0x80 : b).toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 
 let frameId = 0;
 let callbacks: { id: number; run: (time: number) => void }[] = [];

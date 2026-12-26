@@ -78,3 +78,33 @@ test('still takes a scale, sheet a stretch of time, and model shows a Kiln file'
   assert.equal(readFileSync(join(dir, 'cube.glb')).toString('latin1', 0, 4), 'glTF');
   for (const wrong of [['still', dir, '--scale', '9'], ['still', dir, '--scale', '2', '--draft'], ['sheet', dir, '--from', '2'], ['model', join(dir, 'cube.ts'), '-o', 'x.fbx']]) assert.equal(cli(...wrong).status, 2, wrong.join(' '));
 });
+
+test('props come as name=value, as JSON, and from files however Windows writes them', { timeout: 180_000 }, () => {
+  const dir = join(folder, 'props');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'package.json'), '{}');
+  writeFileSync(join(dir, 'video.tsx'), "import { Layer, Scene, defineVideo } from 'kinelume';\nexport default defineVideo<{ name: string; count: number }>({ width: 320, height: 180, props: { name: 'Ada', count: 1 }, render: (p) => <Scene id={`${p.name}-${typeof p.count}-${p.count}`.replace(/[^\\w-]/g, '_')} duration={1}><Layer><h1>{p.name}</h1></Layer></Scene> });\n");
+  writeFileSync(join(dir, 'bom.json'), '\uFEFF{"name":"bom","count":2}');
+  writeFileSync(join(dir, 'wide.json'), Buffer.from('\uFEFF{"name":"wide","count":3}', 'utf16le'));
+  const scene = (...given: string[]) => { const out = cli('info', dir, '--json', ...given.flatMap((p) => ['--props', p])); assert.equal(out.status, 0, out.stdout + out.stderr); return (JSON.parse(out.stdout) as { scenes: { id: string }[] }).scenes[0]!.id; };
+  assert.equal(scene('name=Grace Hopper'), 'Grace_Hopper-number-1');
+  assert.equal(scene('{"name":"json"}', 'count=7'), 'json-number-7');
+  assert.equal(scene(join(dir, 'bom.json')), 'bom-number-2');
+  assert.equal(scene(join(dir, 'wide.json')), 'wide-number-3');
+  // What Windows PowerShell leaves of '{"name":"Grace"}'.
+  const bare = cli('info', dir, '--props', '{name:Grace}');
+  assert.equal(bare.status, 2);
+  assert.match(bare.stderr, /arrived without its quotes.*name=value/s);
+});
+
+test('a still is the kind of picture that its name says, and the command ends when it is written', { timeout: 180_000 }, () => {
+  const dir = join(folder, 'props');
+  for (const [name, magic] of [['a.jpg', 'ffd8ff'], ['a.png', '89504e47'], ['a.webp', '52494646']] as const) {
+    const out = cli('still', dir, '-o', join(folder, name));
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(readFileSync(join(folder, name)).toString('hex').startsWith(magic), name);
+  }
+  const bad = cli('still', dir, '-o', join(folder, 'a.bmp'));
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /\.png, \.jpg, \.jpeg, \.webp/);
+});

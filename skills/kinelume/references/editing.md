@@ -48,7 +48,7 @@ The first video track is cut into scenes, one per clip, named by the clip's id: 
 | `roll <clip> <by>`, `slip <clip> <by>`, `slide <clip> <by>` | the cut after it; which part of the file it shows; the clip between its neighbours |
 | `move <clip> --to <s> [--track V2] [--ripple]`, `remove <clip> [--ripple]`, `cut <from> <to>`, `close <track>` | moving, lifting, taking time out of every track, closing gaps |
 | `insert <file> --track V1 --to <s> [--start <s>] [--length <s>] [--ripple \| --overwrite]` | adds a file |
-| `speed <clip> <n>`, `crossfade <clip> <s> [type]`, `set <clip> '<json>'` | everything else |
+| `speed <clip> <n>`, `crossfade <clip> <s> [type]`, `set <clip> gain=0.5 fit=contain` (or JSON) | everything else |
 | `silence <clip> [--below <dB>] [--longer 0.5] [--pad 0.12]` | takes out pauses. The level is found from the recording itself unless `--below` gives one |
 | `words <clip> talk.json --drop "um,uh,you know"` | takes out words or whole sentences, by a transcript with times (.srt, .vtt, or a speech tool's JSON) |
 | `shots <clip> [--threshold 10]` | cuts finished footage where its own cuts are |

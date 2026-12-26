@@ -33,8 +33,10 @@ export function toOTIO(e: Edit, { name = 'KineLume edit', url = (src: string) =>
   }, null, 2);
 }
 
+/** An address as a path; a name that only looks like one ("100%.mp4") stays as it is. */
+const plain = (url: string) => { try { return decodeURIComponent(url); } catch { return url; } };
 /** An edit from OpenTimelineIO. `file` turns a media address into a path of the project. */
-export function fromOTIO(text: string, { file = (url: string) => decodeURIComponent(url.replace(/^file:\/\/(localhost)?\/?/, '')) }: { file?: (url: string) => string } = {}): Edit {
+export function fromOTIO(text: string, { file = (url: string) => plain(url.replace(/^file:\/\/(localhost)?\/?/, '')) }: { file?: (url: string) => string } = {}): Edit {
   let json: any;
   try { json = JSON.parse(text); } catch { throw new EditError('This is not an OpenTimelineIO file (JSON).'); }
   if (!String(json.OTIO_SCHEMA).startsWith('Timeline')) throw new EditError(`This file holds a ${json.OTIO_SCHEMA ?? 'thing of an unknown kind'}, not a timeline.`);

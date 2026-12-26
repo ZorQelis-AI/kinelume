@@ -2,7 +2,7 @@
 // the pieces it breaks into.
 import * as THREE from 'three';
 import { Form } from './form';
-import { fromSolid, kernel, KilnError, scoped, toSolid } from './kernel';
+import { fromSolid, kernel, KilnError, scoped, toSolid, whole as count } from './kernel';
 import { random } from './noise';
 import { Field } from './sdf';
 import type { Vec3 } from './outline';
@@ -124,7 +124,7 @@ export interface Shard { form: Form; /** The middle of the piece where it was in
 export function shattered(form: Form, { pieces = 24, seed = 1, focus, grain = [1, 1, 1] }: { pieces?: number; seed?: number; focus?: Vec3; grain?: Vec3 } = {}): Shard[] {
   kernel('Breaking');
   const { min, max } = form.bounds, rng = random(seed), size = max.map((v, i) => v - min[i]!), whole = Math.hypot(...size);
-  const at = Array.from({ length: pieces }, (): Vec3 => {
+  const at = Array.from({ length: count('shatter(): pieces', pieces, 1, 2000) }, (): Vec3 => {
     const p = min.map((v, i) => v + size[i]! * rng()) as Vec3;
     if (!focus) return p;
     const pull = rng() ** 0.6;

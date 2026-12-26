@@ -1,5 +1,4 @@
 // Uses the Chrome or Edge already on the machine; nothing is downloaded.
-import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -45,9 +44,13 @@ export function glMode(requested: GlMode = 'auto'): 'hardware' | 'software' {
   return mode;
 }
 
-/** Flags that keep a render offline: no DNS for anything but loopback, and no WebRTC UDP. */
-export const OFFLINE_FLAGS = [
-  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+/**
+ * Flags that keep a render offline. Whatever a page, a worker, a new window or WebRTC asks for, the browser finds one
+ * address: the run's own server, by its port. Other programs on this computer (a database, a development server) are as
+ * unreachable as the internet.
+ */
+export const offline = (port: number) => [
+  `--host-resolver-rules=MAP 127.0.0.1:${port} 127.0.0.1:${port}, MAP * ~NOTFOUND`,
   '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
   '--webrtc-ip-handling-policy=disable_non_proxied_udp',
   '--disable-background-networking',
@@ -98,31 +101,41 @@ async function sweepProfiles() {
   }
 }
 
-/** Asks the browser to quit, waits until it has, and removes its profile. Safe to call for one that has crashed. */
+/** The processes a browser works with, by its own account; none when it does not answer. (`taskkill /T` searches the whole computer: seconds, on a busy one.) */
+async function helpersOf(browser: Browser): Promise<number[]> {
+  let found: number[] = [];
+  await within(1000, (async () => {
+    const line = await browser.target().createCDPSession();
+    const { processInfo } = await line.send('SystemInfo.getProcessInfo');
+    found = processInfo.map((p) => p.id).filter((id) => id > 0 && id !== browser.process()?.pid);
+  })());
+  return found;
+}
+
+/**
+ * Ends the browser and removes its profile. Safe to call for one that has crashed. It is not asked to quit: it would first
+ * put its profile in order, for up to five seconds, and the profile is deleted next. Its helpers (the graphics process
+ * above all) are ended with it: left to notice by themselves, some never do, and hold the profile and the card's memory.
+ */
 export async function closeBrowser(browser: Browser) {
-  const child = browser.process();
-  const gone = !child || child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise<void>((done) => child.once('exit', () => done()));
-  // Asked directly: the driver's own way of closing falls back to killing the process tree whenever the connection ends
-  // before the answer arrives, which it usually does.
-  await within(3000, gone, new Promise<void>((done) => {
-    const socket = new WebSocket(browser.wsEndpoint());
-    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
-    socket.onclose = socket.onerror = () => done();
-  }));
-  await within(5000, gone);
-  // Still there on a very busy computer: ended here, because the driver's way prints Windows' complaints about processes
-  // that end at the same moment.
-  if (process.platform === 'win32' && child?.pid && child.exitCode === null && child.signalCode === null) {
-    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    await within(3000, gone);
+  const child = browser.process(), running = () => !!child && child.exitCode === null && child.signalCode === null;
+  const gone = running() ? new Promise<void>((done) => child!.once('exit', () => done())) : Promise.resolve();
+  if (running()) {
+    const helpers = await helpersOf(browser);
+    for (const pid of [child!.pid!, ...helpers]) try { process.kill(pid, 'SIGKILL'); } catch { /* ended by itself */ }
+    await within(1500, gone);
+    // A busy Windows can take half a minute to clear an ended process away. Nothing of ours waits for that.
+    child!.unref();
+    for (const stream of child!.stdio) (stream as { destroy?: () => void } | null)?.destroy?.();
   }
-  await within(5000, browser.close());
+  // Not `browser.close()`: for a browser that has ended it sometimes waits for an answer that never comes.
+  await within(500, browser.disconnect());
   const profile = profiles.get(browser);
   if (profile) await removeProfile(profile);
 }
 
-/** `gpu: true` draws with the graphics card (compositing, WebGL, encoding); `false` draws on the CPU. */
-export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }): Promise<Browser> {
+/** `gpu: true` draws with the graphics card (compositing, WebGL, encoding); `false` draws on the CPU. `server` is all it can reach. */
+export async function launch({ gpu, gl = 'auto', server }: { gpu: boolean; gl?: GlMode; server: string }): Promise<Browser> {
   const software = glMode(gl) === 'software';
   const executablePath = findBrowser();
   void sweepProfiles();
@@ -142,7 +155,7 @@ export async function launch({ gpu, gl = 'auto' }: { gpu: boolean; gl?: GlMode }
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
-      ...OFFLINE_FLAGS,
+      ...offline(Number(new URL(server).port)),
       ...(software
         ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
         : gpu

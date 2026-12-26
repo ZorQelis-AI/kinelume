@@ -12,7 +12,7 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 | `outside-layer` | error | an element sits directly in a Scene, or a Motion is not inside a Layer | wrap it in `<Layer>` |
 | `static-above-motion` | warning | static content overlaps an earlier moving element and would draw under it | wrap it in `Motion`, or put it in a later `Layer` |
 | `cross-plane-css` | warning | `backdrop-filter` or `mix-blend-mode` only sees its own element | use the `blend` prop, or put both sides in one `Live` or `HtmlClip` |
-| `duplicate-id` | warning | two Motions share an `id`, so cues overwrite each other | give each its own `id` |
+| `duplicate-id` | warning, for scenes an error | two Motions share an `id`, so cues overwrite each other; or two Scenes do, and one would show the pictures of the other; or two different SVG gradients, filters, clips, masks, patterns or markers do, and the first is used for both | give each its own `id` (`useId()` for a component) |
 | `never-visible` | warning | an element starts after its scene has ended | lower its `at`, or lengthen the scene |
 | `build` | error | the project does not compile: a syntax error, a missing import or an unknown file type (`element` is `file:line:column`) | fix the line named; the fix field quotes it |
 | `import-outside-project` | error | project code imports a file outside the project folder (or a dotfile inside it), which could put any file on the machine into the video | copy the file into the project, install it as a package, or list its folder in `KINELUME_ALLOW_PATHS` (separated like `PATH`) |
@@ -32,7 +32,7 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 | Code | Level | Cause | Fix |
 |---|---|---|---|
 | `unknown-cue` | error | a cue names an element that does not exist, depends on itself, or is malformed | use a number, or `<id>.land`, `<scene>.start`, `beat.N`; check the `id` spelling with `kinelume info video.tsx` (it lists every cue) |
-| `invalid-value` | error | a bad number or name: a duration of 0 or less, an unknown transition, preset, easing, backdrop or particle type, a tempo that is not positive, a non-number `at`, an animation with keys that are not `[time, value]` or not in order | use the value the message names; the engine uses a safe default in the meantime |
+| `invalid-value` | error | a bad number or name: a duration of 0 or less, an unknown transition, preset, easing, backdrop or particle type, a tempo that is not positive, a colour that CSS does not know, a scene without an `id` or longer than 12 hours, a non-number `at`, an animation with keys that are not `[time, value]` or not in order | use the value the message names; the engine uses a safe default in the meantime |
 | `reading-time` | warning | text is fully visible for less than 0.25 s a word (minimum 0.8 s); captions are left out, they go at the speed of speech | lengthen the scene, enter the text earlier, or cut words |
 | `sound-after-end` | warning | a sound starts after the video ends | move it earlier or lengthen the video |
 
@@ -54,7 +54,7 @@ Contents: Structure · Assets and network · Timing and cues · Text and layout 
 |---|---|---|---|
 | `scene3d` | warning | a `Scene3D` has a child that is not a Mesh, Group, Text3D, Instances, Model, Gltf or World, or an `Instances` count outside 1 to 50 000 | remove or replace it |
 | `world` | error | a `World` or `Model` file failed while it was being built: no default export, a file it loads is missing, a part or finish that is not there (the message lists those that are), or an exception. Reported when its scene is first drawn | read the message; check the file and the paths given to `ctx.gltf`, `ctx.texture` and `ctx.json` |
-| `model-defect` | warning | a part of a Kiln model has gaps, faces turned inside out, or edges where more than two faces meet; `element` names the file and the part | do what the fix says; look at it with `kinelume model <file>` |
+| `model-defect` | warning, error when a part is not drawn at all | a part of a Kiln model has points that are not numbers, no triangles, gaps, faces turned inside out, or edges where more than two faces meet; `element` names the file and the part | do what the fix says; look at it with `kinelume model <file>` |
 | `model` | error | a shape could not be built (empty result, bad boolean, a font without the letters), or `kinelume model` could not build the file | check sizes and boolean order; a flat `plane` cannot be used in a boolean; give `Text3D` a `font` that has the letters |
 | `heavy-model` | warning | a mesh or a model has more than 300 000 triangles; the message names the largest part | fewer segments, less `detail`, or `.simplify(tolerance)` |
 | `gpu` | error | a shader failed to compile or the graphics context was lost | close other graphics-heavy programs and render again; if it persists, report the message |

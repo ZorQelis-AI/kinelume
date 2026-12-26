@@ -30,8 +30,9 @@ async function identical(a: string, b: string): Promise<boolean> {
  * Moves a finished temporary file into place. Cache files are named by a hash of what they are made from,
  * so another run may have published the same bytes while this one worked: keep theirs and drop ours,
  * because on Windows a program that opens a file while it is being replaced is refused. A file with other
- * bytes (a damaged one, or an older answer) is replaced. (Renaming over a file another process has open
- * fails with EPERM there; waiting a moment covers a lock that is only passing.)
+ * bytes (a damaged one, or an older answer) is replaced. Renaming over a file another process has open
+ * fails with EPERM there; waiting a moment covers a lock that is only passing. A file that stays in use for
+ * longer is being read by somebody who trusts it: then theirs is kept.
  */
 export async function publish(temporary: string, final: string) {
   if (await identical(temporary, final)) return rm(temporary, { force: true });
@@ -41,7 +42,7 @@ export async function publish(temporary: string, final: string) {
       return;
     } catch (error) {
       if (!BUSY.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
-      if (await stat(final).then((s) => s.size > 0, () => false)) {
+      if (attempt >= 4 && await stat(final).then((s) => s.size > 0, () => false)) {
         await rm(temporary, { force: true });
         return;
       }

@@ -19,6 +19,9 @@ export async function openPage(browser: Browser, url: string, { note, log }: Pag
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   await page.setViewport({ width: 1920, height: 1080 });
+  // The same time zone and the same way to write numbers and dates on every computer: a price must not read 1,00,000 in
+  // one office and 100,000 in another. A video that wants others names them: toLocaleString('hi-IN').
+  await Promise.all([page.emulateTimezone('UTC'), page.createCDPSession().then((s) => s.send('Emulation.setLocaleOverride', { locale: 'en-US' }))]);
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     const target = request.url();
@@ -32,6 +35,11 @@ export async function openPage(browser: Browser, url: string, { note, log }: Pag
       request.abort().catch(() => {});
     }
   });
+  // A new window would be a page without any of this. What it asked for was unreachable anyway.
+  page.on('popup', (popup) => {
+    note({ level: 'error', code: 'network', message: 'Closed a window that the video opened.', fix: 'A video has one page: draw everything in it.' });
+    popup?.close().catch(() => {});
+  });
   page.on('pageerror', (error) => note({ level: 'error', code: 'script', message: String((error as Error).message ?? error) }));
   page.on('console', (message) => {
     if (message.type() !== 'error' && message.type() !== 'warn') return;
@@ -44,6 +52,9 @@ export async function openPage(browser: Browser, url: string, { note, log }: Pag
     else log(`browser: ${text}`);
   });
   // Not until everything is loaded: footage that is being converted would hold that up. Callers wait for what they need.
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 }).catch((error: Error) => {
+    if (error.name !== 'TimeoutError') throw error;
+    throw new Error("The video's code did not finish loading within a minute. Look for a loop that never ends, or work that belongs in a file made beforehand.");
+  });
   return page;
 }

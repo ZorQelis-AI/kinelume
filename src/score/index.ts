@@ -90,6 +90,9 @@ const MIX = ['gain', 'pan', 'room', 'echo', 'low', 'high', 'drive', 'duck', 'hum
 const tidy = (n: number, digits = 4) => Math.round(n * 10 ** digits) / 10 ** digits;
 const finite = (n: number, what: string) => { if (!Number.isFinite(n)) throw new Error(`${what} is ${n}; it must be a number.`); return n; };
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+/** From below the lowest organ pipe to above what anyone hears. */
+const heard = (p: number) => { if (!(finite(p, 'A pitch') >= -12 && p <= 140)) throw new Error(`A pitch of ${p} cannot be heard: C4 is 60, and -12 to 140 can be played.`); return p; };
+const points = (list: [number, number][], what: string) => { for (const [b, v] of list) { finite(b, `A beat of ${what}`); finite(v, `A value of ${what}`); } return list; };
 
 interface Frame { origin: number; beat: number; beats: number; swing: number }
 
@@ -109,7 +112,7 @@ export class Track {
   note(at: number, what: string | number | (string | number)[], beats = 1, velocity = 0.7): this {
     const start = this.when(finite(at, 'The beat of a note')), end = this.when(at + finite(beats, 'The length of a note'));
     for (const p of Array.isArray(what) ? what : [what]) {
-      this.data.notes.push([tidy(start), tidy(Math.max(0.01, end - start)), tidy(finite(pitch(p), 'A pitch'), 2), tidy(clamp(velocity, 0, 1), 3)]);
+      this.data.notes.push([tidy(start), tidy(Math.max(0.01, end - start)), tidy(heard(pitch(p)), 2), tidy(clamp(finite(velocity, 'The velocity of a note'), 0, 1), 3)]);
     }
     return this;
   }
@@ -145,9 +148,9 @@ export class Track {
   }
 
   /** Its level over time, as [beat, level] points joined by straight lines. */
-  volume(points: [beat: number, level: number][]): this { this.data.volume.push(...points.map(([b, v]): [number, number] => [tidy(this.when(b)), v])); this.data.volume.sort((a, b) => a[0] - b[0]); return this; }
+  volume(list: [beat: number, level: number][]): this { this.data.volume.push(...points(list, 'volume()').map(([b, v]): [number, number] => [tidy(this.when(b)), v])); this.data.volume.sort((a, b) => a[0] - b[0]); return this; }
   /** Its place over time, as [beat, -1 left to 1 right] points. */
-  move(points: [beat: number, pan: number][]): this { this.data.sway.push(...points.map(([b, v]): [number, number] => [tidy(this.when(b)), v])); this.data.sway.sort((a, b) => a[0] - b[0]); return this; }
+  move(list: [beat: number, pan: number][]): this { this.data.sway.push(...points(list, 'move()').map(([b, v]): [number, number] => [tidy(this.when(b)), v])); this.data.sway.sort((a, b) => a[0] - b[0]); return this; }
 }
 
 export class Composer {
@@ -175,6 +178,7 @@ export class Composer {
       settings[key] = value as number | string;
     }
     const { gain = 1, pan = 0, room = 0.2, echo, low = 0, high = 0, drive = 0, duck, human = 0.3, width = 1 } = options;
+    for (const [key, value] of Object.entries({ gain, pan, room, low, high, drive, human, width, ...(echo ? { 'echo.time': echo.time, 'echo.feedback': echo.feedback ?? 0, 'echo.level': echo.level ?? 0 } : {}), ...(typeof duck === 'object' ? { 'duck.depth': duck.depth ?? 0, 'duck.release': duck.release ?? 0 } : {}) })) finite(value, `"${key}" of the track`);
     let name = options.name ?? (typeof instrument === 'string' ? instrument : 'effect' in instrument ? instrument.effect : instrument.src.split('/').pop()!);
     // Two pianos are "piano" and "piano 2".
     for (let n = 2, first = name; this.tracks.some((t) => t.name === name); n++) name = `${first} ${n}`;
@@ -224,6 +228,7 @@ export function score({ tempo, beats = 4, swing = 0, seed = 1, room = {} }: {
 }, write: (m: Composer) => void): Score {
   const composer = new Composer({ tempo, beats, swing, seed });
   write(composer);
+  for (const [key, value] of Object.entries(room)) finite(value, `"${key}" of the room`);
   const tracks = composer.tracks.filter((t) => t.notes.length);
   for (const track of tracks) {
     track.notes.sort((a, b) => a[0] - b[0]);

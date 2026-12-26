@@ -162,7 +162,7 @@ Whole films with their source. The objects are Kiln models, the water, fur and s
 |---|---|
 | `init <folder>` | Starts a project in an empty folder |
 | `check <video>` | Finds defects; `--json` for agents; exit code 1 on errors |
-| `still <video> --at <s or cue>` | One frame as a PNG |
+| `still <video> --at <s or cue>` | One frame, as a PNG, JPEG or WebP |
 | `sheet <video>` | Contact sheet, each frame labelled with its time; `--from` and `--to` for one movement |
 | `model <model.ts>` | A Kiln model from six sides, its parts and its defects; `-o x.glb` (or `.stl`, `.3mf`, `.obj`, `.ply`) exports it. `--trust` does so without a browser, for files you wrote |
 | `info <video>` | Size, scenes, cues, what needs the browser |
@@ -170,7 +170,7 @@ Whole films with their source. The objects are Kiln models, the water, fur and s
 | `add <video> <file...>` | Brings sounds, footage, pictures, 3D models, fonts and looks into a project, says what they are and how to use them |
 | `preview <video>` | Plays the video with its sound in your browser and follows your edits; cues, findings and props beside it |
 | `edit <cut.json> ...` | Cuts footage and sound: split, trim, ripple, slip, speed, silences, sync, undo; `edit --help` |
-| `clean <video>` | Deletes the project's cache |
+| `clean <video>` | Deletes the project's cache (which keeps itself under 20 GB; `KINELUME_CACHE_GB` sets another limit, 0 none) |
 | `mcp` | A local MCP server for agents (below) |
 
 `<video>` is a `video.tsx` or the folder that holds it. Every command takes `--props`, `--gl auto|hardware|software`, `--timings` and `--json` (machine-readable, also on failure). Exit codes: 0 done, 1 the video has errors or the render failed, 2 the command line is wrong. `render` runs the same checks as `check` first and stops on errors.
@@ -202,14 +202,14 @@ export default defineVideo<{ name: string; vertical?: boolean }>({
 ```
 
 ```powershell
-npx kinelume render video.tsx --props '{"name":"Grace"}'
+npx kinelume render video.tsx --props name=Grace
 ```
 
 ```powershell
 npx kinelume render video.tsx --batch rows.json -o "out/{index}-{name}.mp4"
 ```
 
-`schema` accepts any [Standard Schema](https://standardschema.dev) (zod, valibot, arktype) or a function. A batch validates every row before rendering any, and renders all rows in one session: a scene whose content does not depend on the row renders once for the whole batch.
+`--props` takes `name=value` (as often as needed), a JSON file, or JSON. `schema` accepts any [Standard Schema](https://standardschema.dev) (zod, valibot, arktype) or a function. A batch validates every row before rendering any, and renders all rows in one session: a scene whose content does not depend on the row renders once for the whole batch.
 
 ## For agents and programs
 
@@ -269,7 +269,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-241 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+258 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 

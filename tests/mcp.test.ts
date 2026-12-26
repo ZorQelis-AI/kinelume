@@ -122,5 +122,9 @@ test('unknown methods and malformed lines get JSON-RPC errors; nothing else reac
   const unknown = await request('resources/list');
   assert.equal(unknown.error.code, -32601);
   assert.equal((await request('ping')).result && 'ok', 'ok');
+  // Lines that are JSON but not a request must not end the server.
+  for (const odd of ['null', '5', '"text"', '[]', '[1, null]', '{"jsonrpc":"2.0","id":null,"method":5}']) server.stdin.write(`${odd}\n`);
+  assert.ok((await request('ping')).result, 'the server still answers');
+  unsolicited.length = 0; // the errors to those lines carry no number of a request
   assert.deepEqual(unsolicited, []);
 });

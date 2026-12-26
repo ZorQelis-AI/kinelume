@@ -24,6 +24,7 @@ export function Scene({ id, duration, transition, effects, camera, children }: {
   camera?: SceneDoc['camera'];
   children?: ReactNode;
 }) {
+  if (typeof id !== 'string' || !id) throw new Error(`A <Scene> has ${id === undefined || id === '' ? 'no id' : `the id ${JSON.stringify(id)}, which is not a text`}: give each its own, as in <Scene id="intro" duration={3}>.`);
   const move = typeof transition === 'string' ? { type: transition, duration: 0.6 } : transition ? { duration: 0.6, ...transition } : null;
   const spec = { id, duration, transition: move, effects: effects ?? {}, camera: camera ?? {} };
   return (
@@ -101,6 +102,7 @@ export function Stagger({ at = 0, step, children }: { at?: number | string; step
 export function Words({ text, id, at = 0, step, enter = 'rise', className, style, wordClassName, ...motion }:
   Omit<MotionProps, 'children'> & { text: string; step?: number; wordClassName?: string; enter?: PresetName }) {
   const { theme } = useVideo();
+  if (typeof text !== 'string') throw new Error(`<Words> needs a \`text\` to show, not ${text === null ? 'null' : typeof text}.`);
   const gap = step ?? theme.motion.stagger;
   const words = text.split(/\s+/).filter(Boolean);
   return (
@@ -341,6 +343,7 @@ const known = (what: string, name: string, names: readonly string[]) => { if (!n
 /** A sound effect by name, or your own file. Every use of a name is another take of it; `seed` picks one. */
 export const Sfx = ({ at = 0, gain = 1, ...sound }: { sound?: SfxName; seed?: number } & FileSound) => {
   if (sound.sound !== undefined) known('sound effect', sound.sound, Object.keys(EFFECTS));
+  else if (!sound.src) throw new Error('<Sfx> needs a `sound` by name (such as "whoosh") or a file (`src`).');
   return <AudioMarker type="sfx" at={at} gain={gain} {...sound} />;
 };
 

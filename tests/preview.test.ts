@@ -21,7 +21,7 @@ test('the preview plays, follows edits, shows mistakes, takes props, and answers
   const entry = join(folder, 'video.tsx');
   writeFileSync(entry, VIDEO());
   const preview = await startPreview(entry);
-  const browser = await launch({ gpu: true });
+  const browser = await launch({ gpu: true, server: preview.url });
   try {
     const page = await browser.newPage();
     const faults: string[] = [];

@@ -7,7 +7,8 @@ import { LEVELS } from '../src/audio/levels';
 import { perform } from '../src/audio/perform';
 import { voice } from '../src/audio/voices';
 import { tempoOf } from '../src/engine/assets';
-import { chord, pitch, root, scale, score, times, voicing } from '../src/score';
+import { chained } from '../src/audio/chain';
+import { chord, pitch, root, scale, score, times, voicing, type Track } from '../src/score';
 import { EFFECTS, type EffectInfo, type EffectName } from '../src/score/effects';
 import { INSTRUMENTS, STYLES, type InstrumentName } from '../src/score/instruments';
 import { compose } from '../src/score/styles';
@@ -127,4 +128,17 @@ test('the tempo of a recording is found', async () => {
   assert.ok(Math.abs(found.bpm - 97) < 0.5, `${found.bpm}`);
   assert.ok(Math.abs(found.first - 0.309) < 0.03, `${found.first}`);
   assert.equal(tempoOf(await perform(score({ tempo: 60 }, (m) => { m.track('pad').note(0, 'C4', 20); }), 20, none)), null, 'a held chord has none');
+});
+
+test('settings that would silence or shatter a sound are refused with what is possible', async () => {
+  const clip = (): Stereo => [new Float32Array(4800).fill(0.1), new Float32Array(4800).fill(0.1)];
+  for (const [fx, says] of [[{ type: 'compressor', ratio: 0 }, /"ratio" of the sound effect "compressor" is 0: use 1 to 1000/], [{ type: 'peak', hz: 800, gain: 3, q: 0 }, /"q".*0\.05 to 100/], [{ type: 'delay', feedback: 3 }, /"feedback".*0 to 0\.98/], [{ type: 'reverb', seconds: 1, size: 1e6 }, /"size"/]] as const) assert.throws(() => chained(clip(), fx as never), says);
+  const track = (use: (t: Track) => void, mix: object = {}) => () => score({ tempo: 90 }, (m) => use(m.track('piano', mix as never)));
+  assert.throws(track((t) => { t.note(0, 1e6); }), /cannot be heard/);
+  assert.throws(track((t) => { t.note(0, 'C4', 1, NaN); }), /velocity of a note is NaN/);
+  assert.throws(track((t) => { t.note(0, 'C4'); }, { gain: NaN }), /"gain" of the track is NaN/);
+  // A drone may be written to last for ever; only what is heard is worked out.
+  const [left] = await perform(score({ tempo: 90 }, (m) => { m.track('strings').note(0, 'C3', 1e9); }), 1.5, async () => { throw new Error('no recordings here'); });
+  assert.equal(left.length, 1.5 * RATE);
+  assert.ok(left.slice(-4800).some((x) => Math.abs(x) > 0.01));
 });

@@ -78,11 +78,15 @@ type Descriptor<P> = ((props: P) => null) & { toObject: (props: P) => ObjectSpec
 const descriptor = <P,>(toObject: (props: P) => ObjectSpec): Descriptor<P> =>
   Object.assign((_: P) => null, { toObject });
 
+/** Said here, by the name of the component, and not as a fault somewhere inside. */
+const shaped = (geo: Shape | undefined, who: string) => { if (!(geo instanceof Shape)) throw new Error(`<${who}> needs a \`geo\` made with \`shape\`, such as shape.box(1, 1, 1).`); return geo.spec; };
+const made = (look: MaterialSpec | undefined, who: string) => { if (!look || typeof look !== 'object' || !('type' in look)) throw new Error(`<${who}> needs a \`material\`, such as material.plastic('#7c6cff').`); return look; };
+
 export const Mesh = descriptor<Placement & { geo: Shape; material: MaterialSpec }>((p) =>
-  ({ type: 'mesh', geo: p.geo.spec, material: p.material, ...place(p) }));
+  ({ type: 'mesh', geo: shaped(p.geo, 'Mesh'), material: made(p.material, 'Mesh'), ...place(p) }));
 
 export const Text3D = descriptor<Placement & { text: string; size?: number; depth?: number; font?: string; spacing?: number; bevel?: number; material: MaterialSpec }>((p) =>
-  ({ type: 'mesh', geo: shape.text(p.text, p).spec, material: p.material, ...place(p) }));
+  ({ type: 'mesh', geo: shape.text(p.text, p).spec, material: made(p.material, 'Text3D'), ...place(p) }));
 
 /** Where problems found while reading children are reported (set by the enclosing Scene3D). */
 let notes: string[] = [];
@@ -155,7 +159,7 @@ const instances = (p: Placement & {
   geo: Shape; material: MaterialSpec; count: number;
   layout?: 'grid' | 'ring' | 'sphere' | 'scatter'; spacing?: number; seed?: number; wave?: number;
 }): ObjectSpec => ({
-  type: 'instances', geo: p.geo.spec, material: p.material, count: p.count,
+  type: 'instances', geo: shaped(p.geo, 'Instances'), material: made(p.material, 'Instances'), count: p.count,
   layout: p.layout ?? 'grid', spacing: p.spacing ?? 1, seed: p.seed ?? 1, wave: p.wave ?? 0, ...place(p),
 });
 

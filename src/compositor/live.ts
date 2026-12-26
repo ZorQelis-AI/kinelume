@@ -57,9 +57,12 @@ export function createLive(doc: VideoDoc, planes: Planes, width: number, height:
   }
 
   const painted = (host: HTMLCanvasElement) => new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('The live page was not painted within 5 seconds.')), 5000);
-    host.addEventListener('paint', () => { clearTimeout(timer); resolve(); }, { once: true });
-    (host as any).requestPaint();
+    const ask = () => (host as any).requestPaint();
+    // Asked again now and then: on a busy computer a request can be lost, and everything waits for it.
+    const again = setInterval(ask, 400), stop = () => { clearInterval(again); clearTimeout(timer); };
+    const timer = setTimeout(() => { stop(); reject(new Error('The live page was not painted within 5 seconds.')); }, 5000);
+    host.addEventListener('paint', () => { stop(); resolve(); }, { once: true });
+    ask();
   });
 
   /** Has elements painted, apart from everything else; they must not touch each other. */

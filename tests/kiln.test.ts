@@ -360,3 +360,25 @@ test('warp moves points in place or to a returned point', () => {
   assert.deepEqual(a.bounds, b.bounds);
   assert.ok(Math.abs(b.bounds.max[1] - 1) < 1e-6);
 });
+
+test('a count that is a slip of the pen is refused at once, by name, and never freezes the program', async () => {
+  await ready();
+  const wrong: [make: () => unknown, says: RegExp][] = [
+    [() => form.sphere(1, { segments: 1e6 }), /form\.sphere: segments is 1000000: use a whole number from 3 to 2048/], [() => form.box(NaN, 1, 1), /form\.box: w is NaN/], [() => form.blob(1, { detail: Infinity }), /form\.blob: detail is Infinity/],
+    [() => outline.gear({ teeth: 0 }), /teeth is 0/], [() => outline.star(NaN, 1, 0.5), /points is NaN/], [() => outline.circle(0), /radius above 0, not 0/], [() => outline.rect(1, 1).radial(0), /count is 0/],
+    [() => form.box(1, 1, 1).array(1e7, [1, 0, 0]), /count is 10000000/], [() => form.box(1, 1, 1).shatter({ pieces: 1e6 }), /pieces is 1000000/], [() => form.box(1, 1, 1).refine(0.4).displace({ amount: 0.1, octaves: 1e9 }), /octaves is 1000000000/],
+    [() => form.box(1, 1, 1).cut('y', NaN).triangles, /zero, negative or not a number/], [() => sdf.sphere(1).mesh({ detail: NaN }), /detail is NaN/], [() => form.lathe([[0, 0], [1, 'x' as never], [0, 1]]), /point 2: y is x/],
+  ];
+  const began = performance.now();
+  for (const [make, says] of wrong) assert.throws(make, (e: Error) => e instanceof KilnError && says.test(e.message), String(says));
+  assert.ok(performance.now() - began < 2000);
+  // A size that goes wrong later is found when the model is looked over, and does not hide the size of the rest.
+  const report = inspect(model({ good: part(form.box(1, 2, 3), finish.matte('#888')), bad: part(form.box(1, 1, 1).scale(NaN), finish.matte('#888')) }));
+  assert.deepEqual(report.size, [1, 2, 3]);
+  assert.match(report.problems[0]!.message, /not numbers/);
+});
+
+test('fractions of a count are rounded down, and a ring without a hole is a disc', () => {
+  assert.equal(form.cylinder(1, 1, { segments: 12.9 }).triangles, form.cylinder(1, 1, { segments: 12 }).triangles);
+  assert.equal(outline.ring(1, 0).islands[0]!.holes.length, 0);
+});

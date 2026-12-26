@@ -5,6 +5,19 @@ import * as THREE from 'three';
 /** Thrown for a model that cannot be built, with what to change. */
 export class KilnError extends Error {}
 
+/**
+ * A number of pieces, as a whole number. Too few make no shape, and a slip (1e6 sides, a count that is not a number)
+ * would freeze the program for minutes instead of saying what is wrong.
+ */
+export function whole(what: string, value: number, least: number, most = 4096): number {
+  if (typeof value !== 'number' || !(value >= least && value <= most)) throw new KilnError(`${what} is ${value}: use a whole number from ${least} to ${most}.`);
+  return Math.floor(value);
+}
+/** Sizes that must be numbers; a shape made of others would silently not be drawn. */
+export function sized(what: string, sizes: Record<string, number>) {
+  for (const [name, value] of Object.entries(sizes)) if (!Number.isFinite(value)) throw new KilnError(`${what}: ${name} is ${value}, which is not a number it can have.`);
+}
+
 const DEG = Math.PI / 180;
 
 /**

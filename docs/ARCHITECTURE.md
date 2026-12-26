@@ -41,7 +41,7 @@ join (bytes or concat list) ─▶ + soundtrack (mixed on a thread meanwhile, ca
 | Module | Runs in | Owns | Depends on |
 |---|---|---|---|
 | `index.ts`, `authoring/*` | browser (bundled with the project) | the authoring API: components write `data-kl` markers; `defineVideo`, props types | React |
-| `stage/prelude.ts` | browser, before project code | the render clock (time, randomness, animation frames) | nothing |
+| `stage/prelude.ts` | browser, before project code | the render clock (time, dates, randomness, animation frames) | nothing |
 | `stage/runtime.tsx` | browser | mounting with props, reading the page into a `RawDocument`, isolating planes for photographs | authoring, shared |
 | `shared/*` | both | the document types, animation values, timing and cue resolution, format limits, captions | nothing |
 | `engine/paths.ts` | Node | where KineLume and its dependencies are | Node |
@@ -116,7 +116,7 @@ Dependencies point downwards: front ends → session → (bundle, server, browse
 | `cache/encoder-<key>.json` | browser, size, frame rate and GL mode: what the encoder probe found |
 | `segments/<key>.{h264,mkv}` + `.json` | the scene (and the one it transitions from) as data without its position, their markup keys, meshes, worlds and the files those loaded, scale, motion blur, encoder, output plan, GL mode, the compositor code; for scenes with live elements also the stage code and the props |
 
-A file is trusted only with its sidecar or a valid header; damaged files are rebuilt. `kinelume clean` deletes the folder.
+A file is trusted only with its sidecar or a valid header; damaged files are rebuilt. `kinelume clean` deletes the folder. Above 20 GB (`KINELUME_CACHE_GB`) the files that were not used for longest are deleted when a project is opened, but none from the last day (`engine/tidy.ts`).
 
 ### Errors and findings
 

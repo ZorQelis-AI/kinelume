@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createListener } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { bundle, BuildError, projectRoot } from '../src/engine/bundle';
-import { CONTENT_POLICY, packaged, serve } from '../src/engine/server';
+import { CONTENT_POLICY, contained, packaged, serve } from '../src/engine/server';
 import { connect } from 'node:net';
 import { Session, SessionError } from '../src/engine/session';
 
@@ -139,6 +140,57 @@ test('a WebSocket or EventSource from project code is blocked and reported', { t
   } finally {
     await session.close();
     listener.close();
+  }
+});
+
+test('nothing that a project can start reaches another program on this computer', { timeout: 180_000 }, async () => {
+  const hits: string[] = [];
+  // A bare listener: it hears every kind of connection, whatever is spoken on it.
+  const listener = createListener((socket) => { hits.push('a connection'); socket.on('error', () => {}); socket.once('data', (d) => hits.push(d.toString('latin1').split('\r\n')[0]!)); });
+  await new Promise<void>((done) => listener.listen(0, '127.0.0.1', done));
+  const at = `127.0.0.1:${(listener.address() as { port: number }).port}`;
+  const calls = (from: string) => `try { new WebSocket('ws://${at}/${from}'); } catch {} try { fetch('http://${at}/${from}', { mode: 'no-cors' }).catch(() => {}); } catch {}`;
+  const entry = project('reach', `
+    import { Layer, Scene, defineVideo } from 'kinelume';
+    const run = (what: () => unknown) => { try { Promise.resolve(what()).catch(() => {}); } catch {} };
+    run(() => new Worker('/project/worker.js'));
+    run(() => navigator.serviceWorker.register('/project/worker.js'));
+    run(() => window.open('http://${at}/window'));
+    run(() => { const a = document.createElement('a'); a.href = 'http://${at}/link'; a.target = '_blank'; document.body.append(a); a.click(); a.remove(); });
+    run(() => { const l = document.createElement('link'); l.rel = 'preconnect'; l.href = 'http://${at}'; document.head.append(l); });
+    run(async () => { const p = new RTCPeerConnection({ iceServers: [{ urls: 'turn:${at}?transport=tcp', username: 'u', credential: 'c' }] }); p.createDataChannel('x'); await p.setLocalDescription(await p.createOffer()); });
+    export default defineVideo({ width: 320, height: 180, fps: 10, render: () => <Scene id="a" duration={1}><Layer><h1>Hello</h1><iframe src="/project/picture.svg" /></Layer></Scene> });`,
+  { 'worker.js': calls('worker'), 'picture.svg': `<svg xmlns="http://www.w3.org/2000/svg"><script>${calls('picture')}</script></svg>` });
+  const session = await Session.open(entry, { scale: 0.5 });
+  try {
+    assert.equal((await session.png(0)).subarray(1, 4).toString(), 'PNG', 'and the video is drawn all the same');
+    await new Promise((done) => setTimeout(done, 2500));
+    assert.deepEqual(hits, []);
+    assert.ok(session.findings.some((f) => f.code === 'network' && /window/.test(f.message)), JSON.stringify(session.findings));
+  } finally {
+    await session.close();
+    listener.close();
+  }
+});
+
+test('hidden files stay hidden whatever name leads to them, and other sites are not answered', async () => {
+  const at = join(folder, 'names');
+  mkdirSync(join(at, '.private'), { recursive: true });
+  writeFileSync(join(at, '.private', 'data.json'), '{}'); writeFileSync(join(at, 'open.json'), '{}');
+  symlinkSync(join(at, '.private'), join(at, 'link'), 'junction');
+  const server = await serve({ project: at, build: at, cache: at, segments: at, modules: [] });
+  const status = async (path: string, headers = {}) => (await fetch(`${server.url}/project/${path}`, { headers })).status;
+  try {
+    assert.equal(await status('open.json'), 200);
+    // PRIVAT~1 is what Windows calls .private in its short names, where it still gives them.
+    for (const path of ['.private/data.json', 'link/data.json', 'PRIVAT~1/data.json']) assert.equal(await status(path), 404, path);
+    assert.equal(await contained(at, 'link/data.json'), null);
+    for (const site of ['cross-site', 'same-site']) assert.equal(await status('open.json', { 'sec-fetch-site': site }), 403, site);
+    const reply = await fetch(`${server.url}/project/open.json`, { headers: { 'sec-fetch-site': 'same-origin' } });
+    assert.equal(reply.headers.get('content-security-policy'), CONTENT_POLICY, 'a worker or a drawing brings its policy with it');
+    assert.equal(reply.headers.get('cross-origin-resource-policy'), 'same-origin');
+  } finally {
+    await server.close();
   }
 });
 

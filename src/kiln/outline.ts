@@ -1,7 +1,7 @@
 // Outlines: closed 2D shapes with holes, in the xy plane.
 import * as THREE from 'three';
 import { Form } from './form';
-import { kernel, KilnError, loaded, scoped, type CrossSection } from './kernel';
+import { kernel, KilnError, loaded, scoped, sized, whole, type CrossSection } from './kernel';
 import { pathLoops } from './path';
 
 export type Vec2 = [number, number];
@@ -126,6 +126,8 @@ export class Outline {
    * radius gets the largest arc that leaves 55% of each neighbouring edge.
    */
   round(r: number, steps = 5) {
+    sized('round()', { r });
+    steps = whole('round(): steps', steps, 1, 256);
     const roundLoop = (loop: Vec2[]): Vec2[] => loop.flatMap((p, i): Vec2[] => {
       const a = loop[(i + loop.length - 1) % loop.length]!, b = loop[(i + 1) % loop.length]!;
       const lu = Math.hypot(a[0] - p[0], a[1] - p[1]), lv = Math.hypot(b[0] - p[0], b[1] - p[1]);
@@ -161,7 +163,7 @@ export class Outline {
   mirror(axis: 'x' | 'y') { return this.map((p) => (axis === 'x' ? [-p[0], p[1]] : [p[0], -p[1]]), true); }
   /** `count` copies turned evenly around the origin; copies that touch are joined. */
   radial(count: number) {
-    const copies = Array.from({ length: count }, (_, k) => this.rotate((360 * k) / count));
+    const n = whole('radial(): count', count, 1, 2000), copies = Array.from({ length: n }, (_, k) => this.rotate((360 * k) / n));
     return copies[0]!.add(...copies.slice(1));
   }
   /** Moved so that its middle is the origin. */
@@ -189,14 +191,16 @@ export class Outline {
     if (!(depth > 0)) throw new KilnError(`An extrusion needs a positive depth, not ${depth}.`);
     if (!this.islands.length) throw new KilnError('This outline is empty: everything was cut away.');
     if (twist || taper !== 1) {
-      const n = steps ?? Math.max(1, Math.ceil(Math.abs(twist) / 6));
+      sized('extrude()', { twist, taper });
+      const n = whole('extrude(): steps', steps ?? Math.max(1, Math.ceil(Math.abs(twist) / 6)), 1);
       return this.sweepLayers(Array.from({ length: n + 1 }, (_, i) => {
         const p = i / n, z = depth * p - (center ? depth / 2 : 0), size = 1 + (taper - 1) * p;
         return new THREE.Matrix4().makeTranslation(0, 0, z).multiply(new THREE.Matrix4().makeRotationZ(twist * DEG * p)).multiply(new THREE.Matrix4().makeScale(size, size, 1));
       }));
     }
     const b = Math.max(0, Math.min(bevel, depth / 2 - 1e-6));
-    if (b > 0 && !this.takes(b)) return this.bevelled(depth, b, Math.max(1, Math.round(bevelSegments)), center);
+    bevelSegments = whole('extrude(): bevelSegments', bevelSegments, 0, 64);
+    if (b > 0 && !this.takes(b)) return this.bevelled(depth, b, Math.max(1, bevelSegments), center);
     const shapes = this.loops.map(({ outer, holes }) => {
       const shape = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, y)));
       shape.holes = holes.map((h) => new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
@@ -288,20 +292,28 @@ export class Outline {
 }
 
 export const outline = {
-  circle: (r: number, { segments = 64, at = [0, 0] as Vec2 } = {}) => new Outline([{ outer: arc(r, segments, ...at), holes: [] }]),
+  circle: (r: number, { segments = 64, at = [0, 0] as Vec2 } = {}) => {
+    if (!(r > 0 && Number.isFinite(r))) throw new KilnError(`A circle needs a radius above 0, not ${r}.`);
+    return new Outline([{ outer: arc(r, whole('outline.circle: segments', segments, 3), ...at), holes: [] }]);
+  },
   ellipse: (rx: number, ry: number, { segments = 64 } = {}) => outline.circle(1, { segments }).scale(rx, ry),
   rect: (w: number, h: number, { round = 0, at = [0, 0] as Vec2 } = {}) => {
+    sized('outline.rect', { w, h, round });
     const base = new Outline([{ outer: [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], holes: [] }]);
     return (round > 0 ? base.round(round, 6) : base).move(...at);
   },
   /** Any closed polygon; the winding does not matter. */
-  polygon: (points: Vec2[]) => new Outline([{ outer: points, holes: [] }]),
+  polygon: (points: Vec2[]) => {
+    if (points.length < 3) throw new KilnError(`A polygon needs at least three points, not ${points.length}.`);
+    points.forEach(([x, y], i) => sized(`outline.polygon: point ${i + 1}`, { x, y }));
+    return new Outline([{ outer: points, holes: [] }]);
+  },
   /**
    * An SVG path (`d`), for logos and icons: every command, arcs included. SVG counts y downwards, so the shape is turned
    * the right way up. `rule` is SVG's `fill-rule`; `detail` is the number of straight pieces per curve.
    */
   path: (d: string | string[], { rule = 'nonzero', detail = 12 }: { rule?: 'nonzero' | 'evenodd'; detail?: number } = {}) => {
-    const loops = [d].flat().flatMap((text) => pathLoops(text, detail)).map((l) => l.map(([x, y]): Vec2 => [x, -y]));
+    const pieces = whole('outline.path: detail', detail, 1, 1024), loops = [d].flat().flatMap((text) => pathLoops(text, pieces)).map((l) => l.map(([x, y]): Vec2 => [x, -y]));
     if (!loops.length) throw new KilnError('This SVG path has no closed shape in it.');
     return outline.fromLoops(loops, rule);
   },
@@ -312,24 +324,30 @@ export const outline = {
     const { CrossSection: Section } = kernel('Paths');
     return scoped((keep) => new Outline(islandsOf(keep(rule === 'evenodd' ? Section.evenOdd(loops) : Section.nonZero(loops)).toPolygons() as Vec2[][])));
   },
-  regular: (sides: number, r: number) => new Outline([{ outer: arc(r, sides, 0, 0, Math.PI / 2), holes: [] }]),
-  ring: (outer: number, inner: number, { segments = 96 } = {}) => outline.circle(outer, { segments }).hole(outline.circle(inner, { segments })),
+  regular: (sides: number, r: number) => { sized('outline.regular', { r }); return new Outline([{ outer: arc(r, whole('outline.regular: sides', sides, 3), 0, 0, Math.PI / 2), holes: [] }]); },
+  ring: (outer: number, inner: number, { segments = 96 } = {}) => { const disc = outline.circle(outer, { segments }); return inner === 0 ? disc : disc.hole(outline.circle(inner, { segments })); },
   /** A rounded bar between two points, `width` wide. */
   slot: (from: Vec2, to: Vec2, width: number, { segments = 32 } = {}) => {
-    const a = Math.atan2(to[1] - from[1], to[0] - from[0]), n = segments / 2, r = width / 2;
+    sized('outline.slot', { width });
+    const a = Math.atan2(to[1] - from[1], to[0] - from[0]), n = Math.ceil(whole('outline.slot: segments', segments, 2) / 2), r = width / 2;
     const half = (c: Vec2, start: number) => Array.from({ length: n + 1 }, (_, i): Vec2 => [c[0] + r * Math.cos(start + (Math.PI * i) / n), c[1] + r * Math.sin(start + (Math.PI * i) / n)]);
     return new Outline([{ outer: [...half(to, a - Math.PI / 2), ...half(from, a + Math.PI / 2)], holes: [] }]);
   },
-  star: (points: number, outer: number, inner: number) =>
-    new Outline([{ outer: Array.from({ length: points * 2 }, (_, i): Vec2 => {
-      const r = i % 2 ? inner : outer, a = Math.PI / 2 + (Math.PI * i) / points;
+  star: (points: number, outer: number, inner: number) => {
+    sized('outline.star', { outer, inner });
+    const n = whole('outline.star: points', points, 2, 2048);
+    return new Outline([{ outer: Array.from({ length: n * 2 }, (_, i): Vec2 => {
+      const r = i % 2 ? inner : outer, a = Math.PI / 2 + (Math.PI * i) / n;
       return [r * Math.cos(a), r * Math.sin(a)];
-    }), holes: [] }]),
+    }), holes: [] }]);
+  },
   /**
    * A spur gear with true involute teeth (20° pressure angle). Gears of the same `module` mesh when their axes are
    * (teeth₁ + teeth₂) × module / 2 apart. `pitch` gives the pitch radius back for placing it.
    */
-  gear: ({ teeth, module = 0.1, samples = 7 }: { teeth: number; module?: number; samples?: number }) => {
+  gear: ({ teeth: asked, module = 0.1, samples: fine = 7 }: { teeth: number; module?: number; samples?: number }) => {
+    if (!(module > 0 && Number.isFinite(module))) throw new KilnError(`A gear needs a module above 0, not ${module}.`);
+    const teeth = whole('outline.gear: teeth', asked, 3, 2000), samples = whole('outline.gear: samples', fine, 2, 64);
     const rp = (teeth * module) / 2, rb = rp * Math.cos(20 * DEG), ra = rp + module * 0.95, rf = rp - module * 1.2;
     const inv = (r: number) => (r <= rb ? 0 : Math.sqrt((r / rb) ** 2 - 1) - Math.atan(Math.sqrt((r / rb) ** 2 - 1)));
     const half = (Math.PI / (2 * teeth)) * 0.96 + inv(rp);
@@ -347,7 +365,9 @@ export const outline = {
     return Object.assign(new Outline([{ outer: points, holes: [] }]), { pitch: rp, root: rf, tip: ra });
   },
   /** `count` windows between radii `inner` and `outer`, separated by spokes `width` wide; `curve` bends them (radians). */
-  spokes: ({ inner, outer, count, width, curve = 0, round = 0.05 }: { inner: number; outer: number; count: number; width: number; curve?: number; round?: number }) => {
+  spokes: ({ inner, outer, count: asked, width, curve = 0, round = 0.05 }: { inner: number; outer: number; count: number; width: number; curve?: number; round?: number }) => {
+    sized('outline.spokes', { inner, outer, width, curve });
+    const count = whole('outline.spokes: count', asked, 1, 720);
     const windows: Island[] = [];
     for (let k = 0; k < count; k++) {
       const a0 = (2 * Math.PI * k) / count, a1 = (2 * Math.PI * (k + 1)) / count;

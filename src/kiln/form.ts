@@ -1,7 +1,7 @@
 // Forms: 3D geometry. Every operation returns a new form; the geometry inside is never changed in place.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { fromSolid, kernel, KilnError, lodge, scoped, tidy, toSolid, type Manifold } from './kernel';
+import { fromSolid, kernel, KilnError, lodge, scoped, sized, tidy, told, toSolid, whole, type Manifold } from './kernel';
 import { beveled, type BevelOptions } from './cage';
 import { sculpted, type Stroke } from './curve';
 import { flipWinding, normals, signedVolume, weld } from './mesh';
@@ -98,7 +98,7 @@ export class Form {
   /** The triangles, as a three.js geometry. Not to be changed: copy it first. */
   get geometry(): THREE.BufferGeometry {
     if (this.shape) return this.shape;
-    if (this.body || this.waiting) this.shape = fromSolid(this.solid());
+    if (this.body || this.waiting) this.shape = told(() => fromSolid(this.solid()));
     else {
       const { from, by } = this.moved!;
       this.shape = from.geometry.clone().applyMatrix4(by);
@@ -260,14 +260,15 @@ export class Form {
    * `along` the direction ('normal', 'radial' from the origin, or an axis). Coincident vertices move together.
    */
   displace({ amount, scale = 1, octaves = 3, seed = 0, along = 'normal' }: { amount: number; scale?: number; octaves?: number; seed?: number; along?: 'normal' | 'radial' | Axis }) {
-    const welded = weld(this.geometry, 1e-5);
+    sized('displace()', { amount, 'the pattern (1 / scale)': 1 / scale });
+    const layers = whole('displace(): octaves', octaves, 1, 16), welded = weld(this.geometry, 1e-5);
     if (along === 'normal') welded.computeVertexNormals();
     const pos = welded.getAttribute('position') as THREE.BufferAttribute;
     const nor = welded.getAttribute('normal') as THREE.BufferAttribute | undefined;
     const p = new THREE.Vector3(), d = new THREE.Vector3();
     for (let i = 0; i < pos.count; i++) {
       p.fromBufferAttribute(pos, i);
-      const n = fbm(p.x / scale + seed * 17.13, p.y / scale, p.z / scale, octaves);
+      const n = fbm(p.x / scale + seed * 17.13, p.y / scale, p.z / scale, layers);
       if (along === 'normal') d.fromBufferAttribute(nor!, i);
       else if (along === 'radial') d.copy(p).normalize();
       else d.set(...AXES[along]);
@@ -330,16 +331,18 @@ export class Form {
   }
 
   // ---- copies ----
+  /** How many copies: together they may have a few million triangles. For more, `repeat` places one part many times. */
+  private copies(name: string, count: number) { return whole(`${name}(): count`, count, 1, Math.max(1, Math.floor(6e6 / Math.max(1, this.triangles)))); }
   /** This form and others as one geometry (no boolean: overlaps stay). */
   merge(...others: Form[]) { return Form.join([this, ...others]); }
   /** `count` copies turned evenly about an axis through the origin. */
   radial(count: number, axis: Axis = 'y') {
-    const spin = (k: number) => new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...AXES[axis]), (2 * Math.PI * k) / count);
-    return Form.join(Array.from({ length: count }, (_, k) => this.placed(spin(k))));
+    const n = this.copies('radial', count), spin = (k: number) => new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(...AXES[axis]), (2 * Math.PI * k) / n);
+    return Form.join(Array.from({ length: n }, (_, k) => this.placed(spin(k))));
   }
   /** `count` copies, each `step` further. */
   array(count: number, step: Vec3) {
-    return Form.join(Array.from({ length: count }, (_, k) => this.move(step[0] * k, step[1] * k, step[2] * k)));
+    return Form.join(Array.from({ length: this.copies('array', count) }, (_, k) => this.move(step[0] * k, step[1] * k, step[2] * k)));
   }
   /** Copies at each point. */
   at(points: Vec3[]) { return Form.join(points.map((p) => this.move(...p))); }
@@ -362,9 +365,11 @@ export class Form {
   /** Fills the inner corners with a radius `r`, like a weld or a casting. The same limits as `round`. */
   fillet(r: number, { segments = 16 }: { segments?: number } = {}) { return this.roll('fillet', r, segments, (own, ball, keep) => keep(own.minkowskiSum(ball)).minkowskiDifference(ball)); }
   private roll(name: string, r: number, segments: number, work: (own: Manifold, ball: Manifold, keep: <M extends { delete(): void }>(m: M) => M) => Manifold) {
-    if (!(r > 0)) return this;
+    if (r <= 0) return this;
+    sized(`${name}()`, { r });
+    const around = whole(`${name}(): segments`, segments, 3, 256);
     if (this.triangles > 6000) throw new KilnError(`${name}() on ${Math.round(this.triangles)} triangles would take very long; round the parts before they get their detail, or give the outline or box a bevel.`);
-    const rolled = this.solve('Rounded edges', [], (own, _, keep) => work(own, keep(kernel('Rounded edges').Manifold.sphere(r, segments)), keep));
+    const rolled = this.solve('Rounded edges', [], (own, _, keep) => work(own, keep(kernel('Rounded edges').Manifold.sphere(r, around)), keep));
     if (!rolled.triangles) throw new KilnError(`${name}(${r}) leaves nothing: the form is thinner than twice that radius.`);
     return rolled;
   }
@@ -386,6 +391,7 @@ export class Form {
   smooth({ angle = 60, detail }: { angle?: number; detail?: number } = {}) {
     const { min, max } = this.bounds;
     const length = detail ?? Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 40;
+    if (!(length > 0)) throw new KilnError(`smooth() needs a detail above zero, not ${length}.`);
     return this.solve('Smoothing', [], (own, _, keep) => keep(keep(own.calculateNormals(angle)).smoothByNormals()).refineToLength(length));
   }
   /** Fewer triangles, nowhere further than `tolerance` from this form. */
@@ -449,7 +455,7 @@ function mesh(vertices: number[], triangles: number[]) {
 export type Cells = number | [number, number];
 const pair = (cells: Cells): [number, number] => {
   const [a, b] = Array.isArray(cells) ? cells : [cells, cells];
-  if (!(a >= 1 && b >= 1)) throw new KilnError(`cells is a whole number from 1, or two of them, not ${JSON.stringify(cells)}.`);
+  if (!(a >= 1 && b >= 1 && a * b <= 4e6)) throw new KilnError(`cells is a whole number from 1, or two of them (together up to 4 million squares), not ${Array.isArray(cells) ? cells.join(' by ') : cells}.`);
   return [Math.round(a), Math.round(b)];
 };
 
@@ -524,19 +530,26 @@ export const form = {
     return all.move(-(min[0] + max[0]) / 2, -min[1], -(min[2] + max[2]) / 2).scale(scale);
   },
   /** A box, centred; `bevel` rounds its edges. */
-  box: (w: number, h: number, d: number, { bevel = 0, segments = 2 }: { bevel?: number; segments?: number } = {}) =>
-    new Form(bevel > 0 ? new RoundedBoxGeometry(w, h, d, segments, Math.min(bevel, w / 2, h / 2, d / 2)) : new THREE.BoxGeometry(w, h, d)),
+  box: (w: number, h: number, d: number, { bevel = 0, segments = 2 }: { bevel?: number; segments?: number } = {}) => {
+    sized('form.box', { w, h, d, bevel });
+    return new Form(bevel > 0 ? new RoundedBoxGeometry(w, h, d, whole('form.box: segments', segments, 1, 256), Math.min(bevel, w / 2, h / 2, d / 2)) : new THREE.BoxGeometry(w, h, d));
+  },
   /** Along y, centred; `top` makes it a cone or frustum. */
-  cylinder: (r: number, h: number, { top = r, segments = 48, bevel = 0 }: { top?: number; segments?: number; bevel?: number } = {}) =>
-    (bevel > 0 ? form.lathe([[0, -h / 2], ...rounded([0, -h / 2], [r, -h / 2], [top, h / 2], bevel), ...rounded([r, -h / 2], [top, h / 2], [0, h / 2], bevel), [0, h / 2]], { segments })
-      : new Form(new THREE.CylinderGeometry(top, r, h, segments))),
+  cylinder: (r: number, h: number, { top = r, segments = 48, bevel = 0 }: { top?: number; segments?: number; bevel?: number } = {}) => {
+    sized('form.cylinder', { r, h, top, bevel });
+    const around = whole('form.cylinder: segments', segments, 3);
+    return bevel > 0 ? form.lathe([[0, -h / 2], ...rounded([0, -h / 2], [r, -h / 2], [top, h / 2], bevel), ...rounded([r, -h / 2], [top, h / 2], [0, h / 2], bevel), [0, h / 2]], { segments: around })
+      : new Form(new THREE.CylinderGeometry(top, r, h, around));
+  },
   /**
    * A screw thread about the y axis, centred: a solid rod of `radius` over the crests, to add to a bolt's head or a
    * jar's neck. For the nut, subtract one that is a little wider, longer than the hole and has no `lead`. `depth` is
    * what a metric thread has for its `pitch`; `lead` narrows the ends so that they find their way in.
    */
-  thread: (radius: number, height: number, { pitch = radius / 4, depth = pitch * 0.5413, segments = 48, lead = true, left = false }: { pitch?: number; depth?: number; segments?: number; lead?: boolean; left?: boolean } = {}) => {
+  thread: (radius: number, height: number, { pitch = radius / 4, depth = pitch * 0.5413, segments: around = 48, lead = true, left = false }: { pitch?: number; depth?: number; segments?: number; lead?: boolean; left?: boolean } = {}) => {
     if (!(pitch > 0 && depth > 0 && radius > depth && height > 0)) throw new KilnError(`A thread needs a pitch, a height and a depth above 0, and a radius larger than its depth; not radius ${radius}, depth ${depth}, pitch ${pitch}, height ${height}.`);
+    const segments = whole('form.thread: segments', around, 3, 1024);
+    whole('form.thread: turns (height / pitch)', height / pitch, 0, 2000);
     // One turn of the profile, from the root up: a quarter flat, a flank, an eighth flat, a flank. Point j + 4 of the last
     // column is point j of the first one, a turn further on.
     const root = radius - depth, shape = [[0, root], [0.25, root], [0.5625, radius], [0.6875, radius]] as const, m = shape.length, turns = Math.ceil(height / 2 / pitch) + 2, rows = 2 * m * turns, from = -pitch * turns; // from the middle, so that threads of any length fit each other
@@ -553,21 +566,30 @@ export const form = {
     const rod = Form.solid(at, faces).intersect(form.lathe(lead ? [[0, -h], [root, -h], [root + slope, -h + slope], [root + slope, h - slope], [root, h], [0, h]] : [[0, -h], [wide, -h], [wide, h], [0, h]], { segments }));
     return left ? rod.mirror('x') : rod;
   },
-  sphere: (r: number, { segments = 48 } = {}) => new Form(new THREE.SphereGeometry(r, segments, Math.max(8, Math.round(segments / 2)))),
+  sphere: (r: number, { segments = 48 } = {}) => {
+    sized('form.sphere', { r });
+    const around = whole('form.sphere: segments', segments, 3, 2048);
+    return new Form(new THREE.SphereGeometry(r, around, Math.max(8, Math.round(around / 2))));
+  },
   /** A geodesic ball: the start for rocks, bushes and clouds (`displace` it). */
-  blob: (r: number, { detail = 2 } = {}) => new Form(new THREE.IcosahedronGeometry(r, detail)),
+  blob: (r: number, { detail = 2 } = {}) => { sized('form.blob', { r }); return new Form(new THREE.IcosahedronGeometry(r, whole('form.blob: detail', detail, 0, 200))); },
   /** In the xy plane. */
-  torus: (radius: number, tube: number, { segments = 96, sides = 24 } = {}) => new Form(new THREE.TorusGeometry(radius, tube, sides, segments)),
-  capsule: (r: number, length: number, { segments = 24 } = {}) => new Form(new THREE.CapsuleGeometry(r, length, 8, segments)),
+  torus: (radius: number, tube: number, { segments = 96, sides = 24 } = {}) => {
+    sized('form.torus', { radius, tube });
+    return new Form(new THREE.TorusGeometry(radius, tube, whole('form.torus: sides', sides, 3, 512), whole('form.torus: segments', segments, 3)));
+  },
+  capsule: (r: number, length: number, { segments = 24 } = {}) => { sized('form.capsule', { r, length }); return new Form(new THREE.CapsuleGeometry(r, length, 8, whole('form.capsule: segments', segments, 3))); },
   /**
    * Turns a profile of [radius, height] points about the y axis (or `axis`). A profile that starts and ends on the
    * axis is a closed solid; `closed` joins the last point to the first (a ring); `smooth` puts that many points along
    * a curve through each pair. An open profile (a bowl, a bulb's glass) is a surface that faces away from the axis.
    */
   lathe: (profile: Vec2[], { segments = 64, closed = false, smooth = 0, axis = 'y' }: { segments?: number; closed?: boolean; smooth?: number; axis?: Axis } = {}) => {
-    let points = smooth > 0 ? spline(profile, smooth) : profile;
+    if (profile.length < 2) throw new KilnError('A lathe needs a profile of at least two points.');
+    profile.forEach(([r, y], i) => sized(`form.lathe: point ${i + 1}`, { r, y }));
+    let points = smooth > 0 ? spline(profile, whole('form.lathe: smooth', smooth, 1, 256)) : profile;
     if (closed) points = [...points, points[0]!];
-    const g = new Form(weld(new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), segments)));
+    const g = new Form(weld(new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), whole('form.lathe: segments', segments, 3))));
     const ends = points[0]![0] <= 1e-9 && points[points.length - 1]![0] <= 1e-9;
     if (closed || ends) outward(g);
     else {
@@ -582,7 +604,8 @@ export const form = {
    * A round wire through `points`: `radius` is one number or one per point. Rings are carried along the path without
    * twisting. Ends are capped unless `closed` (a loop).
    */
-  tube: (points: Vec3[], radius: number | number[], { sides = 8, closed = false }: { sides?: number; closed?: boolean } = {}) => {
+  tube: (points: Vec3[], radius: number | number[], { sides: around = 8, closed = false }: { sides?: number; closed?: boolean } = {}) => {
+    const sides = whole('form.tube: sides', around, 3, 1024);
     const n = points.length;
     if (n < 2) throw new KilnError('A tube needs at least two points.');
     const pts = points.map((p) => new THREE.Vector3(...p));
@@ -662,6 +685,7 @@ export const form = {
    * counter-clockwise, seen from where the rows are heading, face outwards.
    */
   loft: (rows: Vec3[][], { caps = false, closed = false }: { caps?: boolean; closed?: boolean } = {}) => {
+    if (rows.length < 2 || rows[0]!.length < 2) throw new KilnError('A loft needs at least two rows of at least two points.');
     const m = rows[0]!.length;
     if (rows.some((r) => r.length !== m)) throw new KilnError('Every row of a loft needs the same number of points.');
     const verts = rows.flat().flat(), tris: number[] = [];
@@ -688,6 +712,7 @@ export const form = {
   },
   /** A flat polygon (concave is fine; points without a z lie on z = 0), facing the way its points turn counter-clockwise; `thicken` it into a plate. */
   polygon: (corners: (Vec2 | Vec3)[]) => {
+    if (corners.length < 3) throw new KilnError('A polygon needs at least three corners.');
     const points = corners.map(([x, y, z = 0]): Vec3 => [x, y, z]);
     const n = new THREE.Vector3();
     points.forEach((p, i) => {

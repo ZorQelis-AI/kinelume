@@ -38,7 +38,9 @@ export function resampled(sound: Stereo, ratio: number): Stereo {
 function trackSound(track: ScoreTrack, seed: number, length: number, hits: Map<string, number[]>, sample: Stereo | null): Stereo {
   const out = silence(length), rng = random(seed), made = new Map<string, Stereo>(), own = track.instrument !== 'sample' && track.instrument !== 'effect' ? track.instrument : null, drum = !!own && LEVELS[own][1];
   let before: { pitch: number; end: number } | null = null;
-  track.notes.forEach(([at, seconds, pitch, velocity], n) => {
+  track.notes.forEach(([at, written, pitch, velocity], n) => {
+    // What lies past the end is not worked out (a drone may be written to last for ever).
+    const seconds = Math.min(written, Math.max(0.01, length / RATE - at + 2));
     // Nobody plays exactly on time or equally hard twice.
     const late = (rng() - 0.42) * 0.018 * track.human, hard = Math.min(1, Math.max(0.02, velocity * (1 + (rng() - 0.5) * 0.24 * track.human)));
     const start = Math.max(0, Math.round((at + late) * RATE));

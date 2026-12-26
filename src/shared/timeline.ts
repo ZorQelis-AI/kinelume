@@ -9,6 +9,8 @@ import type {
 
 /** "Stays until the end". The document crosses into the browser as JSON, which cannot hold Infinity. */
 export const FOREVER = 1e9;
+/** In seconds. Longer is a slip of the pen: milliseconds, or frames. */
+const LONGEST = 12 * 3600;
 
 /** Keyframes for a named entrance (`out = false`) or exit (`out = true`). */
 export function preset(
@@ -129,7 +131,9 @@ export function parseCue(value: string): { name: string; offset: number } | null
 /** Seconds from the start of the video for a number of seconds or a cue such as "title.land+0.5"; throws when there is no such cue. */
 export function momentOf(doc: Pick<VideoDoc, 'cues'>, value: number | string): number {
   if (typeof value === 'number') return value;
-  if (/^\s*(\d+(\.\d+)?|\.\d+)\s*$/.test(value)) return Number(value);
+  const seconds = value.trim() ? Number(value) : NaN;
+  if (seconds < 0) throw new Error(`${value.trim()} is before the start of the video; times count from 0.`);
+  if (Number.isFinite(seconds)) return seconds;
   const cue = parseCue(value);
   const base = cue ? doc.cues[cue.name] : undefined;
   if (base === undefined) throw new Error(`Unknown time or cue "${value}". Known cues: ${Object.keys(doc.cues).filter((k) => !k.startsWith('beat.')).join(', ')}, beat.<n>`);
@@ -146,6 +150,7 @@ export class ValidationError extends Error {
 export const TRANSITIONS = ['fade', 'dip', 'wipe', 'push', 'zoom', 'iris', 'slide', 'blur', 'whip', 'dissolve', 'glitch', 'ripple', 'blinds', 'clock'];
 /** Properties that do nothing at 1; the others do nothing at 0. */
 const ONES: readonly Prop[] = ['scale', 'scaleX', 'scaleY', 'opacity', 'reveal'];
+const EFFECT_NAMES = ['bloom', 'grain', 'vignette', 'aberration', 'exposure', 'contrast', 'saturation', 'temperature', 'halation', 'letterbox', 'grade', 'lut', 'lutAmount'];
 const PRESETS = ['none', 'fade', 'rise', 'drop', 'left', 'right', 'scale', 'pop', 'blur', 'reveal', 'tilt'];
 const BACKDROPS = ['gradient', 'aurora', 'grid', 'spotlight'];
 const PARTICLES = ['dust', 'bokeh', 'confetti', 'sparks'];
@@ -183,8 +188,19 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
   };
   const effects = (e: Effects, scene: string): Effects => {
     for (const key of ['halation', 'letterbox'] as const) if (e[key] !== undefined && !(Number.isFinite(e[key]) && e[key] >= 0)) { bad(`The effect ${key} is ${JSON.stringify(e[key])}: use a number${key === 'letterbox' ? ' like 2.39 (width by height)' : ' from 0 to 1'}.`, scene); delete e[key]; }
+    for (const key of ['bloom', 'grain', 'vignette', 'aberration', 'exposure', 'contrast', 'saturation', 'temperature'] as const) number(e, key, 0, 'The effects', scene);
+    number(e, 'lutAmount', 1, 'The effects', scene);
+    const strange = Object.keys(e).filter((key) => !EFFECT_NAMES.includes(key));
+    if (strange.length) findings.push({ level: 'warning', code: 'invalid-value', scene, message: `There is no effect "${strange.join('", "')}", so it does nothing.`, fix: `The effects: ${EFFECT_NAMES.join(', ')}.` });
     if (e.grade && !graded(e.grade, 'The grade', scene)) delete e.grade;
     return e;
+  };
+  /** A plain number that the compositor is handed as it is. What JSON cannot hold (NaN, Infinity) arrives as null. */
+  const number = <T extends object>(holder: T, key: keyof T & string, otherwise: number, what: string, scene?: string, element?: string, [least, most] = [-Infinity, Infinity]) => {
+    const v = holder[key] as unknown;
+    if (v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= least && v <= most)) return;
+    bad(`${what}: ${key} is ${v === null ? 'not a finite number' : JSON.stringify(v)}${typeof v === 'number' ? `: use ${most === Infinity ? `${least} or more` : `${least} to ${most}`}` : ''}.`, scene, element);
+    holder[key] = otherwise as T[keyof T & string];
   };
   const triple = (v: Vec3 | undefined, what: string, scene: string, element: string) => {
     if (v) for (const k of [0, 1, 2] as const) checked(v, k, 0, `${what} ${'xyz'[k]}`, scene, element);
@@ -211,12 +227,17 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
   // depend on where in the video it stands. The authored clock keeps running underneath, so rounding never adds up.
   let clock = 0;
   let edge = 0;
+  const names = new Set<string>();
   const spans: { first: number; frames: number }[] = [];
   const starts = raw.scenes.map((s) => {
     if (!Number.isFinite(s.duration) || s.duration <= 0) {
       bad(`Scene "${s.id}" needs a duration above zero, not ${s.duration}; 1 second is used instead.`, s.id);
       s.duration = 1;
     }
+    if (s.duration > LONGEST) { bad(`Scene "${s.id}" lasts ${s.duration} seconds; the longest scene is ${LONGEST / 3600} hours.`, s.id); s.duration = 1; }
+    // Its cues, its sounds and the pictures of its elements go by its name.
+    if (names.has(s.id)) findings.push({ level: 'error', code: 'duplicate-id', scene: s.id, message: `Two scenes are called "${s.id}": one would be drawn with the pictures of the other.`, fix: 'Give each scene its own id.' });
+    names.add(s.id);
     if (s.transition?.type === 'glsl' && !/\bvec4\s+transition\s*\(\s*vec2/.test(s.transition.glsl ?? '')) {
       bad('A glsl transition needs `glsl` with a function `vec4 transition(vec2 uv)`.', s.id, undefined, 'Import the shader: import melt from "./melt.glsl"; transition={{ type: "glsl", glsl: melt }}.');
       s.transition = null;
@@ -227,12 +248,27 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
       bad(`Unknown transition "${s.transition.type}".`, s.id, undefined, `Use one of: ${TRANSITIONS.join(', ')}.`);
       s.transition = null;
     }
-    if (s.transition && !(s.transition.duration > 0)) s.transition.duration = 0.6;
+    if (s.transition && !(s.transition.duration > 0)) { bad(`The transition into "${s.id}" needs a duration above zero.`, s.id); s.transition.duration = 0.6; }
+    if (s.transition?.direction && !['left', 'right', 'up', 'down'].includes(s.transition.direction)) { bad(`Unknown direction "${s.transition.direction}".`, s.id, undefined, 'Use left, right, up or down.'); delete s.transition.direction; }
+    // It would still be going on when its scene is over.
+    if (s.transition && edge > 0 && s.transition.duration > s.duration + 1e-6) {
+      findings.push({ level: 'warning', code: 'invalid-value', scene: s.id, message: `The transition into "${s.id}" takes ${s.transition.duration} s, but the scene lasts only ${s.duration} s; it is shortened to that.`, fix: 'Make the transition shorter or the scene longer.' });
+      s.transition.duration = s.duration;
+    }
     for (const key of ['x', 'y', 'scale', 'rotate'] as const) checked(s.camera, key, key === 'scale' ? 1 : 0, `The camera's ${key}`, s.id);
     for (const layer of s.layers) {
       if (layer.kind === 'backdrop' && !BACKDROPS.includes(layer.type)) bad(`Unknown backdrop "${layer.type}".`, s.id, layer.id, `Use one of: ${BACKDROPS.join(', ')}.`);
       if (layer.kind === 'particles' && !PARTICLES.includes(layer.type)) bad(`Unknown particle type "${layer.type}".`, s.id, layer.id, `Use one of: ${PARTICLES.join(', ')}.`);
       if (layer.kind === 'backdrop' || layer.kind === 'particles') {
+        number(layer, 'speed', 1, `The ${layer.kind}`, s.id, layer.id);
+        if (layer.kind === 'backdrop') number(layer, 'intensity', 1, 'The backdrop', s.id, layer.id);
+        else {
+          number(layer, 'count', 160, 'The particles', s.id, layer.id, [0, 200_000]);
+          layer.count = Math.floor(layer.count);
+          number(layer, 'size', 1, 'The particles', s.id, layer.id, [0, 1000]);
+          number(layer, 'seed', 1, 'The particles', s.id, layer.id);
+          number(layer, 'at', 0, 'The particles', s.id, layer.id);
+        }
         if (!layer.colors.length) layer.colors = [theme.colors.text, theme.colors.accent, theme.colors.accent2];
       }
       if (layer.kind === '3d') {
@@ -399,6 +435,10 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
   }));
 
   const audio = [...raw.audio, ...raw.scenes.flatMap((s) => s.audio)].map((a) => {
+    const name = `The sound ${a.src ?? a.sound ?? a.style ?? a.bus ?? a.type}`;
+    for (const [key, otherwise] of [['gain', 1], ['pan', 0], ['pitch', 0], ['from', 0], ['fadeIn', 0], ['fadeOut', 0], ['seed', 1]] as const) number(a, key, otherwise, name, a.scene ?? undefined);
+    if (a.arc?.some((p) => !Number.isFinite(p?.[0]) || !Number.isFinite(p?.[1]))) { bad(`${name}: arc is a list of [position, energy] pairs, both from 0 to 1.`, a.scene ?? undefined); delete a.arc; }
+    if (a.volume?.some((p) => !Number.isFinite(p?.[0]) || !Number.isFinite(p?.[1]))) bad(`${name}: volume is a list of [seconds, level] points.`, a.scene ?? undefined);
     const wrong = speedProblem(a.speed);
     if (!wrong) return a;
     bad(`The speed of ${a.src ?? a.type} ${wrong}.`, a.scene ?? undefined);

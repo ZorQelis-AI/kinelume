@@ -5,7 +5,7 @@
 //   const wolf = part(body.mesh({ detail: 96 }), finish.matte('#777'), { smooth: 80 });
 import * as THREE from 'three';
 import { Form, turn, type Axis } from './form';
-import { fromSolid, kernel, KilnError, scoped } from './kernel';
+import { fromSolid, kernel, KilnError, scoped, whole } from './kernel';
 import { fieldOf } from './solid';
 import type { Vec3 } from './outline';
 
@@ -101,7 +101,7 @@ export class Field {
     const { Manifold: Solid } = kernel('Distance fields');
     const size = this.box.max.map((v, i) => v - this.box.min[i]!);
     if (size.some((s) => !(s > 0)) || size.some((s) => !Number.isFinite(s))) throw new KilnError('This field is empty: its parts do not overlap.');
-    const n = Math.max(8, Math.min(400, detail)), edge = Math.max(...size) / n;
+    const n = Math.max(8, Math.min(400, whole('mesh(): detail', detail, 1))), edge = Math.max(...size) / n;
     const { at } = this, space = grown(this.box, edge * 1.5);
     return scoped((keep) => {
       const solid = keep(Solid.levelSet(near(at, space, edge), space, edge));

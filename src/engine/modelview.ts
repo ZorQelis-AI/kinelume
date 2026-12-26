@@ -124,13 +124,13 @@ export async function viewModel(path: string, options: ViewModelOptions = {}): P
   let browser: Promise<Browser> | null = null;
   try {
     if (!await contained(project, src)) throw new Error(`${file} is not a project file.`);
-    browser = launch({ gpu: true, gl });
+    server = await serve({ project, build: work, cache: work, segments: work, modules: [join(project, 'node_modules'), ...FRAMEWORK_MODULES] });
+    browser = launch({ gpu: true, gl, server: server.url });
     browser.catch(() => {});
     const [{ code, findings: notes }] = await Promise.all([bundleWorld(project, src, file, { allowPaths, model: true }), bundlePages(work)]);
     notes.forEach(note);
     const script = `model-${randomBytes(4).toString('hex')}.js`;
     await writeFile(join(work, script), code);
-    server = await serve({ project, build: work, cache: work, segments: work, modules: [join(project, 'node_modules'), ...FRAMEWORK_MODULES] });
     const page = await openPage(await browser, `${server.url}/comp.html`, { note, log });
     await until(page, 'typeof window.__setup === "function"');
     await page.addScriptTag({ url: `/build/${script}` });
