@@ -3,7 +3,7 @@
 // Clark's subdivision, with sharp and half-sharp edges). `bevel()` rounds the edges of any flat-sided body.
 import * as THREE from 'three';
 import { Form, type Axis } from './form';
-import { KilnError } from './kernel';
+import { KilnError, sized, whole } from './kernel';
 import { weld } from './mesh';
 import type { Vec3 } from './outline';
 
@@ -244,6 +244,7 @@ export class Cage {
    */
   smooth(levels = 2): Form {
     let d: Data = this.data;
+    levels = whole('smooth(): levels', levels, 0, 12);
     const count = d.faces.length * 4 ** levels;
     if (count > 1.5e6) throw new KilnError(`smooth(${levels}) would make ${Math.round(count / 1e6)} million faces; use fewer levels.`);
     for (let i = 0; i < levels; i++) d = subdivided(d);
@@ -366,7 +367,8 @@ const made = (points: Vec3[], faces: number[][], tags = faces.map(() => '')): Ca
 export const cage = {
   /** A block, centred; `cells` divides its sides, for more to pull on. */
   box(w: number, h: number, d: number, { cells = [1, 1, 1] as Vec3 | number }: { cells?: Vec3 | number } = {}): Cage {
-    const n = typeof cells === 'number' ? [cells, cells, cells] : cells, size = [w, h, d], points: Vec3[] = [], faces: number[][] = [], known = new Map<string, number>();
+    sized('cage.box', { w, h, d });
+    const n = (Array.isArray(cells) ? cells : [cells, cells, cells]).map((c) => whole('cage.box: cells', c, 1, 256)), size = [w, h, d], points: Vec3[] = [], faces: number[][] = [], known = new Map<string, number>();
     const at = (i: number, j: number, k: number) => {
       const key = `${i},${j},${k}`;
       let v = known.get(key);
@@ -384,7 +386,9 @@ export const cage = {
     return made(points, faces);
   },
   /** An upright prism of `sides`, divided into `rings` along its height. */
-  cylinder(r: number, h: number, { sides = 8, rings = 1, top = r }: { sides?: number; rings?: number; top?: number } = {}): Cage {
+  cylinder(r: number, h: number, { sides: around = 8, rings: along = 1, top = r }: { sides?: number; rings?: number; top?: number } = {}): Cage {
+    sized('cage.cylinder', { r, h, top });
+    const sides = whole('cage.cylinder: sides', around, 3, 1024), rings = whole('cage.cylinder: rings', along, 1, 1024);
     const points: Vec3[] = [], faces: number[][] = [];
     for (let i = 0; i <= rings; i++) for (let k = 0; k < sides; k++) { const a = (2 * Math.PI * k) / sides, s = r + (top - r) * (i / rings); points.push([Math.sin(a) * s, (i / rings - 0.5) * h, Math.cos(a) * s]); }
     for (let i = 0; i < rings; i++) for (let k = 0; k < sides; k++) { const n = (k + 1) % sides; faces.push([i * sides + k, i * sides + n, (i + 1) * sides + n, (i + 1) * sides + k]); }
@@ -393,7 +397,8 @@ export const cage = {
   },
   /** A flat sheet on y = 0, facing up. */
   sheet(w: number, d: number, { cells = [1, 1] as [number, number] }: { cells?: [number, number] } = {}): Cage {
-    const [n, m] = cells, points: Vec3[] = [], faces: number[][] = [];
+    sized('cage.sheet', { w, d });
+    const [n, m] = cells.map((c) => whole('cage.sheet: cells', c, 1, 1024)) as [number, number], points: Vec3[] = [], faces: number[][] = [];
     for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) points.push([(i / n - 0.5) * w, 0, (j / m - 0.5) * d]);
     for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i; faces.push([a, a + n + 1, a + n + 2, a + 1]); }
     return made(points, faces);
@@ -485,6 +490,7 @@ function chooser(only: Edges | undefined, form: Form): (a: Vec3, b: Vec3) => boo
  */
 export function beveled(form: Form, width: number, { angle = 25, segments = 2, only }: BevelOptions = {}): Form {
   if (!(width > 0)) return form;
+  segments = whole('bevel(): segments', segments, 1, 64);
   const { points, loops, normals } = polygons(form);
   interface Corner { face: number; loop: number; i: number; v: number; at: Vec3 }
   /** Which corner of a face an edge starts at, by "from > to" as the face runs. */

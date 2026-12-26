@@ -8,7 +8,7 @@ const STAMP = String.raw`(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})`;
 const seconds = (h: string | undefined, m: string, s: string, ms: string) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s) + Number(ms.padEnd(3, '0')) / 1000;
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', nbsp: ' ', quot: '"', apos: "'", lrm: '', rlm: '' };
 /** Text without tags (`<i>`, `<c.red>`), positions (`{\an8}`) and entities. */
-const plain = (text: string) => text.replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(\w+);/g, (all, name: string) => ENTITIES[name] ?? all).replace(/\s+/g, ' ').trim();
+const plain = (text: string) => text.replace(/<[^>]*>|\{\\[^}]*\}/g, '').replace(/&(?:#(x[\da-f]{1,6}|\d{1,7})|(\w+));/gi, (all, code: string | undefined, name: string) => { if (!code) return ENTITIES[name] ?? all; const n = Number(code.replace(/^x/i, '0x')); return n > 31 && n < 0x110000 ? String.fromCodePoint(n) : ''; }).replace(/\s+/g, ' ').trim();
 
 /** Shares a stretch of time between words by their length: close to how they are spoken. */
 function spread(text: string, from: number, to: number): CaptionWord[] {

@@ -86,7 +86,7 @@ function apply(sound: Stereo, e: AudioEffect): Stereo {
       return sound;
     }
     case 'saturate': { const k = 1 + (e.amount ?? 0.3) * 8, even = Math.tanh(k); for (const c of sound) for (let i = 0; i < n; i++) { const x = c[i]!; c[i] = (Math.tanh(k * (x + 0.04 * k * x * x)) / even) * (0.55 + 0.45 / k ** 0.5); } return sound; }
-    case 'crush': { const { bits = 8, hold = 1 } = e, steps = 2 ** (bits - 1); for (const c of sound) { let last = 0; for (let i = 0; i < n; i++) { if (i % hold === 0) last = Math.round(c[i]! * steps) / steps; c[i] = last; } } return sound; }
+    case 'crush': { const { bits = 8 } = e, hold = Math.round(e.hold ?? 1), steps = 2 ** (bits - 1); for (const c of sound) { let last = 0; for (let i = 0; i < n; i++) { if (i % hold === 0) last = Math.round(c[i]! * steps) / steps; c[i] = last; } } return sound; }
     case 'delay': { const { seconds: gap = 0.3, feedback = 0.35, mix = 0.3 } = e, out: Stereo = [padded(sound[0], gap * 6), padded(sound[1], gap * 6)]; pingPong(out, gap, feedback, mix); return out; }
     case 'reverb': {
       const { mix = 0.25 } = e, room = reverb([padded(sound[0], e.seconds), padded(sound[1], e.seconds)], { seconds: e.seconds, size: e.size, damp: e.damp, before: e.before });
@@ -100,10 +100,17 @@ function apply(sound: Stereo, e: AudioEffect): Stereo {
     default: throw new Error(`There is no sound effect of type "${(e as { type: string }).type}" for \`fx\`. Use ${EFFECT_TYPES.join(', ')}, or a chain: ${Object.keys(CHAINS).join(', ')} (${seconds.toFixed(1)} s of sound).`);
   }
 }
+/** What each setting may be. Outside of this a filter howls, an echo grows for ever, or nothing is heard at all. */
+const RANGES: Record<string, [least: number, most: number]> = {
+  hz: [0.01, 24000], q: [0.05, 100], gain: [-60, 40], threshold: [-120, 0], ratio: [1, 1000], knee: [0, 60], makeup: [-60, 40], range: [-120, 0], ceiling: [-60, 0], attack: [0, 10], release: [0, 10],
+  bits: [1, 24], hold: [1, 4800], feedback: [0, 0.98], mix: [0, 2], size: [0, 2], damp: [20, 24000], before: [0, 2], depth: [0, 0.05], amount: [0, 4],
+};
 /** One value that is not a number would silence the whole mix, and an echo of an hour would fill the memory: better said. */
 function sensible(e: AudioEffect): AudioEffect {
   const number = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   for (const [name, v] of Object.entries(e)) {
+    const [least, most] = RANGES[name] ?? [-Infinity, Infinity];
+    if (number(v) && !((v as number) >= least && (v as number) <= most)) throw new Error(`"${name}" of the sound effect "${e.type}" is ${v}: use ${least} to ${most}.`);
     if (name === 'type' || v === undefined || number(v) || (name === 'hz' && Array.isArray(v) && v.length && v.every((p) => Array.isArray(p) && number(p[0]) && number(p[1])))) continue;
     throw new Error(`"${name}" of the sound effect "${e.type}" is ${JSON.stringify(v)}: use a number${name === 'hz' ? ', or [seconds, hz] points' : ''}.`);
   }

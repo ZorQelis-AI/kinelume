@@ -53,7 +53,7 @@ test('an edit is shown clip by clip: forwards, backwards and still, graded, with
 });
 
 test('the cutting table: dragged, split and undone in the page, written to the file, closed to strangers', { timeout: 240_000 }, async () => {
-  const dir = project('table'), preview = await startPreview(join(dir, 'video.tsx')), browser = await launch({ gpu: true });
+  const dir = project('table'), preview = await startPreview(join(dir, 'video.tsx')), browser = await launch({ gpu: true, server: preview.url });
   const cut = () => JSON.parse(readFileSync(join(dir, 'cut.json'), 'utf8')) as Edit, clip = (id: string) => cut().tracks.flatMap((t) => t.clips).find((c) => c.id === id);
   const until = async (what: string, ok: () => boolean | Promise<boolean>) => { for (const end = performance.now() + 30_000; performance.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await ok()) return; assert.fail(`timed out waiting: ${what}`); };
   const state = async () => (await (await fetch(`${preview.url}/state`)).json()) as PreviewState;

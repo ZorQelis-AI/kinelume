@@ -6,6 +6,7 @@ import { copyFile, mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { RATE, loudnessOf, type Stereo } from '../audio/dsp';
+import { plainly } from './errors';
 import { FOOTAGE } from './footage';
 
 const run = promisify(execFile);
@@ -15,7 +16,7 @@ const SOUND = /\.(wav|mp3|ogg|oga|opus|flac|m4a|aac|aif|aiff|caf|wma)$/i, PICTUR
 const MODEL = /\.(glb|gltf|fbx|obj|stl|ply|usdz)$/i, FONT = /\.(ttf|otf|woff2?)$/i, WORDS = /\.(srt|vtt)$/i;
 
 const media = async (file: string) => {
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,nb_frames:stream_tags=alpha_mode', '-of', 'json', file], { windowsHide: true });
+  const { stdout } = await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,nb_frames:stream_tags=alpha_mode', '-of', 'json', file], { windowsHide: true }).catch(plainly);
   return JSON.parse(stdout) as { format: { duration?: string }; streams: { codec_type: string; codec_name: string; width?: number; height?: number; r_frame_rate?: string; pix_fmt?: string; tags?: Record<string, string> }[] };
 };
 const seconds = (text?: string) => (Number.isFinite(Number(text)) ? `${Number(Number(text).toFixed(2))} s` : 'unknown length');
@@ -60,7 +61,7 @@ export function tempoOf([left, right]: Stereo): { bpm: number; first: number } |
 }
 
 async function heard(file: string): Promise<Stereo> {
-  const { stdout } = await run('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', '-i', file, '-t', '90', '-vn', '-f', 'f32le', '-ac', '2', '-ar', String(RATE), '-'], { windowsHide: true, encoding: 'buffer', maxBuffer: 1 << 28 });
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', '-i', file, '-t', '90', '-vn', '-f', 'f32le', '-ac', '2', '-ar', String(RATE), '-'], { windowsHide: true, encoding: 'buffer', maxBuffer: 1 << 28 }).catch(plainly);
   const n = Math.floor(stdout.length / 8), out: Stereo = [new Float32Array(n), new Float32Array(n)];
   for (let i = 0; i < n; i++) { out[0][i] = stdout.readFloatLE(i * 8); out[1][i] = stdout.readFloatLE(i * 8 + 4); }
   return out;
@@ -69,7 +70,12 @@ async function heard(file: string): Promise<Stereo> {
 /** The tempo of a recording, from its first minute and a half. */
 export const tempoIn = async (file: string) => tempoOf(await heard(file));
 
-const tidy = (name: string) => name.normalize('NFKD').replace(/[^\w.%-]+/g, '-').replace(/-+/g, '-').replace(/^-|-(?=\.\w+$)/g, '') || 'file';
+/** A name that works on every system and in every address: letters of any script stay, Latin ones without their accents. */
+export const tidy = (name: string) => {
+  const end = /\.[a-z0-9]+$/i.exec(name)?.[0] ?? '';
+  const stem = name.slice(0, name.length - end.length).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+  return (stem.replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-').replace(/-{2,}/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'file') + end.toLowerCase();
+};
 const digest = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex');
 
 /** Copies one file in; the same file twice is kept once, and another file of that name is never overwritten. */
@@ -87,7 +93,8 @@ async function bring(from: string, folder: string, name = tidy(basename(from))):
 /** The files a 3D model names: buffers, pictures, materials. Only those in its own folder or below come along. */
 async function companions(file: string): Promise<string[]> {
   const home = dirname(file), found = new Set<string>();
-  const add = async (name: string) => { const path = join(home, decodeURIComponent(name.replace(/\\/g, '/'))); if (!relative(home, path).startsWith('..') && await stat(path).then((s) => s.isFile(), () => false)) { found.add(path); return path; } return null; };
+  const plain = (name: string) => { try { return decodeURIComponent(name); } catch { return name; } };
+  const add = async (name: string) => { const path = join(home, plain(name.replace(/\\/g, '/'))); if (!relative(home, path).startsWith('..') && await stat(path).then((s) => s.isFile(), () => false)) { found.add(path); return path; } return null; };
   if (/\.gltf$/i.test(file)) { const json = JSON.parse(await readFile(file, 'utf8')) as { buffers?: { uri?: string }[]; images?: { uri?: string }[] }; for (const { uri } of [...(json.buffers ?? []), ...(json.images ?? [])]) if (uri && !uri.startsWith('data:')) await add(uri); }
   if (/\.obj$/i.test(file)) for (const [, library] of (await readFile(file, 'utf8')).matchAll(/^mtllib\s+(.+?)\s*$/gm)) {
     const path = await add(library!);
@@ -95,6 +102,22 @@ async function companions(file: string): Promise<string[]> {
   }
   if (/\.fbx$/i.test(file)) { const text = (await readFile(file)).toString('latin1'); for (const name of await readdir(home)) if (/\.(png|jpe?g|tga|bmp|tiff?)$/i.test(name) && text.includes(name)) found.add(join(home, name)); }
   return [...found];
+}
+
+/**
+ * Copies a model and the files that it names into a folder of their own, where its paths go on working. Half of all
+ * downloads are called scene.gltf: another model of that name gets another folder, the same one its old place.
+ */
+async function bringModel(file: string, extra: string[], project: string): Promise<string> {
+  const name = tidy(basename(file)), stem = name.slice(0, name.length - extname(name).length);
+  for (let n = 1; ; n++) {
+    const folder = join(project, 'models', n === 1 ? stem : `${stem}-${n}`);
+    const copies = [[file, join(folder, name)], ...extra.map((other) => [other, join(folder, relative(dirname(file), other))])] as [string, string][];
+    const there = await Promise.all(copies.map(async ([from, to]) => { const [a, b] = await Promise.all([stat(from), stat(to).catch(() => null)]); return b ? (a.size === b.size && await digest(from) === await digest(to) ? 'same' : 'other') : 'free'; }));
+    if (there.includes('other')) continue;
+    for (const [i, [from, to]] of copies.entries()) if (there[i] === 'free') { await mkdir(dirname(to), { recursive: true }); await copyFile(from, to); }
+    return copies[0]![1];
+  }
 }
 
 /** Brings one file (or a folder of numbered pictures) into a project. */
@@ -121,8 +144,7 @@ export async function addAsset(project: string, file: string): Promise<Added> {
   }
   if (WORDS.test(file)) { const path = await put('captions'); return { path, kind: 'captions', about: `${(await readFile(file, 'utf8')).split('-->').length - 1} lines`, use: `import talk from './${path}';  <Captions source={talk} />` }; }
   if (MODEL.test(file)) {
-    const extra = await companions(file), folder = extra.length ? join('models', tidy(basename(file, extname(file)))) : 'models', path = await put(folder);
-    for (const other of extra) { const to = join(project, folder, relative(dirname(file), other)); await mkdir(dirname(to), { recursive: true }); await copyFile(other, to); }
+    const extra = await companions(file), path = extra.length ? within(await bringModel(file, extra, project)) : await put('models');
     return { path, kind: '3D model', about: `${(info.size / 1e6).toFixed(1)} MB${extra.length ? `, with ${extra.length} file${extra.length > 1 ? 's' : ''} it needs` : ''}`, use: `<Scene3D ground={0}><Gltf src="${path}" fit={2} /></Scene3D>` };
   }
   if (FONT.test(file)) { const path = await put('fonts'), family = basename(file, extname(file)).replace(/[-_](regular|bold|medium|light|variable.*|\d+)$/i, '').replace(/[-_]/g, ' '); return { path, kind: 'font', about: family, use: `@font-face { font-family: '${family}'; src: url('/project/${path}'); }` }; }
@@ -138,7 +160,7 @@ export async function addAsset(project: string, file: string): Promise<Added> {
     const name = `${tidy(basename(file, extname(file)))}.png`, folder = join(project, 'images');
     await mkdir(folder, { recursive: true });
     if (await stat(join(folder, name)).catch(() => null)) throw new Error(`images/${name} is there already. Rename one of them.`);
-    await run('ffmpeg', ['-v', 'error', '-n', '-protocol_whitelist', 'file', '-i', file, '-frames:v', '1', join(folder, name)], { windowsHide: true });
+    await run('ffmpeg', ['-v', 'error', '-n', '-protocol_whitelist', 'file', '-i', file, '-frames:v', '1', join(folder, name)], { windowsHide: true }).catch(plainly);
     const { streams } = await media(join(folder, name));
     return { path: `images/${name}`, kind: 'picture', about: `${streams[0]?.width} × ${streams[0]?.height}, converted to PNG`, use: `<img src={asset('images/${name}')} />` };
   }

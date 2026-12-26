@@ -26,15 +26,17 @@ import { cachedMesh } from './model';
 import { HEAVY } from './findings';
 import { openPage, until } from './page';
 import { isLarge, OutputError, planOutput, segmentEncoder, type OutputPlan, type OutputRequest } from './output';
-import { FRAMEWORK_MODULES } from './paths';
+import { FRAMEWORK, FRAMEWORK_MODULES } from './paths';
 import { contained, inside, serve } from './server';
 import { NUMBERED, converting, numberedKey } from './footage';
 import { mediaFile } from '../shared/media';
 import { ffmpegEncoders, openSink, segmentName, type Sink } from './sinks';
+import { trimCache, used } from './tidy';
 
 export { SessionError, SIZES, type SizeName } from './errors';
 
-const ENGINE = 'kinelume-0.4';
+/** Photographs of one version of KineLume are never taken for those of another. */
+const ENGINE = `kinelume-${(JSON.parse(readFileSync(join(FRAMEWORK, 'package.json'), 'utf8')) as { version: string }).version}`;
 /** A step of encoding should take about this long: short enough for prompt progress and cancelling. */
 const STEP_MS = 400;
 const MAX_STEP = 90;
@@ -145,13 +147,20 @@ export interface RenderResult {
 }
 
 const sessions = new Set<Session>();
+const closing = new Set<Promise<void>>();
 let handlersInstalled = false;
+/** When the program is told to stop, the browsers, encoders and unfinished files go first. Told twice, it stops at once. */
 function installSignalHandlers() {
   if (handlersInstalled) return;
   handlersInstalled = true;
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+    let told = false;
     process.on(signal, () => {
-      void Promise.allSettled([...sessions].map((s) => s.close())).then(() => process.exit(signal === 'SIGINT' ? 130 : 143));
+      // A program that uses KineLume and listens for this itself decides on its own when to end.
+      const end = () => { if (process.listenerCount(signal) === 1) process.exit(code); };
+      if (told) return end();
+      told = true;
+      void Promise.allSettled([...sessions].map((s) => s.close())).then(() => { told = false; end(); });
     });
   }
 }
@@ -256,12 +265,16 @@ export class Session {
     try {
       await session.init();
     } catch (error) {
-      await session.close();
+      // What is wrong is said at once; `Session.closed()` waits for the browsers.
+      later(session.close());
       if (error instanceof ValidationError || error instanceof BuildError) throw new SessionError([...session.findings, ...error.findings]);
       throw error;
     }
     return session;
   }
+
+  /** Resolves when every session that is closing has gone. */
+  static async closed() { await Promise.allSettled([...closing]); }
 
   /** Removes everything KineLume has stored for a project. */
   static async clean(entryPath: string) {
@@ -287,16 +300,17 @@ export class Session {
     await mkdir(this.shared('segments'), { recursive: true });
     await mkdir(this.runDir('build'), { recursive: true });
     void this.pruneOldRuns();
-    // The browsers start while the code is bundled.
-    this.browser = later(launch({ gpu: true, gl }));
-    this.stageBrowser = later(launch({ gpu: process.env.KINELUME_STAGE_GPU !== '0', gl }));
-
+    void trimCache(this.work).then((freed) => { if (freed) log(`Removed ${(freed / 1e9).toFixed(1)} GB of the cache that had not been used for longest.`); });
     const build = this.runDir('build');
-    // KineLume's own page needs nothing of the project: it loads while the project is bundled.
-    await bundlePages(build);
     this.server = await serve({
       project: this.project, build, cache: this.shared('cache'), segments: this.shared('segments'), modules: [join(this.project, 'node_modules'), ...FRAMEWORK_MODULES],
     }, log);
+    // The browsers start while the code is bundled. They are told the server's address, the only one they can reach.
+    this.browser = later(launch({ gpu: true, gl, server: this.server.url }));
+    this.stageBrowser = later(launch({ gpu: process.env.KINELUME_STAGE_GPU !== '0', gl, server: this.server.url }));
+
+    // KineLume's own page needs nothing of the project: it loads while the project is bundled.
+    await bundlePages(build);
     this.compPage = later(this.openCompositor(this.browser));
     log('Bundling');
     this.sourceFindings = await bundleStage(this.entry, build, { allowPaths: this.options.allowPaths });
@@ -460,6 +474,9 @@ export class Session {
     return (this.encoder = support ?? null);
   }
 
+  /** The name of the graphics card that draws. */
+  async card(): Promise<string> { await this.compositor(); return this.gpu; }
+
   /** How live elements will be drawn (see `liveMode`); opens the live page on first use. */
   async resolveLive(): Promise<LiveMode> {
     return (this.liveMode = await this.liveIn(await this.compositor()));
@@ -494,7 +511,8 @@ export class Session {
   }
 
   private open(url: string, browser: Browser) {
-    return openPage(browser, url, { note: (finding) => this.note(finding), log: this.options.log });
+    // What a page complains about while everything is being closed is no news.
+    return openPage(browser, url, { note: (finding) => this.note(finding), log: (message) => { if (!this.closing) this.options.log(message); } });
   }
 
   private async openStage() {
@@ -600,10 +618,12 @@ export class Session {
   /** A 3D file and the buffers and images it points at, so editing any of them invalidates the cache. */
   private modelHash(file: string): string {
     const parts: (string | Buffer)[] = [readFileSync(file)];
-    // These name their pictures and materials in ways of their own: all that lie beside them count.
+    // These name their pictures and materials in ways of their own: all that lie beside them, or in folders there, count.
     if (/\.(fbx|obj)$/i.test(file)) {
-      for (const name of readdirSync(dirname(file)).filter((f) => /\.(mtl|png|jpe?g|webp|tga|bmp)$/i.test(f)).sort().slice(0, 200)) {
-        const { size, mtimeMs } = statSync(join(dirname(file), name));
+      const home = dirname(file), look = readdirSync(home, { withFileTypes: true }), list = (folder: string) => { try { return readdirSync(join(home, folder)); } catch { return []; } };
+      const folders = ['', ...look.filter((f) => f.isDirectory() && !/^\.|^node_modules$/.test(f.name)).map((f) => f.name)];
+      for (const name of folders.flatMap((folder) => list(folder).map((f) => join(folder, f))).filter((f) => /\.(mtl|png|jpe?g|webp|tga|bmp)$/i.test(f)).sort()) {
+        const { size, mtimeMs } = statSync(join(home, name));
         parts.push(`${name}:${size}@${mtimeMs}`);
       }
     }
@@ -794,7 +814,7 @@ export class Session {
     await closeBrowser(comp.browser).catch(() => {});
     let fresh: CompositorPage;
     if (own || lane === undefined) {
-      this.browser = later(launch({ gpu: true, gl: this.options.gl }));
+      this.browser = later(launch({ gpu: true, gl: this.options.gl, server: this.server.url }));
       this.compPage = later(this.openCompositor(this.browser));
       this.comp = null;
       fresh = await this.compositor();
@@ -922,7 +942,7 @@ export class Session {
       JSON.stringify(of.some((i) => this.worldFiles[i]!.length || this.doc.scenes[i]!.layers.some((l) => l.kind === '3d')) ? this.doc.theme : { colors, lighting }),
       ...of.flatMap((i) => [this.sceneKeys[i]!, this.modelKeys[i]!.join(), this.worldFiles[i]!.map((f) => this.fileKey(f)).join()]),
       // SwiftShader rounds differently from a graphics card, so the two never share scenes.
-      String(this.options.scale), String(this.options.motionBlur), String(this.transparent), glMode(this.options.gl), this.codeKeys.compositor,
+      String(this.options.scale), String(this.options.motionBlur), String(this.transparent), glMode(this.options.gl), process.env.KINELUME_SAMPLES ?? '', this.codeKeys.compositor,
       // Live content depends on project code, which may read the props, not just on the markup at time zero.
       usesLive ? this.codeKeys.stage : '', usesLive ? JSON.stringify(this.options.props ?? null) : '',
     );
@@ -947,7 +967,9 @@ export class Session {
     if (!this.options.cache) return false;
     try {
       const meta = JSON.parse(await readFile(this.shared('segments', `${key}.json`), 'utf8')) as { bytes: number };
-      return (await stat(this.shared('segments', segmentName(key, plan)))).size === meta.bytes && meta.bytes > 0;
+      const file = this.shared('segments', segmentName(key, plan)), whole = (await stat(file)).size === meta.bytes && meta.bytes > 0;
+      if (whole) await Promise.all([used(file), used(this.shared('segments', `${key}.json`))]);
+      return whole;
     } catch {
       return false;
     }
@@ -1028,7 +1050,7 @@ export class Session {
   private lane(n: number): Promise<CompositorPage> {
     if (this.lanes[n]) return this.lanes[n]!;
     return (this.lanes[n] = later((async () => {
-      const browser = launch({ gpu: true, gl: this.options.gl });
+      const browser = launch({ gpu: true, gl: this.options.gl, server: this.server.url });
       try {
         const comp = await this.setUp(await this.openCompositor(browser));
         if (await this.liveIn(comp) !== 'canvas') throw new Error('no live drawing in a second browser');
@@ -1174,7 +1196,8 @@ export class Session {
   }
 
   close(): Promise<void> {
-    return (this.closing ??= (async () => {
+    if (this.closing) return this.closing;
+    this.closing = (async () => {
       sessions.delete(this);
       for (const child of this.children) child.kill();
       await this.photographsSaved();
@@ -1182,7 +1205,9 @@ export class Session {
       await Promise.allSettled([...browsers.map(async (browser) => { if (browser) await closeBrowser(await browser); }), this.server?.close()]);
       await Promise.allSettled([...this.scratch].map((path) => rm(path, { recursive: true, force: true })));
       await rm(this.runDir(), { recursive: true, force: true }).catch(() => {});
-    })());
+    })().finally(() => closing.delete(this.closing!));
+    closing.add(this.closing);
+    return this.closing;
   }
 }
 
@@ -1198,9 +1223,9 @@ export async function validateProps(entryPath: string, sets: unknown[], options:
   try {
     await bundle(entry, work, { allowPaths: options.allowPaths });
     server = await serve({ project: dirname(entry), build: work, cache: work, segments: work, modules: [join(dirname(entry), 'node_modules'), ...FRAMEWORK_MODULES] });
-    browser = await launch({ gpu: false, gl: options.gl });
-    const page = await (await browser.createBrowserContext()).newPage();
-    await page.goto(`${server.url}/stage.html`, { waitUntil: 'load', timeout: 60_000 });
+    browser = await launch({ gpu: false, gl: options.gl, server: server.url });
+    // What this page tries to reach is refused as in a render; what matters here is only what it says about the props.
+    const page = await openPage(browser, `${server.url}/stage.html`, { note: () => {}, log: () => {} });
     await until(page, 'typeof window.__klValidate === "function"');
     const results: Finding[][] = [];
     for (const set of sets) {

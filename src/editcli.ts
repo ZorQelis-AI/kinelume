@@ -24,7 +24,7 @@ export const EDIT_HELP = `KineLume edit: a cut as data (edit.json), shown by <Se
   cut <from> <to>                  take that time out of every track
   insert <file> --track V1 [--to s] [--start s] [--length s] [--ripple | --overwrite]
   speed <clip> <n> [--ripple]      0.5 is slow motion, -1 backwards
-  set <clip> '{"gain":0.5}'        anything else about a clip
+  set <clip> gain=0.5 fit=contain  anything else about a clip (also as JSON)
   crossfade <clip> <seconds> [type]
   close <track>                    push its clips together
 
@@ -53,6 +53,22 @@ export function editArguments(words: string[]): { values: Values; positionals: s
   return { values, positionals };
 }
 class Wrong extends Error {}
+/** What `set` changes: `gain=0.5 fit=contain`, or one JSON object (whose quotes Windows PowerShell takes away). */
+function changes(words: string[]): Record<string, unknown> {
+  if (!words.length) throw new Wrong('kinelume edit set needs what to change, such as gain=0.5.');
+  if (words.every((w) => /^\w+=/.test(w))) {
+    return Object.fromEntries(words.map((w) => {
+      const at = w.indexOf('='), text = w.slice(at + 1);
+      let value: unknown = text;
+      try { value = JSON.parse(text); } catch { /* a word, not a number */ }
+      return [w.slice(0, at), value];
+    }));
+  }
+  let what: unknown;
+  try { what = JSON.parse(words.join(' ')); } catch (error) { throw new Wrong(`What to change is not valid JSON: ${(error as Error).message}. Write name=value instead, such as gain=0.5.`); }
+  if (!what || typeof what !== 'object' || Array.isArray(what)) throw new Wrong('What to change must be a JSON object, or name=value.');
+  return what as Record<string, unknown>;
+}
 
 export async function editCommand(path: string, action: string | undefined, rest: string[], values: Values, log: (message: string) => void): Promise<unknown> {
   const file = resolve(path), project = dirname(file), ripple = !!values.ripple, alone = !!values.alone;
@@ -127,9 +143,7 @@ export async function editCommand(path: string, action: string | undefined, rest
     case 'speed': { const id = need(rest[0], 'a clip'), v = number(rest[1], 'a speed'); return op('speed', [id, v, { ripple, alone }], `${id} runs at ${v}×.`); }
     case 'set': {
       const id = need(rest[0], 'a clip');
-      let what: unknown;
-      try { what = JSON.parse(need(rest[1], 'what to change, as JSON')); } catch (error) { if (error instanceof Wrong) throw error; throw new Wrong(`What to change is not valid JSON: ${(error as Error).message}`); }
-      if (!what || typeof what !== 'object' || Array.isArray(what)) throw new Wrong('What to change must be a JSON object.');
+      const what = changes(rest.slice(1));
       return op('set', [id, what], `Changed ${id}.`);
     }
     case 'crossfade': { const id = need(rest[0], 'a clip'), s = number(rest[1], 'how many seconds'); return op('crossfade', [id, s, ...(rest[2] ? [rest[2]] : [])], `${id} takes over in ${s} s.`); }

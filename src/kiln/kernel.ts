@@ -2,11 +2,11 @@
 // Worlds have it loaded before they are built; elsewhere `await ready()` loads it once.
 import type { CrossSection, Manifold, ManifoldToplevel } from 'manifold-3d';
 import * as THREE from 'three';
-import { KilnError, weld } from './mesh';
+import { KilnError, sized, weld, whole } from './mesh';
 
 export type { CrossSection, Manifold };
 
-export { KilnError };
+export { KilnError, sized, whole };
 
 let api: ManifoldToplevel | null = null;
 let loading: Promise<ManifoldToplevel> | null = null;
@@ -33,11 +33,21 @@ export function kernel(what: string): ManifoldToplevel {
 }
 export const loaded = () => api !== null;
 
+/** The kernel's own errors in words that say what to change. */
+export function told<T>(work: () => T): T {
+  try { return work(); } catch (error) {
+    const { name, message } = error as Error;
+    if (name !== 'ManifoldError') throw error;
+    throw new KilnError(/maximum size/i.test(message) ? 'This would have far too many triangles; use fewer segments or a larger length.'
+      : /finite|invalid parameters/i.test(message) ? `A size or a place in this form is zero, negative or not a number (the kernel says: ${message}).` : `The geometry kernel could not make this form (${message}).`);
+  }
+}
+
 /** Runs `work` and gives back the kernel's memory of everything passed to `keep`: WebAssembly has no garbage collector. */
 export function scoped<T>(work: (keep: <M extends { delete(): void }>(item: M) => M) => T): T {
   const made: { delete(): void }[] = [];
   try {
-    return work((item) => { made.push(item); return item; });
+    return told(() => work((item) => { made.push(item); return item; }));
   } finally {
     for (const item of made) { try { item.delete(); } catch { /* freed already */ } }
   }

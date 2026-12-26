@@ -29,11 +29,14 @@ function seekVideo(v: HTMLVideoElement, t: number): Promise<void> {
   // Just inside the frame, not on its first instant: file times are rounded to microseconds or milliseconds, and a
   // moment that lands a hair before a frame shows the one before it.
   time = Math.min(time + 0.001, Math.max(0, length - 0.0005));
+  // Nothing to wait for in a file that did not load; `collect` reports it.
+  if (v.error || v.readyState < 1) return Promise.resolve();
   if (Math.abs(v.currentTime - time) < 0.0005 && !v.seeking) return Promise.resolve();
-  return new Promise((done) => {
+  return new Promise((done, fail) => {
     let timer: ReturnType<typeof setTimeout>;
     const finish = () => { v.removeEventListener('seeked', finish); clearTimeout(timer); done(); };
-    timer = setTimeout(finish, 5000);
+    // Going on without it would put a wrong picture into the video.
+    timer = setTimeout(() => { v.removeEventListener('seeked', finish); fail(new Error(`The footage ${decodeURIComponent(v.getAttribute('src') ?? '').replace(/^\/project\//, '').replace(/\?.*$/, '')} did not reach ${time.toFixed(2)} s within 30 seconds. Close other programs that use the disk or the graphics card, and render again.`)); }, 30_000);
     v.addEventListener('seeked', finish);
     v.currentTime = time;
   });
@@ -53,10 +56,25 @@ function baseCss(video: VideoDefinition) {
   .kl-layer{position:absolute;inset:0}
   .kl-texture{inset:auto;left:0;top:0;overflow:hidden}
   .kl-clip{width:100%;height:100%;border:0;background:transparent;display:block}
+  :where(clipPath,mask,pattern,marker){visibility:visible}
   h1,h2,h3,p{margin:0}`;
 }
 
 const scenes = () => all(document, '.kl-scene');
+
+/**
+ * What an SVG defines for others to refer to by name. The first of a name serves the whole page, so a drawing that two
+ * scenes show takes its gradients and clips from the first of them, also while that one is hidden. Chrome keeps them
+ * usable only in what is laid out, and draws what is in a clip, mask, pattern or marker only where it is not `hidden`
+ * (hence the rule in `baseCss`).
+ */
+const DEFINITIONS = ['filter', 'linearGradient', 'radialGradient', 'clipPath', 'mask', 'pattern', 'marker'].map((name) => `${name}[id]`).join();
+
+/** Markup with React's own ids numbered from one: React counts them over the whole video. */
+function plainIds(markup: string): string {
+  const known = new Map<string, string>();
+  return markup.replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/g, (id) => known.get(id) ?? (known.set(id, `#${known.size}`), known.get(id)!));
+}
 
 function relative(rect: DOMRect, origin: DOMRect): Rect {
   return [rect.left - origin.left, rect.top - origin.top, rect.width, rect.height];
@@ -205,6 +223,37 @@ function rgba(color: string): [number, number, number, number] {
   return [d[0]!, d[1]!, d[2]!, d[3]! / 255];
 }
 
+/**
+ * Colours that the compositor draws with, as plain hex: what CSS understands (names, `oklch()`, `var(--kl-accent)`) means the
+ * same in a backdrop or on a 3D material. Changes `value` in place; returns what is not a colour.
+ */
+function plainColours(value: unknown, within: Element): string[] {
+  const wrong: string[] = [];
+  const probe = within.appendChild(document.createElement('i'));
+  const plain = (color: unknown, otherwise: string) => {
+    if (typeof color === 'string' && /^#([\da-f]{3}|[\da-f]{6})$/i.test(color)) return color;
+    probe.style.color = '';
+    if (typeof color === 'string') probe.style.color = color;
+    // A variable that does not exist leaves the element with the colour around it.
+    const missing = typeof color === 'string' && /^var\(\s*(--[\w-]+)\s*\)$/.exec(color)?.[1];
+    if (!probe.style.color || (missing && !getComputedStyle(probe).getPropertyValue(missing))) { wrong.push(String(color)); return otherwise; }
+    return `#${rgba(getComputedStyle(probe).color).slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  };
+  const walk = (thing: unknown) => {
+    if (!thing || typeof thing !== 'object') return;
+    for (const [key, v] of Object.entries(thing)) {
+      const holder = thing as Record<string, unknown>;
+      if (key === 'props') continue; // a model's or a world's own business
+      if (key === 'colors' && Array.isArray(v)) holder[key] = v.map((c) => plain(c, '#808080'));
+      else if (['color', 'inkColor', 'paper'].includes(key) && v !== undefined && typeof v !== 'object') holder[key] = plain(v, '#808080');
+      else walk(v);
+    }
+  };
+  walk(value);
+  probe.remove();
+  return wrong;
+}
+
 function textInfo(el: HTMLElement, origin: DOMRect): TextInfo | null {
   const holders = own(el).filter((e) => textNodes(e).length);
   if (!holders.length) return null;
@@ -335,7 +384,8 @@ async function picturesOf(doc: Document) {
   await Promise.all([...doc.images, ...extra].map(arrived));
 }
 
-export async function mount(definition: VideoDefinition) {
+export async function mount(definition: VideoDefinition, file = 'The file') {
+  if (typeof definition?.render !== 'function') throw `${file} has no video: it must "export default defineVideo({ render: () => ... })".`;
   let resolved: Awaited<ReturnType<typeof resolveProps>>;
   try {
     resolved = await resolveProps(definition, (window as any).__klProps);
@@ -367,7 +417,8 @@ export async function mount(definition: VideoDefinition) {
       if (ready()) done();
       else frame.addEventListener('load', () => done(), { once: true });
     })));
-  const documents = [document, ...all<HTMLIFrameElement>(document, 'iframe').map((f) => f.contentDocument!)];
+  // The document of a page from elsewhere cannot be read; it was refused, and that is reported.
+  const documents = [document, ...all<HTMLIFrameElement>(document, 'iframe').flatMap((f) => f.contentDocument ?? [])];
   for (const doc of documents) {
     await Promise.all([...doc.fonts].map((face) => face.load().catch(() => undefined)));
     await doc.fonts.ready;
@@ -476,7 +527,11 @@ export async function mount(definition: VideoDefinition) {
       const paths = travel(index, spec.duration + (index + 1 < scenes().length ? tail : 0), layerEls.filter((el) => el.dataset.kl === 'layer'), origin);
 
       const layers: RawLayer[] = layerEls.map((layerEl, order) => {
-        if (layerEl.dataset.kl !== 'layer') return specOf<RawLayer>(layerEl);
+        if (layerEl.dataset.kl !== 'layer') {
+          const drawn = specOf<RawLayer>(layerEl);
+          for (const color of new Set(plainColours(drawn, sceneEl))) findings.push({ level: 'error', code: 'invalid-value', scene: spec.id, element: (drawn as { id?: string }).id, message: `"${color}" is not a colour, so grey is used.`, fix: 'Write colours as in CSS: #ff8800, tomato, rgb(255 136 0), oklch(0.75 0.17 60), var(--kl-accent).' });
+          return drawn;
+        }
         const { id = `layer${order + 1}`, texture } = specOf<{ id?: string; texture: boolean }>(layerEl);
         const planes: RawPlane[] = [];
         const planeEls = all(layerEl, PLANE);
@@ -567,9 +622,23 @@ export async function mount(definition: VideoDefinition) {
       return { ...spec, layers, audio: all(sceneEl, '[data-kl="audio"]').map(readAudio) };
     });
 
+    // Of two definitions with one name Chrome uses the first, for both. That is right when they are the same drawing twice.
+    const defined = new Map<string, Element>();
+    for (const el of all<Element>(document, DEFINITIONS)) {
+      const first = defined.get(el.id);
+      if (!first) { defined.set(el.id, el); continue; }
+      if (plainIds(first.outerHTML) === plainIds(el.outerHTML)) continue;
+      const [one, two] = [first, el].map((d) => (d.closest('.kl-scene') ? specOf<{ id: string }>(d.closest('.kl-scene')!).id : undefined));
+      if (findings.some((f) => f.code === 'duplicate-id' && f.element === `#${el.id}`)) continue;
+      findings.push({ level: 'warning', code: 'duplicate-id', scene: two, element: `#${el.id}`, message: `Two different <${el.tagName}> are called "${el.id}"${one === two ? '' : ` (the first is in scene "${one}")`}, and the first is used for both.`, fix: 'Give each a name of its own, for example with useId() of React.' });
+    }
+
     const rootAudio = all(document, '[data-kl="audio"]').filter((el) => !el.closest('.kl-scene')).map(readAudio);
     if (!rawScenes.length) findings.push({ level: 'error', code: 'no-scenes', message: 'The video has no <Scene>.' });
-    return { width, height, fps: video.fps, theme: video.theme, scenes: rawScenes, audio: rootAudio, findings };
+    const names = Object.keys(video.theme.colors) as (keyof typeof video.theme.colors)[], drawn = { colors: names.map((name) => video.theme.colors[name]) };
+    for (const color of plainColours(drawn, document.body)) findings.push({ level: 'error', code: 'invalid-value', message: `"${color}" in the theme is not a colour, so grey is used.`, fix: 'Write colours as in CSS: #ff8800, tomato, rgb(255 136 0), oklch(0.75 0.17 60).' });
+    const theme = { ...video.theme, colors: Object.fromEntries(names.map((name, i) => [name, drawn.colors[i]!])) as typeof video.theme.colors };
+    return { width, height, fps: video.fps, theme, scenes: rawScenes, audio: rootAudio, findings };
   }
 
   const touched: [HTMLElement, string, string, string][] = [];
@@ -592,13 +661,14 @@ export async function mount(definition: VideoDefinition) {
   let shown = '';
   /**
    * Leaves out of the page's painting all scenes but these: with a film of twelve scenes that is most of the work of
-   * every photograph. Nothing in them is lost, as it would be with `display: none`. For the page that elements are drawn from.
+   * every photograph. Nothing in them is lost, as it would be with `display: none`, except what others refer to by name:
+   * scenes that define such things stay. For the page that elements are drawn from.
    */
   function only(indices: number[]) {
     const wanted = indices.join();
     if (wanted === shown) return;
     shown = wanted;
-    scenes().forEach((el, i) => { if (indices.includes(i)) el.style.removeProperty('content-visibility'); else el.style.setProperty('content-visibility', 'hidden'); });
+    scenes().forEach((el, i) => { if (indices.includes(i) || el.querySelector(DEFINITIONS)) el.style.removeProperty('content-visibility'); else el.style.setProperty('content-visibility', 'hidden'); });
   }
 
   /**
@@ -688,10 +758,10 @@ export async function mount(definition: VideoDefinition) {
     seekSync(index, 0);
     const scene = scenes()[index]!;
     const frames = all<HTMLIFrameElement>(scene, 'iframe').map((f) => f.contentDocument?.documentElement.outerHTML ?? '');
-    // React numbers its own ids over the whole video; number them within the scene instead.
-    const known = new Map<string, string>();
-    const markup = scene.outerHTML.replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/g, (id) => known.get(id) ?? (known.set(id, `#${known.size}`), known.get(id)!));
-    return markup + frames.join('') + stylesFor(scene);
+    const styles = stylesFor(scene), used = scene.outerHTML + styles;
+    // Gradients, clips and filters that it takes from another scene are part of its picture.
+    const borrowed = all<Element>(document, DEFINITIONS).filter((el) => !scene.contains(el) && used.includes(`#${el.id}`) && document.getElementById(el.id) === el);
+    return plainIds(scene.outerHTML + borrowed.map((el) => el.outerHTML).join('')) + frames.join('') + styles;
   }
 
   /** The text of an element as laid out at time `t` (live elements move their text around). */

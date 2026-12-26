@@ -14,7 +14,7 @@ import { bundlePages } from './bundle';
 import { editsIn, historyOf, operate, peaks, travel } from './editing';
 import { SessionError } from './errors';
 import { FRAMEWORK, packageDir } from './paths';
-import { contained } from './server';
+import { contained, foreign } from './server';
 import { Session, type SessionOptions } from './session';
 
 export interface PreviewOptions extends Pick<SessionOptions, 'gl' | 'props' | 'allowPaths' | 'log'> {
@@ -167,7 +167,7 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
     return JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown;
   };
   const send = (response: ServerResponse, status: number, type = 'text/plain; charset=utf-8', data?: string | Uint8Array) => {
-    response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...(type.startsWith('text/html') ? { 'content-security-policy': POLICY } : {}) }).end(data);
+    response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': POLICY, 'cross-origin-resource-policy': 'same-origin' }).end(data);
   };
   /** The frame each viewer asked for last: when several wait, only the newest are worth drawing. */
   let asked = 0;
@@ -248,8 +248,8 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
 
   const server = createServer((request, response) => {
     const address = server.address();
-    // Only requests that name this exact address are answered, so a web page elsewhere cannot use it.
-    if (!address || typeof address === 'string' || request.headers.host !== `127.0.0.1:${address.port}`) return void send(response, 403);
+    // Only requests that name this exact address are answered, so a web page elsewhere cannot use it. A link to the preview may stand anywhere.
+    if (!address || typeof address === 'string' || request.headers.host !== `127.0.0.1:${address.port}` || (foreign(request) && request.headers['sec-fetch-dest'] !== 'document')) return void send(response, 403);
     answer(request, response).catch((error: Error) => { if (response.headersSent) response.destroy(); else send(response, 500, undefined, error.message); });
   });
   await new Promise<void>((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done); })

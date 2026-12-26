@@ -7,7 +7,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { promisify } from 'node:util';
+import { plainly } from './errors';
 import { publish } from './fsutil';
+import { used } from './tidy';
 
 const run = promisify(execFile);
 /** What may be opened as footage. Playlists and scripts are not in it: they could point FFmpeg anywhere. */
@@ -29,7 +31,7 @@ interface Stream { codec_name: string; pix_fmt?: string; color_transfer?: string
 const ALPHA = /^(yuva|rgba|bgra|argb|abgr|gbrap|ya\d|pal8)/;
 
 async function probe(input: string[]): Promise<Stream> {
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', ...input, '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt,color_transfer,color_space,field_order:stream_tags', '-of', 'json'], { windowsHide: true });
+  const { stdout } = await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', ...input, '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt,color_transfer,color_space,field_order:stream_tags', '-of', 'json'], { windowsHide: true }).catch(plainly);
   const stream = (JSON.parse(stdout) as { streams?: Stream[] }).streams?.[0];
   if (!stream) throw new Error('there is no picture in it');
   return stream;
@@ -45,13 +47,14 @@ export async function numbered(pattern: string): Promise<{ files: string[]; firs
 
 /** The colour of the four corners in the first picture, where a green screen shows. */
 async function corners(input: string[]): Promise<string> {
-  const { stdout } = await run('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', ...input, '-frames:v', '1', '-vf', 'scale=64:36:flags=area,format=rgb24', '-f', 'rawvideo', '-'], { windowsHide: true, encoding: 'buffer' });
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', ...input, '-frames:v', '1', '-vf', 'scale=64:36:flags=area,format=rgb24', '-f', 'rawvideo', '-'], { windowsHide: true, encoding: 'buffer' }).catch(plainly);
   const picks = [[2, 2], [61, 2], [2, 33], [61, 33]].map(([x, y]) => [0, 1, 2].map((c) => stdout[(y! * 64 + x!) * 3 + c]!));
   // The median of each channel: one corner may hold a stand or a hand.
   return [0, 1, 2].map((c) => { const v = picks.map((p) => p[c]!).sort((a, b) => a - b); return Math.round((v[1]! + v[2]!) / 2).toString(16).padStart(2, '0'); }).join('');
 }
 
-const plays = (file: string, { codec_name, pix_fmt = '', color_transfer = '' }: Stream) => /\.(mp4|m4v|mov|webm)$/i.test(file) && !/2084|b67/.test(color_transfer)
+const INTERLACED = /^(tt|bb|tb|bt)$/;
+const plays = (file: string, { codec_name, pix_fmt = '', color_transfer = '', field_order = '' }: Stream) => /\.(mp4|m4v|mov|webm)$/i.test(file) && !/2084|b67/.test(color_transfer) && !INTERLACED.test(field_order)
   && ((codec_name === 'h264' && /^yuvj?420p$/.test(pix_fmt)) || codec_name === 'vp8' || (codec_name === 'vp9' && pix_fmt === 'yuv420p') || (codec_name === 'av1' && /^yuv420p/.test(pix_fmt)));
 
 const working = new Map<string, Promise<string>>();
@@ -67,7 +70,7 @@ export async function playable(file: string, treatment: Treatment, cache: string
   const sizes = await Promise.all((pictures?.files ?? [file]).map(async (f) => { const { size, mtimeMs } = await stat(f); return `${size}@${mtimeMs}`; }));
   const id = createHash('sha256').update(JSON.stringify(['footage1', file, sizes, treatment])).digest('hex').slice(0, 24);
   const known = ['.mp4', '.webm'].map((e) => join(cache, `${id}${e}`)).find((f) => existsSync(f));
-  if (known) return known;
+  if (known) { await used(known); return known; }
 
   const stream = await probe(input);
   if (!pictures && !treatment.key && plays(file, stream)) return file;
@@ -78,7 +81,7 @@ export async function playable(file: string, treatment: Treatment, cache: string
     const alpha = !!treatment.key || ALPHA.test(stream.pix_fmt ?? '') || stream.tags?.alpha_mode === '1';
     log(`Preparing ${basename(file)} (${stream.codec_name}${treatment.key ? ', green screen' : alpha ? ', transparent' : ''}) for the browser; this happens once`);
     const filters: string[] = [];
-    if (/^(tt|bb|tb|bt)$/.test(stream.field_order ?? '')) filters.push('yadif');
+    if (INTERLACED.test(stream.field_order ?? '')) filters.push('yadif');
     const hdr = /2084|b67/.test(stream.color_transfer ?? '');
     if (hdr) filters.push('zscale=t=linear:npl=100', 'format=gbrpf32le', 'zscale=p=bt709', 'tonemap=hable:desat=0', 'zscale=t=bt709:m=bt709:r=tv');
     if (treatment.key) {
@@ -98,7 +101,7 @@ export async function playable(file: string, treatment: Treatment, cache: string
       const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-y', '-protocol_whitelist', 'file', ...input, '-an', '-vf', chain.join(','), '-fps_mode', 'vfr', ...encode, '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv', partial], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
       let problem = '';
       ffmpeg.stderr.on('data', (d: Buffer) => { problem = (problem + d).slice(-500); });
-      ffmpeg.on('error', fail);
+      ffmpeg.on('error', (error) => { try { plainly(error); } catch (plain) { fail(plain); } });
       ffmpeg.on('close', (code) => (code === 0 ? done() : fail(new Error(problem.trim().split('\n').slice(-2).join(' ').slice(0, 260) || `FFmpeg stopped with code ${code}`))));
     });
     try {

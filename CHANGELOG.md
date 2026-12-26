@@ -55,6 +55,19 @@ True 4K, a cutting room, and a modeler that needs no other 3D program beside it.
 - Soft shapes (`sdf...mesh()`) with a lot of detail are made up to 2.5 times as fast, point for point the same.
 - Two renders of one project at the same moment could fail on Windows when both had made the same cache file.
 - `clean` keeps the history of edits.
+- **One result on every computer, also for dates and numbers.** Pages run in UTC and American English unless a video names something else (`toLocaleString('hi-IN')`), and `crypto.randomUUID()`, `Date()` and `Intl.DateTimeFormat` follow the render clock.
+- **Colours are what CSS understands**, also in themes, backdrops, particles and on 3D materials: `oklch()`, names, `var(--kl-accent)`.
+- **`--props name=value`** and `kinelume edit ... set clip gain=0.5`, beside JSON and JSON files: Windows PowerShell takes the quotes out of JSON. Files may be UTF-16, as PowerShell writes them.
+- **`still -o x.jpg` and `.webp`** write what they say.
+- **The cache has a limit** (20 GB for a project, `KINELUME_CACHE_GB`): what was not used for longest goes first.
+- **Mistakes are named where they are made.** Two scenes with one name (one of them used to stay black), scenes measured in milliseconds, transitions longer than their scene, unknown effects, wrong colours, counts and settings in Kiln, music and sound effects; FFmpeg's complaints in one line; an endless loop after a minute. Kiln no longer freezes on a count that is a slip of the pen.
+- **A drawing shown again keeps its gradients, filters, clips, masks, patterns and markers.** In a second scene, layer or moving element they were missing without a word. Two different ones with one name are a finding.
+- **Commands end when their work is done**: a closing browser could hold them up for up to five seconds. A syntax error is said after the first look, not the second.
+- Scenes with a thousand and more moving elements (long captions) could not be loaded from the cache.
+- Footage that is slow to arrive stops a render instead of leaving a wrong picture in it. Interlaced H.264 is deinterlaced.
+- Two models with files of the same name (`scene.gltf` with its `scene.bin`) no longer overwrite each other in `kinelume add`, and names in any script are kept.
+- Splitting an edit at 23.976 frames a second could leave a clip of no length; a crossfade longer than its clips is refused.
+- **Tighter walls**: a page can reach nothing but its own run's server, not even other programs of the same computer; see [SECURITY.md](SECURITY.md).
 - New film: [Twice Fired](films/twice-fired), 113 s. The bird in The Last Letter is a bird now, and its flowers no longer vanish edge-on.
 
 ## 0.4.0

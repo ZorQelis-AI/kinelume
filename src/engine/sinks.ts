@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { fpsArg } from '../shared/format';
 import type { LiveFrame } from '../shared/types';
 import type { CompositorPage, Photo } from './compositor';
+import { plainly } from './errors';
 import { atomicWrite, publish } from './fsutil';
 import { rawFormat, rawInput, segmentEncoder, type OutputPlan } from './output';
 import type { serve } from './server';
@@ -25,7 +26,7 @@ export interface Sink {
 let encoderList: Promise<string> | null = null;
 export const ffmpegEncoders = () => (encoderList ??= run('ffmpeg', ['-hide_banner', '-encoders'], { timeout: 30_000, windowsHide: true }).then((r) => r.stdout, (error) => {
   encoderList = null;
-  throw (error as NodeJS.ErrnoException).code === 'ENOENT' ? new Error('FFmpeg was not found. Install it and make sure "ffmpeg" is on the PATH.') : error;
+  return plainly(error);
 }));
 
 export interface SinkContext {

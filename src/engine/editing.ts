@@ -7,6 +7,7 @@ import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { checked, edit as newEdit, EditError, OPERATIONS, type Clip, type Edit, type OperationName } from '../edit';
 import { parseCaptions, type CaptionWord } from '../shared/captions';
+import { plainly } from './errors';
 import { atomicWrite } from './fsutil';
 
 const run = promisify(execFile);
@@ -131,7 +132,7 @@ export async function editsIn(project: string): Promise<{ file: string; edit: Ed
 export interface MediaFacts { seconds: number; picture: boolean; sound: boolean; width?: number; height?: number; fps?: number }
 export async function mediaFacts(file: string): Promise<MediaFacts> {
   const { stdout } = await run('ffprobe', ['-v', 'error', ...LOCAL, '-show_entries', 'format=duration:stream=codec_type,width,height,r_frame_rate:stream_disposition=attached_pic', '-of', 'json', file], quiet)
-    .catch(() => { throw new EditError(`${file} is not a sound, picture or video that FFmpeg can read.`); });
+    .catch((error) => { if (error.code === 'ENOENT') plainly(error); throw new EditError(`${file} is not a sound, picture or video that FFmpeg can read.`); });
   const { format, streams = [] } = JSON.parse(stdout) as { format?: { duration?: string }; streams?: { codec_type: string; width?: number; height?: number; r_frame_rate?: string; disposition?: { attached_pic?: number } }[] };
   const picture = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic), [a, b] = (picture?.r_frame_rate ?? '0/1').split('/').map(Number);
   return { seconds: Number(format?.duration) || 0, picture: !!picture, sound: streams.some((s) => s.codec_type === 'audio'), ...(picture ? { width: picture.width, height: picture.height, fps: a! / (b || 1) } : {}) };
@@ -163,7 +164,7 @@ export async function assembled(project: string, files: string[], { fps, still =
 
 /** One channel of a file's sound at a low rate: enough to find things in it. */
 async function mono(file: string, rate: number, from = 0, seconds?: number): Promise<Float32Array> {
-  const { stdout } = await run('ffmpeg', ['-v', 'error', ...LOCAL, ...(from > 0 ? ['-ss', String(from)] : []), '-i', file, ...(seconds ? ['-t', String(seconds)] : []), '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-'], { ...quiet, maxBuffer: 1 << 30, encoding: 'buffer' });
+  const { stdout } = await run('ffmpeg', ['-v', 'error', ...LOCAL, ...(from > 0 ? ['-ss', String(from)] : []), '-i', file, ...(seconds ? ['-t', String(seconds)] : []), '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', '-'], { ...quiet, maxBuffer: 1 << 30, encoding: 'buffer' }).catch(plainly);
   return new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + (stdout.length & ~3)));
 }
 /** How loud a file is over its length, `rate` times a second, 0 to 255: for drawing its waveform. */
@@ -195,7 +196,7 @@ export async function silences(file: string, { from = 0, seconds, below, longer 
 }
 /** Where one shot ends and the next begins in finished footage, in seconds of the file. */
 export async function shotChanges(file: string, { from = 0, seconds, threshold = 10 }: { from?: number; seconds?: number; threshold?: number } = {}): Promise<number[]> {
-  const { stdout } = await run('ffmpeg', ['-v', 'error', ...LOCAL, ...(from > 0 ? ['-ss', String(from)] : []), '-i', file, ...(seconds ? ['-t', String(seconds)] : []), '-an', '-vf', `scale=320:-2,scdet=s=1:t=${threshold},metadata=print:file=-`, '-f', 'null', '-'], quiet);
+  const { stdout } = await run('ffmpeg', ['-v', 'error', ...LOCAL, ...(from > 0 ? ['-ss', String(from)] : []), '-i', file, ...(seconds ? ['-t', String(seconds)] : []), '-an', '-vf', `scale=320:-2,scdet=s=1:t=${threshold},metadata=print:file=-`, '-f', 'null', '-'], quiet).catch(plainly);
   return [...stdout.matchAll(/pts_time:([\d.]+)/g)].map((m) => from + Number(m[1])).filter((t) => t > from + 0.05);
 }
 

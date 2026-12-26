@@ -183,6 +183,10 @@ test('the tools hear pauses, find shots, line up recordings and cut from the com
   const lined = run('sync', 'mic', 'camera').out.edit;
   near(clip(lined, 'mic').at - (clip(lined, 'mic').from ?? 0), -1.3, 0.05, 'the microphone began earlier:');
   assert.equal(run('roll', 'camera', '-0.4').code, 0, 'a negative number is a number');
+  const louder = clip(run('set', 'mic', 'gain=0.5', 'note=close to the voice').out.edit, 'mic');
+  assert.deepEqual([louder.gain, louder.note], [0.5, 'close to the voice'], 'without JSON, whose quotes Windows PowerShell takes away');
+  assert.match(run('set', 'mic', '{gain:0.5}').out.error!, /Write name=value instead/);
+  assert.equal(run('undo').code, 0);
   const long = run('trim', 'shots', '--end', '14').out;
   assert.match(long.notes.join(), /past the end/);
   assert.equal(run('undo').code, 0);
@@ -202,4 +206,14 @@ test('the tools hear pauses, find shots, line up recordings and cut from the com
   run('export', at('cut.edl')); const listed = again(['import', at('cut.edl'), '--fps', '25'], at('listed.json')); assert.equal(listed.ok, true, JSON.stringify(listed).slice(0, 300));
   assert.ok(existsSync(at('cut.otio')));
   assert.equal(endOf(clip(fromOTIO(readFileSync(at('cut.otio'), 'utf8')), 'shots')) > 7, true);
+});
+
+test('at a broadcast frame rate a cut that is there already is not made again, and a crossfade fits its clips', () => {
+  const e = edit({ fps: 23.976, tracks: [{ id: 'V1', kind: 'video', clips: [{ id: 'a', src: 'a.mp4', duration: 0.626 }, { id: 'b', src: 'b.mp4', duration: 0.834, from: 2 }, { id: 'c', src: 'c.mp4', duration: 2 }] }, { id: 'A1', kind: 'audio', clips: [{ id: 'm', src: 'm.wav', at: 0, duration: 1 }, { id: 'n', src: 'n.wav', at: 1, duration: 1, from: 0.4 }] }] });
+  for (const t of [1.4572985, endOf(e.tracks[0]!.clips[0]!), 1.46, 1.4597]) for (const c of checked(split(e, t)).tracks.flatMap((x) => x.clips)) assert.ok(c.duration > 0.04, `${c.id} at ${t}: ${c.duration}`);
+  assert.throws(() => crossfade(e, 'c', 5), /up to 0\.83 s/);
+  assert.throws(() => crossfade(e, 'n', -1), EditError);
+  assert.equal(checked(crossfade(e, 'n', 0.3)).tracks[1]!.clips[1]!.fadeIn, 0.3);
+  for (const wrong of [() => closeGaps(e, 'V9'), () => toBeats(e, 'V9', [1])]) assert.throws(wrong, /There is no track "V9"\. Tracks: V1, A1/);
+  assert.throws(() => slip(e, 'b', NaN), EditError);
 });

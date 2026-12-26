@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { plainly } from '../engine/errors';
 import { atomicWrite } from '../engine/fsutil';
 import { contained } from '../engine/server';
 import { parseCue } from '../shared/timeline';
@@ -64,7 +65,7 @@ async function decode(roots: SoundRoots, source: string, from: number, seconds: 
       for (let i = 0; i < whole && at < wanted; i += 8, at++) { left[at] = data.readFloatLE(i); right[at] = data.readFloatLE(i + 4); }
       rest = Buffer.from(data.subarray(whole));
     });
-    ffmpeg.on('error', (error) => fail(new Error(`Could not read the sound file "${source}": ${error.message}`)));
+    ffmpeg.on('error', (error) => { try { plainly(error); } catch (plain) { fail(new Error(`Could not read the sound file "${source}": ${(plain as Error).message}`)); } });
     ffmpeg.on('close', (code) => (code === 0 ? done() : fail(new Error(`Could not read the sound file "${source}": ${stderr.trim().split('\n').slice(-2).join(' ').slice(0, 200)}`))));
   });
   if (!at && from === 0) throw new Error(`The sound file "${source}" has no sound in it.`);
@@ -155,7 +156,7 @@ const LOUDNESS = -14, CEILING = -2;
 const MOST_LIMITING = 6;
 
 export async function loudness(file: string) {
-  const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { maxBuffer: 1 << 26, windowsHide: true });
+  const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128=peak=true', '-f', 'null', '-'], { maxBuffer: 1 << 26, windowsHide: true }).catch(plainly);
   const last = (pattern: RegExp) => { const all = [...stderr.matchAll(pattern)]; return all.length ? Number(all[all.length - 1]![1]!.replace('inf', 'Infinity')) : NaN; };
   const integrated = last(/\bI:\s+(-?[\d.]+|-inf)\s+LUFS/g), peak = last(/\bPeak:\s+(-?[\d.]+|-inf)\s+dBFS/g);
   if (Number.isNaN(integrated)) throw new Error('Could not measure the loudness of the soundtrack.');
@@ -173,7 +174,7 @@ export async function normalise(input: string, output: string): Promise<{ before
   let gain = integrated > -70 ? Math.min(LOUDNESS - integrated, most) : 0;
   const apply = () => run('ffmpeg', ['-v', 'error', '-y', '-i', input, '-af',
     `volume=${gain.toFixed(3)}dB,aresample=${RATE * 4},alimiter=limit=${(10 ** (CEILING / 20)).toFixed(5)}:attack=4:release=60:level=false:latency=true,aresample=${RATE}`,
-    '-c:a', 'pcm_s16le', '-f', 'wav', output], { windowsHide: true });
+    '-c:a', 'pcm_s16le', '-f', 'wav', output], { windowsHide: true }).catch(plainly);
   await apply();
   let after = (await loudness(output)).integrated;
   // Holding the peaks takes a little loudness away: made up for once.
@@ -216,13 +217,16 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
   const length = Math.ceil(doc.duration * RATE);
   if (length * 4 > 0xfffffff0 - 44) throw new Error('The soundtrack is too long for a WAV file (over about 6 hours).');
   const bus = (): Stereo => [new Float32Array(length), new Float32Array(length)];
-  const voice = bus();
-  /** Where sounds are added up: music, effects, and the buses that the video names. Voices have one of their own. */
-  const buses = new Map<string, Stereo>([['music', bus()], ['sfx', bus()], ['voice', voice]]);
+  /**
+   * Where sounds are added up: music, effects, voices, and the buses that the video names. Each is made when the first
+   * sound arrives: for half an hour of video one takes 700 MB.
+   */
+  const buses = new Map<string, Stereo | null>([['music', null], ['sfx', null], ['voice', null]]);
+  const busOf = (name: string) => { const known = buses.get(name); if (known !== null) return known; const made = bus(); buses.set(name, made); return made; };
   /** Sounds that step back for speech by an amount of their own. */
   const stepping = new Map<string, { bus: Stereo; how: Duck }>();
   const named = doc.audio.filter((a) => a.type === 'bus');
-  for (const { bus: name } of named) if (name && !buses.has(name)) buses.set(name, bus());
+  for (const { bus: name } of named) if (name && !buses.has(name)) buses.set(name, null);
   // Files that cannot be used are reported at once, not after the music has been worked out.
   for (const src of new Set(doc.audio.flatMap((a) => [...(a.src ? [a.src] : []), ...(a.score?.tracks.flatMap((t) => (t.sample ? [t.sample.src] : [])) ?? [])]))) await located(roots, src);
   // The same effect or file is often used many times over.
@@ -237,13 +241,13 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
     const start = audioStart(doc, spec);
     if (start === null) throw new Error(`Unknown cue "${spec.at}" in a ${spec.type} element.`);
     const to = spec.bus ?? spec.type;
-    let target = buses.get(to);
-    if (!target) throw new Error(`There is no bus "${to}": add <Bus name="${to}" />. Buses: ${[...buses.keys()].join(', ')}.`);
+    if (!buses.has(to)) throw new Error(`There is no bus "${to}": add <Bus name="${to}" />. Buses: ${[...buses.keys()].join(', ')}.`);
+    let target: Stereo;
     if (spec.duck !== undefined && spec.type !== 'voice') {
       const key = JSON.stringify([to, spec.duck]);
       if (!stepping.has(key)) stepping.set(key, { bus: bus(), how: spec.duck });
       target = stepping.get(key)!.bus;
-    }
+    } else target = busOf(to)!;
     const scene = doc.scenes.find((s) => s.id === spec.scene);
     // Music inside a scene ends with it; everything ends with the video, and nothing is worked out past its end.
     const last = spec.type === 'music' && scene ? scene.start + scene.duration : doc.duration;
@@ -285,13 +289,14 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
     addInto(target, spec.fx ? chained(clip, spec.fx) : clip, start, spec);
   }
 
-  const speaking = doc.audio.some((a) => a.type === 'voice');
+  const voice = buses.get('voice');
   const mix: Stereo = bus();
   const sum = (from: Stereo, gain = 1) => { for (const c of [0, 1] as const) { const [to, x] = [mix[c], from[c]]; for (let i = 0; i < length; i++) to[i]! += x[i]! * gain; } };
-  for (const { bus: own, how } of stepping.values()) { if (speaking) duck(own, voice, how); sum(own); }
+  for (const { bus: own, how } of stepping.values()) { if (voice) duck(own, voice, how); sum(own); }
   for (const [name, own] of buses) {
+    if (!own) continue;
     const desk = named.find((b) => b.bus === name);
-    if (speaking && own !== voice) { const how = desk?.duck ?? (name === 'music' ? 0.7 : 0); if (how) duck(own, voice, how); }
+    if (voice && own !== voice) { const how = desk?.duck ?? (name === 'music' ? 0.7 : 0); if (how) duck(own, voice, how); }
     let out = own;
     if (desk?.fx) { const made = chained(own, desk.fx); out = [made[0].slice(0, length), made[1].slice(0, length)]; }
     if (desk?.volume?.length) { const moved = bus(); addInto(moved, out, 0, { gain: 1, pan: 0, volume: desk.volume }); out = moved; }
@@ -299,7 +304,7 @@ export async function mixAudio(doc: VideoDoc, roots: SoundRoots, out: string | n
   }
 
   let peak = 0, loudest = 0;
-  for (const side of mix) for (let i = 0; i < length; i++) { const a = Math.abs(side[i]!); if (a > peak) { peak = a; loudest = i / RATE; } }
+  for (const side of mix) for (let i = 0; i < length; i++) { const a = Math.abs(side[i]!); if (a > peak) { peak = a; loudest = i / RATE; } else if (a !== a) throw new Error(`The sound is broken ${(i / RATE).toFixed(1)} seconds into the video: an effect or a level there gives something that is not a number.`); }
   // Turned down as a whole where it would not fit, never squashed: loudness is set afterwards.
   const fit = peak > 0.98 ? 0.98 / peak : 1;
   const mixed = new Int16Array(out ? length * 2 : 0);

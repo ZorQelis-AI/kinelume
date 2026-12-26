@@ -24,15 +24,15 @@ const HELP = `KineLume
   kinelume check <video.tsx> [--json]    find defects
   kinelume still <video.tsx> --at <s|cue> [--draft | --size 4k] [-o still.png]
   kinelume sheet <video.tsx> [--count 12] [--from <s|cue>] [--to <s|cue>] [-o sheet.png]
-  kinelume model <model.ts> [-o model.png | model.glb | .stl | .3mf | .obj | .ply] [--props '{...}'] [--json] [--trust]
+  kinelume model <model.ts> [-o model.png | model.glb | .stl | .3mf | .obj | .ply] [--props name=value] [--json] [--trust]
                  look at a Kiln model from all sides: its parts, sizes and defects, or write it as a file. --trust
                  builds it without the browser, in a tenth of the time: for files that you wrote or have read
   kinelume info  <video.tsx> [--json]    scenes, cues and what needs the browser
   kinelume render <video.tsx> [-o out.mp4] [--draft | --size 4k | --scale 2] [--motion-blur 6] [--no-cache] [--force] [--no-check]
                  [--format mp4|mov|webm|mkv|gif|png] [--codec h264|h265|vp9|av1|prores] [--transparent]
                  [--crf 18] [--bitrate 8M] [--encoder auto|webcodecs|ffmpeg] [--workers 2] [--timings]
-                 [--props '{"name":"Ada"}' | --props props.json] [--batch rows.json -o "out/{name}.mp4"]
-  kinelume preview <video.tsx> [--port 0] [--props '{...}']
+                 [--props name=Ada | --props props.json] [--batch rows.json -o "out/{name}.mp4"]
+  kinelume preview <video.tsx> [--port 0] [--props name=value]
                  play it with sound in the browser; follows edits, lists problems and cues
   kinelume add <video.tsx> <file...>     copy sounds, footage, pictures, 3D models, fonts and looks into a project,
                  with what they are and the line that uses them
@@ -63,7 +63,7 @@ const OPTIONS = {
   crf: { type: 'string' },
   bitrate: { type: 'string' },
   transparent: { type: 'boolean', default: false },
-  props: { type: 'string' },
+  props: { type: 'string', multiple: true },
   batch: { type: 'string' },
   version: { type: 'boolean', default: false },
   draft: { type: 'boolean', default: false },
@@ -99,7 +99,7 @@ function parse() {
     // "-0.5" is a number here, not an option: `kinelume edit cut.json roll talk -0.5`.
     const number = /^-\.?\d/, args = process.argv.slice(2).map((a) => (number.test(a) ? `\0${a}` : a)), plain = <T>(v: T) => (typeof v === 'string' ? v.replace(/^\0/, '') as T & string : v);
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
-    return { values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, plain(v)])) as typeof values, positionals: positionals.map(plain) };
+    return { values: Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Array.isArray(v) ? v.map(plain) : plain(v)])) as typeof values, positionals: positionals.map(plain) };
   } catch (error) {
     // Node's own message names the option; its advice about "--" is noise here.
     throw new UsageError(String((error as Error).message).split('. To specify')[0]!);
@@ -131,23 +131,38 @@ function bits(value: string | undefined) {
   return Math.round(Number(m[1]) * (m[2]!.toLowerCase() === 'm' ? 1e6 : m[2]!.toLowerCase() === 'k' ? 1e3 : 1));
 }
 
-/** --props: JSON text, or a JSON file. */
-function readProps(value: string): Props {
-  let text = value;
-  if (!value.trim().startsWith('{')) {
-    if (!existsSync(value)) throw new UsageError(`--props must be a JSON object or a JSON file; "${value}" is neither.`);
-    text = readFileSync(value, 'utf8');
-  }
-  let parsed: unknown;
-  try { parsed = JSON.parse(text); } catch (error) { throw new UsageError(`--props is not valid JSON: ${(error as Error).message}`); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new UsageError('--props must be a JSON object.');
-  return parsed as Props;
+/** A text file as Windows programs write them too: with a mark at its start, or in UTF-16 (what PowerShell 5 makes of `>`). */
+function readText(file: string): string {
+  const data = readFileSync(file);
+  return new TextDecoder(data[0] === 0xff && data[1] === 0xfe ? 'utf-16le' : data[0] === 0xfe && data[1] === 0xff ? 'utf-16be' : 'utf-8').decode(data);
+}
+
+/** --props: `name=value`, a JSON object, or a JSON file; given several times, later ones win. */
+function readProps(given: string[] | undefined): Props | undefined {
+  if (!given) return undefined;
+  return Object.assign({}, ...given.map((value): Props => {
+    const pair = /^([\p{L}_$][\p{L}\p{N}_$-]*)=([^]*)$/u.exec(value);
+    if (pair && !existsSync(value)) {
+      // 12, true and [1, 2] are what they look like; everything else is text.
+      try { return { [pair[1]!]: JSON.parse(pair[2]!) as unknown }; } catch { return { [pair[1]!]: pair[2]! }; }
+    }
+    const inline = value.trim().startsWith('{');
+    if (!inline && !existsSync(value)) throw new UsageError(`--props must be name=value, a JSON object or a JSON file; "${value}" is none of these.`);
+    let parsed: unknown;
+    try { parsed = JSON.parse(inline ? value : readText(value)); } catch (error) {
+      throw new UsageError(inline && !value.includes('"')
+        ? `--props arrived without its quotes: ${value}. Windows PowerShell takes them away. Write --props name=value instead, or put the JSON in a file.`
+        : `--props is not valid JSON: ${(error as Error).message}`);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new UsageError('--props must be a JSON object.');
+    return parsed as Props;
+  })) as Props;
 }
 
 /** --batch: a JSON array of objects, or JSON Lines (one object per line). */
 function readRows(file: string): Props[] {
   if (!existsSync(file)) throw new UsageError(`No such batch file: ${resolve(file)}`);
-  const text = readFileSync(file, 'utf8');
+  const text = readText(file);
   let rows: unknown;
   try {
     rows = text.trim().startsWith('[') ? JSON.parse(text) : text.split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line));
@@ -168,7 +183,8 @@ export function fillTemplate(template: string, props: Props, index: number, coun
     if (value === undefined || value === null || typeof value === 'object') throw new UsageError(`Row ${index + 1} has no value for {${path}} in the output name.`);
     // Safe as one path segment on every system.
     const name = String(value).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 100);
-    return name || '_';
+    // Windows keeps some names for its devices, whatever their ending.
+    return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name) ? `${name}_` : name || '_';
   });
 }
 
@@ -201,7 +217,7 @@ function resolveTarget(path: string): string {
 }
 
 async function withSession(options: SessionOptions, work: (session: Session) => Promise<void>) {
-  const props = values.props === undefined ? undefined : readProps(values.props);
+  const props = readProps(values.props);
   const session = await (await engine()).Session.open(target!, { log, gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const), props, ...options });
   try {
     await work(session);
@@ -265,7 +281,7 @@ async function init(folder: string) {
 }
 
 const quoted = (path: string) => (/\s/.test(path) ? `"${path}"` : path);
-const round = (n: number) => String(Number(n.toPrecision(3)));
+const round = (n: number | null) => (typeof n === 'number' && Number.isFinite(n) ? String(Number(n.toPrecision(3))) : '?');
 
 /** Looks at a Kiln model on its own. */
 async function showModel(path: string) {
@@ -275,7 +291,7 @@ async function showModel(path: string) {
   const ending = out ? extname(out).toLowerCase().slice(1) : values.trust ? '' : 'png', kind = FILE_KINDS.find((k) => k === ending);
   if (ending && ending !== 'png' && !kind) throw new UsageError(`A model can be written as .png (a sheet of views), .glb, .stl, .3mf, .obj or .ply, not ${values.out}.`);
   if (values.trust && ending === 'png') throw new UsageError('--trust builds without the browser, which draws the sheet: leave it out for a .png.');
-  const props = values.props === undefined ? undefined : readProps(values.props), materials = out && kind === 'obj' ? `${basename(out, extname(out))}.mtl` : undefined;
+  const props = readProps(values.props), materials = out && kind === 'obj' ? `${basename(out, extname(out))}.mtl` : undefined;
   const made = values.trust ? await buildHere(file, { props, kind, materials }).then((m) => ({ ...m, sheet: null, findings: modelFindings(basename(file), m.report) }))
     : await (await import('./engine/modelview')).viewModel(file, { props, file: kind, materials, sheet: ending === 'png', gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const), log });
   const target = out ?? resolve(`${basename(file, extname(file))}.png`);
@@ -298,7 +314,7 @@ async function showModel(path: string) {
 async function preview() {
   const running = await (await import('./engine/preview')).startPreview(target!, {
     log, port: whole('port', values.port, 0, 65535, 0), gl: oneOf('gl', values.gl, ['auto', 'hardware', 'software'] as const),
-    props: values.props === undefined ? undefined : readProps(values.props),
+    props: readProps(values.props),
   });
   console.log(`Preview: ${running.url}  (follows your edits; Ctrl+C to stop)`);
 }
@@ -312,11 +328,12 @@ interface RowResult { index: number; out: string; ok: boolean; seconds: number; 
 
 /** Renders one video per row: rows are checked first, then rendered in one session, reusing every unchanged scene. */
 async function batch(file: string, request: OutputRequest, options: SessionOptions) {
-  const base = values.props === undefined ? {} : readProps(values.props);
+  const base = readProps(values.props) ?? {};
   const sets = readRows(file).map((row) => ({ ...base, ...row }));
   const template = values.out ?? join(dirname(target!), 'out', `video-{index}.${request.format === 'png' ? 'png' : request.format ?? 'mp4'}`);
   const outs = sets.map((props, i) => resolve(fillTemplate(template, props, i, sets.length)));
-  const clash = outs.find((out, i) => outs.indexOf(out) !== i);
+  // Ada.mp4 and ada.mp4 are one file on Windows and on most Macs.
+  const names = outs.map((out) => (process.platform === 'linux' ? out : out.toLowerCase())), clash = outs.find((_, i) => names.indexOf(names[i]!) !== i);
   if (clash) throw new UsageError(`Two rows would write ${clash}; put {index} or a unique field in -o.`);
   try { planOutput(outs[0]!, request); } catch (error) { if (error instanceof OutputError) throw new UsageError(error.message); throw error; }
 
@@ -398,7 +415,7 @@ async function main() {
   if (command === 'edit') {
     const { editCommand, EditUsage } = await import('./editcli');
     try {
-      const result = await editCommand(target, parsed.positionals[2], parsed.positionals.slice(3), values, log);
+      const result = await editCommand(target, parsed.positionals[2], parsed.positionals.slice(3), { ...values, props: undefined }, log);
       if (values.json) console.log(JSON.stringify(result, null, 2));
       return;
     } catch (error) { if (error instanceof EditUsage) throw new UsageError(error.message); throw error; }
@@ -416,6 +433,15 @@ async function main() {
   const cache = !values['no-cache'];
   const encoder = oneOf('encoder', values.encoder, ['auto', 'webcodecs', 'ffmpeg'] as const);
   const workers = values.workers === undefined ? undefined : whole('workers', values.workers, 1, 8, 2);
+
+  /** Pictures are written as what their name says. */
+  const PICTURES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' } as const;
+  const picture = (name: string, kinds: (keyof typeof PICTURES)[]) => {
+    const out = resolve(values.out ?? name), end = extname(out).toLowerCase() as keyof typeof PICTURES;
+    if (!kinds.includes(end)) throw new UsageError(`kinelume ${command} writes ${kinds.join(', ')}, not "${basename(out)}".`);
+    return { out, type: PICTURES[end] };
+  };
+  const still = command === 'still' ? picture('still.png', ['.png', '.jpg', '.jpeg', '.webp']) : null, sheet = command === 'sheet' ? picture('sheet.png', ['.png']) : null;
 
   switch (command) {
     case 'preview':
@@ -437,9 +463,9 @@ async function main() {
       });
     case 'still':
       return withSession({ scale, size, motionBlur }, async (session) => {
-        const out = resolve(values.out ?? 'still.png');
-        await mkdir(dirname(out), { recursive: true });
-        await writeFile(out, await session.png(frameOf(session, when(session, values.at ?? '0'))));
+        await mkdir(dirname(still!.out), { recursive: true });
+        await writeFile(still!.out, await session.image(frameOf(session, when(session, values.at ?? '0')), still!.type, 0.95));
+        const { out } = still!;
         log(out);
         printTimings(session);
       });
@@ -451,10 +477,11 @@ async function main() {
         if (!(from >= 0 && to > from && from < duration)) throw new UsageError(`--from and --to must name a stretch of the video, which is ${duration.toFixed(2)} s long.`);
         // The middle of each of `count` equal stretches.
         const frames = Array.from({ length: count }, (_, i) => frameOf(session, from + ((i + 0.5) / count) * (to - from)));
-        const out = resolve(values.out ?? 'sheet.png');
+        const { out } = sheet!;
         await mkdir(dirname(out), { recursive: true });
         await writeFile(out, await session.sheet(frames));
         log(out);
+        printTimings(session);
       });
     case 'info':
       return withSession({}, async (session) => {
@@ -464,13 +491,14 @@ async function main() {
           return { id: s.id, start: s.start, duration: s.duration, layers: s.layers.map((l) => `${l.kind}:${l.id}`), planes: planes.length, livePlanes: planes.filter((p) => p.live).length };
         });
         const encoder = (await session.resolveEncoder()) ?? 'ffmpeg';
-        const info = { width: doc.width, height: doc.height, fps: doc.fps, duration: doc.duration, frames: session.frames, gpu: session.gpu, encoder, scenes, cues: doc.cues };
+        const info = { width: doc.width, height: doc.height, fps: doc.fps, duration: doc.duration, frames: session.frames, gpu: await session.card(), encoder, scenes, cues: doc.cues };
         if (values.json) console.log(JSON.stringify(info, null, 2));
         else {
-          console.log(`${doc.width}×${doc.height} @ ${doc.fps}fps, ${doc.duration}s\nGPU: ${session.gpu}\nEncoder: ${info.encoder}`);
+          console.log(`${doc.width}×${doc.height} @ ${doc.fps}fps, ${doc.duration}s\nGPU: ${info.gpu}\nEncoder: ${info.encoder}`);
           console.table(scenes.map((s) => ({ ...s, layers: s.layers.join(' ') })));
           console.log('Cues:', Object.entries(doc.cues).filter(([k]) => !k.startsWith('beat.')).map(([k, v]) => `${k}=${v.toFixed(2)}`).join('  '));
         }
+        printTimings(session);
       });
     case 'render': {
       const request = outputRequest(encoder);
@@ -502,7 +530,16 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+/**
+ * Ends the program when everything that was written has gone out. It is not left to end by itself: on a busy computer the
+ * system takes many seconds to clear a closed browser away, and the connection to it lasts as long.
+ */
+async function end() {
+  for (const stream of [process.stdout, process.stderr]) await new Promise<void>((done) => { stream.write('', () => done()); });
+  process.exit();
+}
+
+main().then(() => (command === 'preview' || command === 'mcp' ? undefined : end()), async (error) => {
   const findings: Finding[] = error instanceof SessionError
     ? error.findings
     : [{ level: 'error', code: error instanceof UsageError ? 'usage' : 'failed', message: error instanceof Error ? error.message : String(error) }];
@@ -516,5 +553,8 @@ main().catch((error) => {
     } else console.error(`kinelume: ${findings[0]!.message}`);
     if (error instanceof UsageError) console.error('Run "kinelume --help" for the commands and options.');
   }
-  process.exit(error instanceof UsageError ? USAGE : 1);
+  process.exitCode = error instanceof UsageError ? USAGE : 1;
+  // The message is out; the browsers of a video that could not be opened are still closing.
+  if (command && !['edit', 'init', 'add'].includes(command) && !(error instanceof UsageError)) await (await engine()).Session.closed();
+  await end();
 });

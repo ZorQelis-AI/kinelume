@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
+import { plainly } from '../engine/errors';
 import { atomicWrite, publish } from '../engine/fsutil';
 import { soundArgs } from '../engine/output';
 import { inside } from '../engine/server';
@@ -102,7 +103,7 @@ export async function compressed({ file }: Soundtrack, codec: 'aac' | 'opus'): P
   const partial = unfinished(out);
   try {
     for (let quieter = 0, round = 0; round < 4; round++) {
-      await run('ffmpeg', ['-v', 'error', '-y', '-i', file, '-af', `volume=${(-quieter).toFixed(2)}dB`, ...soundArgs(codec), '-f', codec === 'aac' ? 'ipod' : 'webm', partial], { windowsHide: true, maxBuffer: 1 << 24 });
+      await run('ffmpeg', ['-v', 'error', '-y', '-i', file, '-af', `volume=${(-quieter).toFixed(2)}dB`, ...soundArgs(codec), '-f', codec === 'aac' ? 'ipod' : 'webm', partial], { windowsHide: true, maxBuffer: 1 << 24 }).catch(plainly);
       const over = (await loudness(partial)).peak - HIGHEST;
       if (!(over > 0)) break;
       quieter += over + 0.2;

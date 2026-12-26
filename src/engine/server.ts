@@ -7,7 +7,7 @@ import { atomicWrite, publish } from './fsutil';
 import { acceptUplink, type Receive } from './uplink';
 import { mkdir, realpath, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { basename, dirname, extname, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -43,10 +43,11 @@ function range(header: string | undefined, size: number): { start: number; end: 
 }
 
 /**
- * Every page, including a project's own HTML clips, may only talk to this server. Request interception in the
- * engine already blocks other addresses, but it cannot see WebSocket, EventSource or WebRTC traffic; this policy
- * covers the first two (WebRTC is turned off by a browser flag). Scripts may still be inline or evaluated, since
- * project code and libraries such as GSAP rely on that.
+ * Everything here, including a project's own HTML clips, may only talk to this server. The browser itself can reach no
+ * other address (browser.ts); request interception reports what is tried, but cannot see WebSocket and EventSource
+ * traffic, which this policy refuses and reports. It goes with every reply, not only with pages: a script that runs as a
+ * worker and an SVG shown in a frame are ruled by the policy they came with. Scripts may still be inline or evaluated,
+ * since project code and libraries such as GSAP rely on that.
  */
 export const CONTENT_POLICY = [
   "default-src 'self' data: blob:",
@@ -67,8 +68,12 @@ const headers = (type: string) => ({
   'content-type': type,
   'x-content-type-options': 'nosniff',
   'cache-control': 'no-store',
-  ...(type.startsWith('text/html') ? { 'content-security-policy': CONTENT_POLICY } : {}),
+  'content-security-policy': CONTENT_POLICY,
+  'cross-origin-resource-policy': 'same-origin',
 });
+
+/** Whether a page of another site asks for a part of ours, such as a script or a picture: browsers say so with every request. */
+export const foreign = ({ headers }: IncomingMessage) => !['same-origin', 'none', undefined].includes(headers['sec-fetch-site'] as string | undefined);
 
 export interface ServerRoots {
   /** Project files, served at /project/. */
@@ -83,19 +88,27 @@ export interface ServerRoots {
   modules: string[];
 }
 
+/** Dotfiles and folders (.env, .git, .kinelume) are never served. */
+const hidden = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith('.') && part !== '.' && part !== '..');
+/** Whether a full path lies in a folder; the folder may be a whole drive (D:\), which ends with its separator already. */
+const lies = (root: string, full: string) => full.startsWith(root.endsWith(sep) ? root : root + sep);
+
 /** Resolves a URL path inside a root, refusing anything that escapes it. Lexical only; see `contained`. */
 export function inside(root: string, path: string): string | null {
   const full = resolve(root, `.${sep}${path}`);
-  return full.startsWith(resolve(root) + sep) ? full : null;
+  return lies(resolve(root), full) ? full : null;
 }
 
-/** Like `inside`, but also follows links, so a symlink or junction cannot lead out of the root. */
+/**
+ * Like `inside`, but asks the disk what the path really is, so that no link leads out of the root, and no link and no
+ * short name (SECRET~1 on Windows) leads to a hidden file in it.
+ */
 export async function contained(root: string, path: string): Promise<string | null> {
   const lexical = inside(root, path);
   if (!lexical) return null;
   try {
     const [real, base] = await Promise.all([realpath(lexical), realpath(root)]);
-    return real.startsWith(base + sep) ? real : null;
+    return lies(base, real) && !hidden(relative(base, real)) ? real : null;
   } catch {
     return null;
   }
@@ -113,9 +126,6 @@ export async function packaged(modules: string, path: string): Promise<string | 
   const home = await realpath(link).catch(() => null);
   return home && /[\\/]node_modules[\\/]/.test(home) ? contained(home, parts.join('/')) : null;
 }
-
-/** Dotfiles and folders (.env, .git, .kinelume) are never served. */
-const hidden = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith('.') && part !== '.' && part !== '..');
 
 function send(response: ServerResponse, status: number, type = 'text/plain', body?: string | Buffer) {
   response.writeHead(status, headers(type));
@@ -184,7 +194,7 @@ export async function serve(roots: ServerRoots, log: (message: string) => void =
   const server = createServer(async (request, response) => {
     try {
       // A page on another site can reach this port, but cannot make it believe it is addressed as 127.0.0.1.
-      if (request.headers.host !== `127.0.0.1:${port}`) return send(response, 403);
+      if (request.headers.host !== `127.0.0.1:${port}` || foreign(request)) return send(response, 403);
       const url = new URL(request.url ?? '/', 'http://127.0.0.1');
       const path = decodeURIComponent(url.pathname);
 

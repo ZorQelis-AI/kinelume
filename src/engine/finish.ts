@@ -5,6 +5,7 @@ import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { fpsArg } from '../shared/format';
+import { plainly } from './errors';
 import { finalArgs, OutputError, type OutputPlan } from './output';
 
 const run = promisify(execFile);
@@ -45,7 +46,7 @@ export async function writeOutput(plan: OutputPlan, inputs: string[], hasAudio: 
   try {
     await run('ffmpeg', ['-v', 'error', '-y', ...inputs, ...vui, ...finalArgs(plan, hasAudio, written, true)], {
       timeout: Math.max(30 * 60_000, frames * 250), maxBuffer: 1 << 24, signal, windowsHide: true,
-    });
+    }).catch(plainly);
     if (sequence) {
       const files = (await readdir(scratch)).sort();
       for (const file of files) await rename(join(scratch, file), join(dirname(plan.target), file));

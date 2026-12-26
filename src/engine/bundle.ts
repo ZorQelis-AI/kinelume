@@ -3,7 +3,7 @@ import * as esbuild from 'esbuild';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import type { Finding } from '../shared/types';
 import { FRAMEWORK, FRAMEWORK_MODULES, packageDir } from './paths';
 
@@ -143,8 +143,13 @@ async function build(project: string, extra: string[] | undefined, options: esbu
   const all = { ...options, absWorkingDir: project, write: false as const, metafile: true as const };
   const { allowed } = boundary(project, extra);
   const strays = (result: { metafile: esbuild.Metafile }) => Object.keys(result.metafile.inputs).filter((input) => !NOT_FILES.test(input) && !allowed(real(resolve(project, input))));
-  const quick = await esbuild.build(all).catch(() => null);
+  let failure: esbuild.BuildFailure | null = null;
+  const quick = await esbuild.build(all).catch((error: esbuild.BuildFailure) => { failure = error; return null; });
   if (quick && !strays(quick).length) return quick;
+  // A mistake in the project's own files is said at once. Anything else is looked at again, so that a message never quotes
+  // a file from elsewhere.
+  const errors = (failure as esbuild.BuildFailure | null)?.errors ?? [];
+  if (errors.length && errors.every(({ location }) => location && !NOT_FILES.test(location.file) && allowed(real(resolve(project, location.file))))) throw failure!;
   const careful = await esbuild.build({ ...all, plugins: [...(options.plugins ?? []), containment(project, extra)] });
   const left = strays(careful);
   if (left.length) throw new BuildError(left.map((path): Finding => ({ level: 'error', code: 'import-outside-project', element: path, message: `${path} is outside the project folder.`, fix: 'Copy the file into the project folder.' })));
@@ -193,11 +198,12 @@ export async function bundleStage(entry: string, outdir: string, options: Bundle
         contents: `
           import '@fontsource-variable/inter';
           import '@fontsource-variable/space-grotesk';
-          import video from ${JSON.stringify(entry)};
+          import * as file from ${JSON.stringify(entry)};
           import { mount, validateProps } from ${JSON.stringify(join(FRAMEWORK, 'src/stage/runtime.tsx'))};
+          const video = file.default;
           // Available even when this page's own props are rejected, so a batch can check every row in one page.
           window.__klValidate = (props) => validateProps(video, props);
-          mount(video).then(() => { window.__klReady = true; }, (e) => { window.__klError = String(e && e.stack || e); });`,
+          mount(video, ${JSON.stringify(basename(entry))}).then(() => { window.__klReady = true; }, (e) => { window.__klError = String(e && e.stack || e); });`,
         resolveDir: project,
         loader: 'tsx',
       },

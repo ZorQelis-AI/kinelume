@@ -37,7 +37,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run build
-      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts tests/kiln-more.test.ts tests/sound.test.ts
+      - run: node --import tsx --test tests/core.test.ts tests/audit.test.ts tests/output.test.ts tests/kiln.test.ts tests/kiln-more.test.ts tests/sound.test.ts tests/files.test.ts
 
   # The whole suite in three parts. Runners have no usable graphics card, so WebGL runs on the processor (SwiftShader).
   render:

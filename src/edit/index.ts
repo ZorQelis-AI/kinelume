@@ -121,6 +121,8 @@ const find = (e: Edit, id: string) => {
   for (const track of e.tracks) { const clip = track.clips.find((c) => c.id === id); if (clip) return { track, clip }; }
   throw new EditError(`There is no clip "${id}". Clips: ${e.tracks.flatMap((t) => t.clips.map((c) => c.id)).join(', ') || 'none'}.`);
 };
+/** A track by its name. */
+const named = (e: Edit, track: string) => { const found = e.tracks.find((t) => t.id === track); if (!found) throw new EditError(`There is no track "${track}". Tracks: ${e.tracks.map((t) => t.id).join(', ') || 'none'}.`); return found; };
 /** The clip and the ones linked to it. */
 const family = (e: Edit, id: string, alone = false) => { const { clip } = find(e, id); return alone || !clip.link ? [clip.id] : e.tracks.flatMap((t) => t.clips.filter((c) => c.link === clip.link).map((c) => c.id)); };
 const map = (e: Edit, change: (c: Clip, t: Track) => Clip | Clip[] | null): Edit => ({ ...e, tracks: e.tracks.map((t) => ({ ...t, clips: t.clips.flatMap((c) => change(c, t) ?? []).sort((a, b) => a.at - b.at) })) });
@@ -141,13 +143,14 @@ const headless = (e: Edit, c: Clip, cut: number): Clip => ({
 
 /** Cuts a clip in two (and what is linked to it), or with no clip every clip at that moment. */
 export function split(e: Edit, at: number, { clip, alone }: { clip?: string; alone?: boolean } = {}): Edit {
-  const t = round(e, at), hit = new Set(clip ? family(e, clip, alone) : e.tracks.filter((x) => !x.locked).flatMap((x) => x.clips.filter((c) => c.at < t && endOf(c) > t).map((c) => c.id)));
-  if (clip && ![...hit].some((id) => { const c = find(e, id).clip; return c.at < t && endOf(c) > t; })) throw new EditError(`"${clip}" is not there at ${t} s.`);
+  // At 23.976 frames a second a place and a length are rounded numbers, and their sum may miss a cut by a millionth.
+  const t = round(e, at), under = (c: Clip) => c.at < t - 1e-4 && endOf(c) > t + 1e-4, hit = new Set(clip ? family(e, clip, alone) : e.tracks.filter((x) => !x.locked).flatMap((x) => x.clips.filter(under).map((c) => c.id)));
+  if (clip && ![...hit].some((id) => under(find(e, id).clip))) throw new EditError(`"${clip}" is not there at ${t} s.`);
   let out = e;
   const links = new Map<string, string>();
   for (const id of hit) {
     const { clip: c } = find(out, id);
-    if (!(c.at < t && endOf(c) > t)) continue;
+    if (!under(c)) continue;
     const name = fresh(out, c.id);
     if (c.link && !links.has(c.link)) links.set(c.link, `${c.link}'`);
     const { transition: _, fadeIn: __, ...rest } = headless(e, c, t - c.at);
@@ -185,7 +188,7 @@ export function roll(e: Edit, id: string, by: number): Edit {
 export function slip(e: Edit, id: string, by: number, { alone }: { alone?: boolean } = {}): Edit {
   const ids = new Set(family(e, id, alone)), { clip } = find(e, id);
   if (by < 0 && !(clip.from ?? 0)) throw new EditError(`"${id}" already starts at the beginning of its file.`);
-  return map(e, (c) => (ids.has(c.id) && c.src ? { ...c, from: Math.max(0, Math.round(((c.from ?? 0) + by) * 1e6) / 1e6) } : c));
+  return checked(map(e, (c) => (ids.has(c.id) && c.src ? { ...c, from: Math.max(0, Math.round(((c.from ?? 0) + by) * 1e6) / 1e6) } : c)));
 }
 /** Moves a clip between its neighbours, which make room: the one before gets longer, the one after shorter (or the reverse). */
 export function slide(e: Edit, id: string, by: number): Edit {
@@ -199,7 +202,7 @@ export function slide(e: Edit, id: string, by: number): Edit {
 /** Puts a clip somewhere else in time or on another track. With `ripple` the gap it leaves closes, and room is made where it goes. */
 export function move(e: Edit, id: string, { at, track, ripple = false, alone }: { at?: number; track?: string; ripple?: boolean; alone?: boolean }): Edit {
   const { clip, track: from } = find(e, id), ids = new Set(family(e, id, alone)), to = track ?? from.id;
-  if (!e.tracks.some((t) => t.id === to)) throw new EditError(`There is no track "${to}". Tracks: ${e.tracks.map((t) => t.id).join(', ')}.`);
+  named(e, to);
   let target = round(e, Math.max(0, at ?? clip.at)), out = e;
   const by = () => target - clip.at;
   if (ripple) {
@@ -228,7 +231,7 @@ export function cutOut(e: Edit, from: number, to: number): Edit {
 }
 /** Adds a clip. `ripple` makes room for it; `overwrite` clears what is there. */
 export function insert(e: Edit, track: string, clip: Omit<Clip, 'id'> & { id?: string }, { ripple = false, overwrite = false }: { ripple?: boolean; overwrite?: boolean } = {}): Edit {
-  if (!e.tracks.some((t) => t.id === track)) throw new EditError(`There is no track "${track}". Tracks: ${e.tracks.map((t) => t.id).join(', ')}.`);
+  named(e, track);
   const names = new Set(e.tracks.flatMap((t) => t.clips.map((c) => c.id))), stem = clip.id ?? (clip.src ?? clip.part ?? 'clip').split('/').pop()!.replace(/\.\w+$/, '').replace(/[^\w-]+/g, '-');
   const made: Clip = { ...clip, id: names.has(stem) ? fresh(e, stem) : stem, at: round(e, clip.at), duration: Math.max(frame(e), round(e, clip.duration)) };
   let out = e;
@@ -251,12 +254,13 @@ export function set(e: Edit, id: string, change: Partial<Omit<Clip, 'id'>>): Edi
 /** Lets a clip take over from the one before it (video), or fades both sounds into each other (audio). */
 export function crossfade(e: Edit, id: string, seconds: number, type: TransitionSpec['type'] = 'fade'): Edit {
   const { track, clip } = find(e, id);
+  const before = track.clips.filter((c) => c.at < clip.at).sort((a, b) => b.at - a.at)[0], longest = Math.min(clip.duration, before?.duration ?? Infinity);
+  if (!(seconds > 0 && seconds <= longest)) throw new EditError(`A crossfade into "${id}" can take up to ${longest.toFixed(2)} s, the length of the shorter clip, not ${seconds} s.`);
   if (track.kind !== 'audio') return set(e, id, { transition: { type, duration: seconds } });
-  const before = track.clips.filter((c) => c.at < clip.at).sort((a, b) => b.at - a.at)[0];
-  return map(e, (c) => (c.id === id ? { ...headless(e, c, -Math.min(seconds, c.from ?? 0)), fadeIn: seconds } : c.id === before?.id ? { ...c, fadeOut: seconds } : c));
+  return checked(map(e, (c) => (c.id === id ? { ...headless(e, c, -Math.min(seconds, c.from ?? 0, c.at)), fadeIn: seconds } : c.id === before?.id ? { ...c, fadeOut: seconds } : c)));
 }
 /** Pushes the clips of a track together. */
-export function closeGaps(e: Edit, track: string): Edit { let next = 0; return { ...e, tracks: e.tracks.map((t) => (t.id !== track ? t : { ...t, clips: [...t.clips].sort((a, b) => a.at - b.at).map((c) => { const moved = { ...c, at: round(e, next) }; next = endOf(moved); return moved; }) })) }; }
+export function closeGaps(e: Edit, track: string): Edit { named(e, track); let next = 0; return { ...e, tracks: e.tracks.map((t) => (t.id !== track ? t : { ...t, clips: [...t.clips].sort((a, b) => a.at - b.at).map((c) => { const moved = { ...c, at: round(e, next) }; next = endOf(moved); return moved; }) })) }; }
 /** Takes out stretches of a clip's own file: silences, coughs, words that nobody needs. Later stretches first, so that times stay true. */
 export function cutFromSource(e: Edit, id: string, stretches: [from: number, to: number][]): Edit {
   const { clip } = find(e, id);
@@ -270,7 +274,7 @@ export function cutFromSource(e: Edit, id: string, stretches: [from: number, to:
 /** Moves cuts of a track to the nearest beat (or any list of moments), when one is near enough. */
 export function toBeats(e: Edit, track: string, beats: number[], { within = 0.2 }: { within?: number } = {}): Edit {
   let out = e;
-  const row = () => [...out.tracks.find((t) => t.id === track)!.clips].sort((a, b) => a.at - b.at);
+  const row = () => [...named(out, track).clips].sort((a, b) => a.at - b.at);
   for (let i = 0; i < row().length - 1; i++) {
     const c = row()[i]!, next = row()[i + 1]!, near = beats.reduce((best, b) => (Math.abs(b - endOf(c)) < Math.abs(best - endOf(c)) ? b : best), Infinity), by = near - endOf(c);
     if (Math.abs(by) > within || Math.abs(next.at - endOf(c)) > 1e-3) continue;

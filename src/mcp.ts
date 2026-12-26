@@ -147,7 +147,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<ToolRe
       return withSession(args, {}, async (session) => {
         const { doc } = session;
         const info = {
-          width: doc.width, height: doc.height, fps: doc.fps, duration: doc.duration, frames: session.frames, gpu: session.gpu,
+          width: doc.width, height: doc.height, fps: doc.fps, duration: doc.duration, frames: session.frames, gpu: await session.card(),
           scenes: doc.scenes.map((s) => ({ id: s.id, start: s.start, duration: s.duration, layers: s.layers.map((l) => `${l.kind}:${l.id}`) })),
           cues: Object.fromEntries(Object.entries(doc.cues).filter(([k]) => !k.startsWith('beat.'))),
         };
@@ -225,23 +225,31 @@ async function call(name: string, args: Record<string, unknown>): Promise<ToolRe
 /** Serves MCP on stdin/stdout until stdin closes. */
 export async function serveMcp(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout) {
   const version = JSON.parse(readFileSync(join(FRAMEWORK, 'package.json'), 'utf8')).version as string;
-  const send = (message: unknown) => output.write(`${JSON.stringify(message)}\n`);
+  const send = (message: unknown) => void output.write(`${JSON.stringify(message)}\n`);
   const lines = createInterface({ input, crlfDelay: Infinity });
   // Tools run one at a time: each opens browsers, and agents wait for results anyway.
   let queue: Promise<void> = Promise.resolve();
   for await (const line of lines) {
     if (!line.trim()) continue;
-    let message: { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+    let read: unknown;
     try {
-      message = JSON.parse(line);
+      read = JSON.parse(line);
     } catch {
       send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
       continue;
     }
-    const { id, method, params = {} } = message;
+    // Older clients may send several messages at once.
+    for (const message of Array.isArray(read) && read.length ? read : [read]) take(message);
+  }
+  await queue;
+
+  function take(message: unknown) {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
+    const { id, method } = message as { id?: string | number | null; method?: unknown };
+    const params = ((message as { params?: unknown }).params ?? {}) as Record<string, unknown>;
     const isRequest = id !== undefined && id !== null;
-    if (!method) { if (isRequest) send({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid request' } }); continue; }
-    if (method.startsWith('notifications/')) continue;
+    if (typeof method !== 'string') { if (isRequest) send({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid request' } }); return; }
+    if (method.startsWith('notifications/')) return;
     queue = queue.then(async () => {
       try {
         let result: unknown;
@@ -275,5 +283,4 @@ export async function serveMcp(input: NodeJS.ReadableStream = process.stdin, out
       }
     });
   }
-  await queue;
 }

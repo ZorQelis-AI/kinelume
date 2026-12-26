@@ -1,7 +1,7 @@
 // Curves and places: lines through space to build along, and many positions to put copies at.
 import * as THREE from 'three';
 import { Form, type Axis } from './form';
-import { KilnError } from './kernel';
+import { KilnError, whole } from './kernel';
 import { weld } from './mesh';
 import { fbm, random } from './noise';
 import type { Place } from './model';
@@ -9,6 +9,8 @@ import type { Vec3 } from './outline';
 
 const DEG = Math.PI / 180;
 const v3 = (p: Vec3) => new THREE.Vector3(...p);
+/** So many points or places at once. */
+const MANY = 500_000;
 
 /** A line through space as points, evenly spaced along it. `tube`, `sweep` and `limb` take its `points`. */
 export class Curve {
@@ -36,7 +38,7 @@ export class Curve {
   }
   /** The same line through `count` evenly spaced points, or through points about `every` apart. */
   resample({ count, every }: { count?: number; every?: number }): Curve {
-    const n = Math.max(2, count ?? Math.round(this.length / (every ?? this.length / 32)) + 1);
+    const n = Math.max(2, whole('resample(): count', count ?? Math.round(this.length / (every ?? this.length / 32)) + 1, 0, MANY));
     return new Curve(Array.from({ length: n }, (_, i) => this.point(i / (this.closed ? n : n - 1))), this.closed);
   }
   map(change: (p: Vec3, share: number) => Vec3): Curve { return new Curve(this.points.map((p, i) => change(p, this.at[i]! / this.length)), this.closed); }
@@ -47,7 +49,7 @@ export class Curve {
   }
   /** Places along it, `every` so far or `count` of them, turned to run along it (their z axis) with `up` upwards. */
   places({ every, count, from = 0, to = 1, up = [0, 1, 0], scale = 1 }: { every?: number; count?: number; from?: number; to?: number; up?: Vec3; scale?: number | ((share: number, index: number) => number) } = {}): Place[] {
-    const n = count ?? Math.max(1, Math.floor((this.length * (to - from)) / (every ?? this.length / 10)) + 1), step = (to - from) / (this.closed && to - from === 1 ? n : Math.max(1, n - 1));
+    const n = whole('places(): count', count ?? Math.max(1, Math.floor((this.length * (to - from)) / (every ?? this.length / 10)) + 1), 0, MANY), step = (to - from) / (this.closed && to - from === 1 ? n : Math.max(1, n - 1));
     return Array.from({ length: n }, (_, i) => {
       const s = from + i * step, ahead = v3(this.direction(s)), side = v3(up).cross(ahead);
       if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
@@ -64,23 +66,24 @@ export const curve3 = {
   /** A smooth curve that passes through every point. */
   through: (points: Vec3[], { closed = false, per = 12 }: { closed?: boolean; per?: number } = {}) => {
     const c = new THREE.CatmullRomCurve3(points.map(v3), closed, 'centripetal');
-    const n = per * (closed ? points.length : points.length - 1);
+    const n = whole('path.through: per', per, 1) * (closed ? points.length : points.length - 1);
     return new Curve(Array.from({ length: closed ? n : n + 1 }, (_, i) => c.getPoint(i / n).toArray() as Vec3), closed);
   },
   /** Pulled towards two handles, as in a drawing program. */
-  bezier: (a: Vec3, handleA: Vec3, handleB: Vec3, b: Vec3, { steps = 24 } = {}) => { const c = new THREE.CubicBezierCurve3(v3(a), v3(handleA), v3(handleB), v3(b)); return new Curve(c.getPoints(steps).map((p) => p.toArray() as Vec3)); },
+  bezier: (a: Vec3, handleA: Vec3, handleB: Vec3, b: Vec3, { steps = 24 } = {}) => { const c = new THREE.CubicBezierCurve3(v3(a), v3(handleA), v3(handleB), v3(b)); return new Curve(c.getPoints(whole('path.bezier: steps', steps, 1)).map((p) => p.toArray() as Vec3)); },
   /** A coil about the y axis from y = 0 up: springs, threads, stairs. `radius` may run from one value to another. */
   helix: ({ radius = 1, height = 1, turns = 3, per = 32 }: { radius?: number | [number, number]; height?: number; turns?: number; per?: number } = {}) => {
-    const [a, b] = Array.isArray(radius) ? radius : [radius, radius], n = Math.max(2, Math.round(turns * per));
+    const [a, b] = Array.isArray(radius) ? radius : [radius, radius], n = Math.max(2, whole('path.helix: points (turns × per)', Math.round(turns * per), 0, MANY));
     return new Curve(Array.from({ length: n + 1 }, (_, i): Vec3 => { const t = i / n, r = a + (b - a) * t, w = t * turns * 2 * Math.PI; return [Math.cos(w) * r, t * height, Math.sin(w) * r]; }));
   },
   /** Lying flat on y = 0; `degrees` less than 360 is an arc. */
   circle: (radius: number, { degrees = 360, per = 64 } = {}) => {
-    const closed = degrees >= 360, n = Math.max(3, Math.round((per * degrees) / 360));
+    const closed = degrees >= 360, n = Math.max(3, whole('path.circle: points', Math.round((per * degrees) / 360), 0, MANY));
     return new Curve(Array.from({ length: closed ? n : n + 1 }, (_, i): Vec3 => { const w = ((degrees * DEG) * i) / n; return [Math.cos(w) * radius, 0, Math.sin(w) * radius]; }), closed);
   },
   /** A rope or cable that hangs between two points; `slack` is how much longer than straight it is (0.05 is 5 %). */
-  hang: (a: Vec3, b: Vec3, slack = 0.05, { steps = 24 } = {}) => {
+  hang: (a: Vec3, b: Vec3, slack = 0.05, { steps: asked = 24 } = {}) => {
+    const steps = whole('path.hang: steps', asked, 1);
     const wide = Math.hypot(b[0] - a[0], b[2] - a[2]), rise = b[1] - a[1], long = Math.hypot(wide, rise) * (1 + Math.max(1e-4, slack));
     // The catenary's parameter, found by halving: longer ropes hang lower.
     const want = Math.sqrt(Math.max(1e-9, long * long - rise * rise)) / Math.max(1e-9, wide);
@@ -109,6 +112,7 @@ export interface ScatterOptions {
 }
 /** Places spread evenly at random over a surface: trees on a hill, rivets, moss, crowds. Give them to `repeat`. */
 export function scatter(on: Form, { count, seed = 1, scale = 1, align = 1, spin = 360, apart = 0, keep, sink = 0 }: ScatterOptions): Place[] {
+  whole('scatter(): count', count, 0, MANY);
   const { positions: p, indices } = on.toArrays(), rng = random(seed), sums: number[] = [];
   const [a, b, c, n] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   let total = 0;
@@ -145,13 +149,14 @@ export function scatter(on: Form, { count, seed = 1, scale = 1, align = 1, spin 
 }
 /** Places in rows: `counts` along x, y and z, `gap` apart, centred on x and z and standing on y = 0. `jitter` moves each by up to so much. */
 export function rows(counts: Vec3, gap: number | Vec3, { jitter = 0, seed = 1 }: { jitter?: number; seed?: number } = {}): Place[] {
+  whole('rows(): places', counts[0] * counts[1] * counts[2], 0, MANY);
   const g = typeof gap === 'number' ? [gap, gap, gap] : gap, rng = random(seed), out: Place[] = [];
   for (let y = 0; y < counts[1]; y++) for (let z = 0; z < counts[2]; z++) for (let x = 0; x < counts[0]; x++) out.push({ at: [(x - (counts[0] - 1) / 2) * g[0]! + (rng() - 0.5) * 2 * jitter, y * g[1]!, (z - (counts[2] - 1) / 2) * g[2]! + (rng() - 0.5) * 2 * jitter] });
   return out;
 }
 /** Places on a circle about an axis, facing outwards. */
 export function ring(count: number, radius: number, { axis = 'y', from = 0 }: { axis?: Axis; from?: number } = {}): Place[] {
-  return Array.from({ length: count }, (_, i): Place => {
+  return Array.from({ length: whole('ring(): count', count, 0, MANY) }, (_, i): Place => {
     const w = from + (360 / count) * i, [s, c] = [Math.sin(w * DEG) * radius, Math.cos(w * DEG) * radius];
     return axis === 'y' ? { at: [s, 0, c], turn: [0, w, 0] } : axis === 'x' ? { at: [0, c, s], turn: [90 - w + 270, 0, 0] } : { at: [c, s, 0], turn: [0, 0, w] };
   });
