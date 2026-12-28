@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { fbm, finish, Form, form, inspect, KilnError, model, outline, part, random, ready, repeat, sdf, standardMaterial, toGLB, typeface } from '../src/kiln/index';
+import { fbm, finish, Form, form, inspect, KilnError, model, outline, part, path, random, ready, repeat, sdf, standardMaterial, toGLB, typeface } from '../src/kiln/index';
 import { edgesOf } from '../src/kiln/inspect';
 
 const near = (a: number, b: number, tolerance: number, what: string) => assert.ok(Math.abs(a - b) <= tolerance, `${what}: ${a} is not ${b} ± ${tolerance}`);
@@ -20,6 +20,10 @@ test('closed forms are solids with the volume they should have, and booleans cut
   near(form.lathe([[0, -1], [1, -1], [1, 1], [0, 1]], { segments: 256 }).volume, 2 * Math.PI, 0.01, 'lathed cylinder');
   near(form.tube([[0, 0, 0], [0, 0, 2]], 0.5, { sides: 256 }).volume, Math.PI * 0.25 * 2, 0.01, 'tube');
   near(form.tube([[0, 0, 2], [0, 0, 0]], 0.5, { sides: 256 }).volume, Math.PI * 0.25 * 2, 0.01, 'tube, the other way');
+  near(form.tube(path.line([[0, 0, 0], [0, 0, 1], [0, 0, 2]]), 0.5, { sides: 256 }).volume, Math.PI * 0.25 * 2, 0.01, 'tube along a curve');
+  // Two radii over many points are a cone: a third of the height times both circles and their mean.
+  near(form.tube(path.line(Array.from({ length: 11 }, (_, i) => [0, 0, i / 5] as [number, number, number])), [0.5, 0.25], { sides: 256 }).volume, (Math.PI * 2 / 3) * (0.25 + 0.125 + 0.0625), 0.01, 'tapered tube');
+  assert.equal(form.tube(path.circle(1), 0.1).volume > 0.19, true, 'a ring closes by itself');
   const ring = (z: number) => Array.from({ length: 256 }, (_, i): [number, number, number] => [Math.cos((i / 256) * 2 * Math.PI), Math.sin((i / 256) * 2 * Math.PI), z]);
   near(form.loft([ring(0), ring(1)], { closed: true, caps: true }).volume, Math.PI, 0.01, 'capped loft');
   const drilled = form.box(2, 2, 2).subtract(form.cylinder(0.5, 3, { segments: 256 }));

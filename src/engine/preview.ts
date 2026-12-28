@@ -96,12 +96,16 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
     return mine;
   };
 
+  /** When a frame was last asked for. */
+  let drawn = 0;
   /** Checks in a session of their own, so that playing goes on meanwhile; a newer version makes the answer worthless. */
   let checking: Promise<void> | null = null;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   const checkSoon = (wait = 700) => {
     clearTimeout(checkTimer);
     checkTimer = setTimeout(() => {
+      // Both would draw on the same graphics card, and somebody is waiting for the frame.
+      if (Date.now() - drawn < 1200) return checkSoon(600);
       if (checking) return void checking.finally(() => checkSoon(0));
       const about = version;
       checking = (async () => {
@@ -213,6 +217,7 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
       return;
     }
     if (url.pathname === '/frame') {
+      drawn = Date.now();
       const mine = ++asked;
       const frame = Math.max(0, Math.min(session.frames - 1, Math.round(Number(url.searchParams.get('f'))) || 0));
       return inTurn(async () => {

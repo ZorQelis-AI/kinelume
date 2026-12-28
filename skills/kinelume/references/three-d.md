@@ -219,7 +219,7 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 | `form.box(w, h, d, { bevel, segments })`, `cylinder(r, h, { top, segments, bevel })` (axis y), `sphere(r)`, `capsule(r, length)`, `torus(radius, tube)` (xy plane), `blob(r, { detail })` | solids |
 | `form.lathe(profile, { segments, closed, smooth, axis })` | `[radius, height]` points turned about y (or `axis: 'z'`); ends on the axis make a solid, `closed` a ring, otherwise a surface facing away from the axis; `smooth: 8` curves through the points |
 | `form.sweep(outline, path, { closed, up, twist, size })` | an outline carried along a 3D path: rails, mouldings, handles, roads; `size(share)` changes it on the way |
-| `form.tube(points, radius, { sides, closed })` | a wire through 3D points; `radius` may be one per point; it does not twist |
+| `form.tube(points, radius, { sides, closed })` | a wire through 3D points; `radius` may be one per point; it does not twist. Along a curve, `form.tube(path.through(points), [0.2, 0.1])`, it is smooth and the radii are spread over its length: spouts, handles, branches, horns |
 | `form.thread(radius, height, { pitch, depth, lead, left })` | a screw thread as a solid rod about y, to `add` to a head; for the nut `subtract` one 2 to 3 % wider, longer than the hole, with `lead: false` |
 | `form.hull(...forms and points)` | the tightest convex solid around them |
 | `form.grid(width, depth, { cells, height: (x, z) => y, keep })` | terrain; `cells` is one number (64) or `[across, along]`; `keep(x, z, y)` drops cells (under water) |
@@ -254,7 +254,7 @@ export default defineModel(({ teeth = 48 }: { teeth?: number }) => {
 
 | Lines and places | |
 |---|---|
-| `path.line(points)`, `path.through(points)`, `path.bezier(a, handle, handle, b)`, `path.helix({ radius, height, turns })`, `path.circle(radius, { degrees })`, `path.hang(a, b, slack)` | a `Curve` through space, for `form.sweep` and `form.tube` (`.points`), and for placing: `.point(share)`, `.direction(share)`, `.places({ every })`, `.resample`, `.wobble(amount)` |
+| `path.line(points)`, `path.through(points)`, `path.bezier(a, handle, handle, b)`, `path.helix({ radius, height, turns })`, `path.circle(radius, { degrees })`, `path.hang(a, b, slack)` | a `Curve` through space, for `form.tube(curve, ...)`, for `form.sweep` (`.points`), and for placing: `.point(share)`, `.direction(share)`, `.places({ every })`, `.resample`, `.wobble(amount)` |
 | `scatter(form, { count, scale, align, apart, keep, sink })`, `ring(count, radius)`, `rows([x, y, z], gap, { jitter })` | places for `repeat`: rocks on a hill, columns round a temple, crates in a store. `keep(at, normal)` says where they may be |
 
 | Bodies that move: `rig` | |
