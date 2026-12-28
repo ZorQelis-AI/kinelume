@@ -1,6 +1,6 @@
 # Security
 
-This document says what KineLume protects against, how, and what it does not. It describes version 0.5.
+This document says what KineLume protects against, how, and what it does not. It describes version 0.1.
 
 ## What runs where
 

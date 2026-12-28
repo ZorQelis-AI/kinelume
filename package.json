@@ -1,25 +1,36 @@
 {
   "name": "kinelume",
-  "version": "0.5.0",
-  "description": "Video, written as code: React and CSS for the scene, the GPU for motion, Kiln for 3D models, generated sound, and a checker that measures the pixels.",
+  "version": "0.1.0",
+  "description": "Turn a TypeScript file into a finished video: React and CSS scenes composed on the GPU, Kiln for 3D models, music written as code, true 4K. For developers and AI agents.",
   "license": "Apache-2.0",
   "author": "ZorQelis AI (https://zorqelisai.com)",
-  "homepage": "https://github.com/ZorQelis-AI/kinelume#readme",
-  "repository": { "type": "git", "url": "git+https://github.com/ZorQelis-AI/kinelume.git" },
+  "homepage": "https://kinelumestudio.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZorQelis-AI/kinelume.git"
+  },
   "bugs": "https://github.com/ZorQelis-AI/kinelume/issues",
   "type": "module",
   "packageManager": "pnpm@12.10.1",
   "keywords": [
     "video",
+    "programmatic-video",
     "code-to-video",
+    "video-generation",
+    "video-rendering",
     "react",
+    "typescript",
     "motion-graphics",
+    "animation",
+    "3d",
+    "3d-modeling",
     "webgl",
     "ffmpeg",
-    "rendering",
-    "3d",
-    "modeling",
-    "agents"
+    "mp4",
+    "ai-agents",
+    "agent-skills",
+    "mcp",
+    "claude-code"
   ],
   "engines": {
     "node": ">=22"

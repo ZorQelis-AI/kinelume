@@ -309,12 +309,14 @@ test('a finished process ends at once and leaves no browser profile behind', { t
   const alive = () => processInfo.filter(({ id }) => { try { process.kill(id, 0); return true; } catch { return false; } });
   for (let i = 0; i < 120 && alive().length; i++) await new Promise((done) => { setTimeout(done, 500); });
   assert.deepEqual(alive(), [], 'the browser takes its helpers along');
-  // Windows may hold a closed browser's files for some seconds on a busy machine; the folders go as soon as it lets go.
   const mine = () => readdirSync(tmpdir()).filter((name) => name.startsWith(`kinelume-chrome-${process.pid}-`));
-  for (let i = 0; i < 120 && mine().length; i++) await new Promise((done) => { setTimeout(done, 500); });
   // All processes have ended by now (seen above). A Windows that is busy with other things can still take minutes to clear
   // them away, and keeps their files until then: the next run sweeps those folders.
-  if (mine().length && main.exitCode === null && main.signalCode === null) return t.skip('Windows has not cleared the ended browser away yet');
+  const ended = () => main.exitCode !== null || main.signalCode !== null;
+  for (let i = 0; i < 120 && mine().length && !ended(); i++) await new Promise((done) => { setTimeout(done, 500); });
+  if (mine().length && !ended()) return t.skip('Windows has not cleared the ended browser away yet');
+  // From here on nothing holds them, and they are tried again every two seconds.
+  for (let i = 0; i < 60 && mine().length; i++) await new Promise((done) => { setTimeout(done, 500); });
   assert.deepEqual(mine(), [], 'profiles are removed when the session closes');
 });
 

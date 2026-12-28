@@ -601,12 +601,20 @@ export const form = {
     return axis === 'y' ? g : axis === 'z' ? g.rotate(90) : g.rotate(0, 0, -90);
   },
   /**
-   * A round wire through `points`: `radius` is one number or one per point. Rings are carried along the path without
+   * A round wire through `points`, or along a curve of `path`: `radius` is one number or one per point; along a curve the
+   * radii are spread over its length, so `[0.2, 0.1]` is a taper. Rings are carried along the path without
    * twisting. Ends are capped unless `closed` (a loop).
    */
-  tube: (points: Vec3[], radius: number | number[], { sides: around = 8, closed = false }: { sides?: number; closed?: boolean } = {}) => {
-    const sides = whole('form.tube: sides', around, 3, 1024);
+  tube: (along: Vec3[] | { readonly points: Vec3[]; readonly closed: boolean }, radius: number | number[], { sides: around, closed: round }: { sides?: number; closed?: boolean } = {}) => {
+    // A curve of `path` is followed as it is; its radii are spread evenly over its length, so two are enough for a taper.
+    const curve = Array.isArray(along) ? null : along, points = curve ? curve.points : along as Vec3[], closed = round ?? curve?.closed ?? false;
+    const sides = whole('form.tube: sides', around ?? (curve ? 24 : 8), 3, 1024);
     const n = points.length;
+    if (curve && Array.isArray(radius)) {
+      const given = radius, last = given.length - 1;
+      if (last < 0) throw new KilnError('form.tube: the list of radii is empty.');
+      radius = points.map((_, i) => { const at = (i / Math.max(1, n - 1)) * last, k = Math.min(last - 1, Math.floor(at)); return last ? given[k]! + (given[k + 1]! - given[k]!) * (at - k) : given[0]!; });
+    }
     if (n < 2) throw new KilnError('A tube needs at least two points.');
     const pts = points.map((p) => new THREE.Vector3(...p));
     const verts: number[] = [], tris: number[] = [];

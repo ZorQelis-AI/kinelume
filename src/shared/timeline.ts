@@ -1,5 +1,5 @@
 // Turns the raw scene report into a timed scene document: presets, cues, plane state.
-import { animProblem, easingProblem, evaluate, type Anim, type Easing, type Key } from './anim';
+import { animProblem, easingProblem, evaluate, strayAnims, type Anim, type Easing, type Key } from './anim';
 import { exactFps, fpsProblem } from './format';
 import { gradeProblem, type Grade } from './grade';
 import { speedProblem } from './timemap';
@@ -212,6 +212,7 @@ export function resolveDocument(raw: RawDocument): { doc: VideoDoc; findings: Fi
     checked(o, 'scale', 1, `The scale of ${name}`, scene, element);
     if ('material' in o) checked(o.material, 'intensity', 2, `The intensity of ${name}`, scene, element);
     if (o.type === 'group') for (const child of o.children) object3d(child, scene, element);
+    if (o.type === 'world') for (const [path, why] of strayAnims(o.props).slice(0, 6)) bad(`In the props of ${name}, ${path} ${why}.`, scene, element, 'A value it is made from is missing or is not a number.');
     if (o.type !== 'model') return;
     for (const [part, motion] of Object.entries(o.parts)) {
       triple(motion.position, `The position of "${part}":`, scene, element);

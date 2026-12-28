@@ -1,5 +1,15 @@
 <p align="center"><img src="brand/images/hero.jpg" alt="KineLume: video, written as code" width="100%"></p>
 
+<p align="center">
+<a href="https://kinelumestudio.com">Website</a> · <a href="https://kinelumestudio.com/docs/">Documentation</a> · <a href="https://kinelumestudio.com/films/">Films</a> · <a href="https://zorqelisai.com/blog/introducing-kinelume">Announcement</a>
+</p>
+
+<p align="center">
+<a href="https://www.npmjs.com/package/kinelume"><img src="https://img.shields.io/npm/v/kinelume?color=ff5a36&label=npm" alt="Version on npm"></a>
+<a href="https://github.com/ZorQelis-AI/kinelume/actions/workflows/ci.yml"><img src="https://github.com/ZorQelis-AI/kinelume/actions/workflows/ci.yml/badge.svg?branch=main" alt="Tests"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache%202.0-informational" alt="Apache 2.0"></a>
+</p>
+
 KineLume turns a TypeScript file into a finished video. **React** says what exists and when, **CSS** says how it looks, the **GPU** moves it, and **Kiln**, its own 3D modeler, builds the objects. Music is written as code too, with 59 instruments and 54 sound effects that KineLume plays itself; your own footage, recordings and 3D files work beside it. Captions and a live preview are built in, and a checker measures the rendered frames and says what is wrong before you render.
 
 It is made for people who write code and for AI agents that write it for them.
@@ -20,7 +30,7 @@ export default defineVideo({
 });
 ```
 
-Version 0.5, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine.
+Version 0.1, by [ZorQelis AI](https://zorqelisai.com). Apache 2.0, no telemetry, nothing leaves your machine.
 
 ## How it works
 
@@ -52,7 +62,7 @@ npx kinelume model films/lighthouse/models/lighthouse.ts
 
 [Sculta](https://github.com/wrong-nebula/sculta) is a small, fast modeler for agents; Blender can be run without its window. All three built the same twenty models: Sculta's own twelve tasks and its eight tests of cutting. Every file was then measured by the same program.
 
-| Metric | Headless Blender 5.1 | Sculta 0.4.7 | **Kiln** (KineLume 0.5) | Kiln against them |
+| Metric | Headless Blender 5.1 | Sculta 0.4.7 | **Kiln** (KineLume 0.1) | Kiln against them |
 |---|---|---|---|---|
 | All twenty models in a program that is running, each to its `.glb` | 1,960 ms | 454 ms | **316 ms** | 6 times as fast as Blender, 1.4 times as fast as Sculta |
 | 40 holes cut one after another | 663 ms | 55 ms | **32 ms** | 20 times and 1.7 times as fast |
@@ -221,7 +231,7 @@ npx kinelume render video.tsx --batch rows.json -o "out/{index}-{name}.mp4"
 
 The same two ten-second scenes, 30 frames a second, written for each tool; from the command to the finished file.
 
-| Metric | Remotion 4.0.551 | HyperFrames 0.10.60 | **KineLume 0.5** | KineLume against them |
+| Metric | Remotion 4.0.551 | HyperFrames 0.10.60 | **KineLume 0.1** | KineLume against them |
 |---|---|---|---|---|
 | 4K, moving elements over steady content | 22.1 s | 24.5 s | **7.5 s** | 3 times as fast |
 | 4K, content that changes in every frame | 21.8 s | 24.6 s | **7.7 s** | 3 times as fast |
@@ -269,7 +279,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-258 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
+259 tests: unit tests; every instrument in tune and every effect within its level; footage, 3D files and sounds from other programs, down to their pixels; pictures compared with Chrome's own rendering; output planning; security (imports, egress, the server); every output format decoded and checked for frames, colour tags, pixel colours and alpha; Kiln's solids by their volume and closedness; captions, transitions and footage; props, batch and the Node API; the preview, the MCP server and the command line driven from outside; the installed package in npm's layout; and the agent skill against the source. `pnpm run test:unit` runs only the ones that need no browser.
 
 ## Platforms
 
@@ -283,7 +293,21 @@ pnpm test
 
 Distributed rendering, an embeddable player, a visual editor, HDR, transcription and text-to-speech (captions come from a file), a library of ready-made blocks, Remotion or HyperFrames project compatibility, live (changing) content inside a 3D screen texture. The music and effects have been checked by measurement, not by ear.
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed in 0.5.
+See [CHANGELOG.md](CHANGELOG.md) for what this release contains.
+
+## Questions
+
+**What is KineLume?** An open-source tool that turns a TypeScript file into a finished video. You write scenes in React and CSS, 3D models with its built-in modeler Kiln and music as code; it renders the file on your own computer.
+
+**Is it a text-to-video AI model?** No. No AI model runs inside it: the video is exactly what the code says. An AI agent can write that code for you, using the bundled skill or the MCP server.
+
+**Does it need a cloud or an account?** No. It renders on your machine with Chrome or Edge and FFmpeg, and sends nothing anywhere.
+
+**How is it different from Remotion and HyperFrames?** It photographs each moving element once and composes the frames on the graphics card, and it has a 3D modeler and synthesised sound built in. Both of the others have cloud rendering and far more ready-made parts. The table above has the measurements.
+
+**Can I use it commercially?** Yes, KineLume is Apache 2.0. GSAP, an optional extra, has its own licence.
+
+**Which systems does it run on?** It is developed on Windows with an NVIDIA card. Linux and macOS are tested without a graphics card.
 
 ## Licences
 

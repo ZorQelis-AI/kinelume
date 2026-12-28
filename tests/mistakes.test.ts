@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { documentChecks } from '../src/checks/checks';
 import { Session, SessionError } from '../src/engine/session';
@@ -19,7 +19,7 @@ const project = (code: string) => {
   writeFileSync(join(dir, 'video.tsx'), code);
   return join(dir, 'video.tsx');
 };
-const NAMES = 'Backdrop, Layer, Mesh, Motion, Music, Particles, Scene, Scene3D, Sfx, Words, defineTheme, defineVideo, material, shape';
+const NAMES = 'Backdrop, Layer, Mesh, Motion, Music, Particles, Scene, Scene3D, Sfx, Words, World, defineTheme, defineVideo, material, shape, tween';
 const video = (body: string, more = '') => project(`import { ${NAMES} } from 'kinelume';\nvoid [${NAMES}];\nexport default defineVideo({ width: 320, height: 180, fps: 10, ${more} render: () => <>${body}</> });\n`);
 /** What is said about a video, whether it opens or not. */
 async function said(entry: string): Promise<Finding[]> {
@@ -37,6 +37,8 @@ test('mistakes in a video are named where they are made', { timeout: 240_000 }, 
   const cases: [entry: string, expected: RegExp, level?: Finding['level']][] = [
     [project('export default 5;'), /video\.tsx has no video: it must "export default defineVideo/],
     [project("import { Layer } from 'kinelume';\nexport const other = Layer;"), /video\.tsx has no video/],
+    // Thrown while the files load, before there is a video to mount: said at once, not after two minutes of waiting.
+    [project('const { at } = undefined as never as { at: number };\nexport default at;'), /The video failed to load:\nTypeError: Cannot destructure property 'at'/],
     [video(`<Scene id="same" duration={1}>${text}</Scene><Scene id="same" duration={1}>${text}</Scene>`), /Two scenes are called "same"/],
     [video(`<Scene id={undefined as never} duration={1}>${text}</Scene>`), /A <Scene> has no id: give each its own/],
     [video(`<Scene id="s" duration={60000000}>${text}</Scene>`), /lasts 60000000 seconds; the longest scene is 12 hours/],
@@ -52,6 +54,10 @@ test('mistakes in a video are named where they are made', { timeout: 240_000 }, 
     [video(`<Scene id="s" duration={1}><Scene3D><Mesh geo={{} as never} material={material.matte('#fff')} /></Scene3D></Scene>`), /<Mesh> needs a `geo` made with `shape`/],
     [video(`<Scene id="s" duration={1}><Layer><iframe src="https://example.com" /></Layer></Scene>`), /Blocked a network request to https:\/\/example\.com/],
   ];
+  // A world gets its props as they are: a camera made from a missing value sees nothing, and has to say so.
+  const world = video(`<Scene id="s" duration={1}><Scene3D><World src="empty.ts" props={{ shots: [{ fill: tween(undefined as never, 1.4), azimuth: tween(0, 9) }] }} /></Scene3D></Scene>`);
+  writeFileSync(join(dirname(world), 'empty.ts'), "import { defineWorld } from 'kinelume/world';\nexport default defineWorld(() => ({}));\n");
+  cases.push([world, /In the props of empty\.ts, shots\[0\]\.fill has a point 1 that is not \[time, value\]/]);
   const queue = [...cases];
   await Promise.all([0, 1, 2].map(async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
