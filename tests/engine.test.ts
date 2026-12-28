@@ -15,7 +15,7 @@ import { resolveDocument } from '../src/shared/timeline';
 import { themes } from '../src/authoring/theme';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-engine-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const PLAIN = `defineTheme({ colors: { bg: '#ffffff', text: '#111111' }, effects: {} })`;
 function project(source: string, size = 'width: 480, height: 270, fps: 10') {

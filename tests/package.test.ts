@@ -15,7 +15,7 @@ const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as
   exports: Record<string, string | { types: string; default: string }>;
 };
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-package-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 before(() => {
   execFileSync(process.execPath, [join(root, 'scripts/build.mjs')], { stdio: 'pipe' });

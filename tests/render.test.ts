@@ -27,7 +27,7 @@ function spinningTriangle() {
 }
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-test-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 test('a project outside the framework renders glTF animation, live React and sound', { timeout: 240_000 }, async () => {
   writeFileSync(join(folder, 'turn.gltf'), spinningTriangle());

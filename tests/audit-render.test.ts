@@ -11,7 +11,7 @@ import { Session } from '../src/engine/session';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-audit-render-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const project = (name: string, source: string) => {
   const dir = join(folder, name);

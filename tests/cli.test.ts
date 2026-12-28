@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-cli-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const cli = (...args: string[]) => spawnSync(process.execPath, [join(root, 'bin/kinelume.mjs'), ...args], { encoding: 'utf8', timeout: 180_000 });
 

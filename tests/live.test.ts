@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { Session } from '../src/engine/session';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-live-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 /** Opens a session with KINELUME_LIVE set to `mode` (undefined: the default). */
 async function open(entry: string, mode?: string) {

@@ -38,7 +38,7 @@ async function clientScript() {
     await bundlePages(folder, ['preview']);
     return await readFile(join(folder, 'preview.js'), 'utf8');
   } finally {
-    await rm(folder, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 

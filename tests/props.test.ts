@@ -10,7 +10,7 @@ import { checkVideo, renderStill, renderVideo, Session, SessionError, validatePr
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-props-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const entry = join(folder, 'video.tsx');
 // A Standard Schema written by hand (what zod or valibot provide), a calculated format, and a live scene that reads props.

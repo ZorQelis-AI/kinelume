@@ -12,7 +12,7 @@ import { change, editsIn, historyOf, operate, peaks, readEdit, said, shotChanges
 import { gentle, sourceTime } from '../src/shared/timemap';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-edit-')), root = join(dirname(fileURLToPath(import.meta.url)), '..');
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const near = (a: number, b: number, by = 1e-3, what = '') => assert.ok(Math.abs(a - b) <= by, `${what} ${a} is not ${b}`);
 
 /** Two pictures with their own sound, a third without, and music under all of it. */

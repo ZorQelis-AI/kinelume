@@ -54,7 +54,7 @@ after(() => {
   closing = true;
   server.stdin.end();
   server.kill();
-  rmSync(folder, { recursive: true, force: true });
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test('tools are listed with input schemas', async () => {

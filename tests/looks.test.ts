@@ -11,7 +11,7 @@ import { ease, easingProblem, type EaseName } from '../src/shared/anim';
 import { TRANSITIONS } from '../src/shared/timeline';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-looks-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 function project(body: string, files: Record<string, string> = {}) {
   const dir = mkdtempSync(join(folder, 'p-'));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
@@ -143,7 +143,7 @@ test('loudness matching keeps the dynamics: one gain for quiet and loud alike, p
     const peak = Number([...spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', join(dir, 'out.wav'), '-af', 'ebur128=peak=true', '-f', 'null', '-'], { encoding: 'utf8' }).stderr.matchAll(/Peak:\s+(-?[\d.]+) dBFS/g)].pop()![1]);
     assert.ok(peak < -1.5, `true peak ${peak}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 

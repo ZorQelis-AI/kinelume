@@ -22,7 +22,7 @@ const corpus = [read('SKILL.md'), ...references.map((f) => read('references', f)
 const has = (text: string, word: string) => new RegExp(`(?<![A-Za-z0-9_-])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`).test(text);
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-skill-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 /** Quoted members of a TypeScript union or array literal: 'a' | 'b' or ['a', 'b']. */
 const literals = (text: string) => [...text.matchAll(/'([A-Za-z0-9_-]+)'/g)].map((m) => m[1]!);

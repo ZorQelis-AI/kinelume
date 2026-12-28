@@ -13,7 +13,7 @@ import { edgesOf } from '../src/kiln/inspect';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), folder = mkdtempSync(join(tmpdir(), 'kinelume-kiln-files-'));
 before(() => ready());
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const near = (a: number, b: number, by = 1e-3) => assert.ok(Math.abs(a - b) <= by * Math.max(1, Math.abs(b)), `${a} is not ${b}`);
 const hole = (x: number, z: number) => form.cylinder(0.2, 2, { segments: 32 }).move(x, 0, z);
 /** What a hole with 32 sides takes out of a plate of thickness 1. */

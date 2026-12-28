@@ -10,7 +10,7 @@ import { Session, SessionError } from '../src/engine/session';
 import type { Finding } from '../src/shared/types';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-mistakes-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 let count = 0;
 const project = (code: string) => {
   const dir = join(folder, String(count++));

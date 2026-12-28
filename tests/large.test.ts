@@ -12,7 +12,7 @@ import { machineTrouble, patiently, roomFor, Stalled } from '../src/engine/graph
 import { Session } from '../src/engine/session';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-large-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const project = (name: string, size: [number, number], seconds = 1) => {
   const dir = join(folder, name);
   mkdirSync(join(dir, 'worlds'), { recursive: true });

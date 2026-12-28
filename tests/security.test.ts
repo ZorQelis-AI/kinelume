@@ -12,7 +12,7 @@ import { connect } from 'node:net';
 import { Session, SessionError } from '../src/engine/session';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-security-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const VIDEO = (body: string, imports = '') => `
   import { Layer, Motion, Scene, defineVideo } from 'kinelume';

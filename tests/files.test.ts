@@ -11,7 +11,7 @@ import { atomicWrite } from '../src/engine/fsutil';
 import { trimCache } from '../src/engine/tidy';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-files-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const write = (path: string, data: string | Buffer) => { mkdirSync(join(folder, path, '..'), { recursive: true }); writeFileSync(join(folder, path), data); return join(folder, path); };
 
 test('file names keep the letters of every script and nothing that gets in the way', () => {
@@ -63,5 +63,5 @@ test('a large folder is cleared without holding up other file work', async () =>
   assert.equal(existsSync(full), false);
   assert.ok(slowest < 400, `a small file took ${Math.round(slowest)} ms to read meanwhile`);
   assert.equal(await clearFolder(full), true, 'a folder that is not there is clear');
-  rmSync(own, { recursive: true, force: true });
+  rmSync(own, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });

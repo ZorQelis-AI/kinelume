@@ -28,7 +28,7 @@ let clear: Session;
 before(async () => { [opaque, clear] = await Promise.all([Session.open(entry), Session.open(entry, { transparent: true })]); });
 after(async () => {
   await Promise.allSettled([opaque?.close(), clear?.close()]);
-  rmSync(folder, { recursive: true, force: true });
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 const probe = (file: string) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries',

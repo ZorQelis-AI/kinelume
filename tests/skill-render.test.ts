@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const skill = resolve(here, '../skills/kinelume');
 const templates = join(skill, 'templates');
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-skill-render-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 /** A copy of the starter wearing one direction, as an agent would make it. */
 function project(direction: string) {

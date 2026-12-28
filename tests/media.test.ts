@@ -11,7 +11,7 @@ import { Session, SessionError } from '../src/engine/session';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), fixtures = join(root, 'tests', 'fixtures');
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-media-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const ffmpeg = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args]);
 function project(body: string) {
   const dir = mkdtempSync(join(folder, 'p-'));

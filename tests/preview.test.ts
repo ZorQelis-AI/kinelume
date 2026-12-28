@@ -11,7 +11,7 @@ import { startPreview } from '../src/engine/preview';
 import type { PreviewState } from '../src/preview/protocol';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-preview-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const VIDEO = (title = 'Hello') => `import { Layer, Motion, Scene, Sfx, defineVideo } from 'kinelume';
 export default defineVideo({ width: 320, height: 180, fps: 10, props: { title: ${JSON.stringify(title)} }, render: ({ title }) => <>
   <Scene id="one" duration={1}><Layer><Motion id="t" as="h1" enter="fade" style={{ margin: 40 }}>{title}</Motion></Layer><Sfx sound="pop" at={0.2} /></Scene>

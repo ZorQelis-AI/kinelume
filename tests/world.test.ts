@@ -10,7 +10,7 @@ import { Session, SessionError } from '../src/engine/session';
 import { curve, evaluate } from '../src/shared/anim';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-world-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const THEME = `defineTheme({ colors: { bg: '#000000', surface: '#000000', text: '#ffffff', muted: '#888888', accent: '#ff0000', accent2: '#ff0000' }, effects: { grain: 0, vignette: 0 } })`;
 const size = `width: 320, height: 180, fps: 10, theme: ${THEME}`;

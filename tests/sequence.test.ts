@@ -14,7 +14,7 @@ import { Session } from '../src/engine/session';
 import type { PreviewState } from '../src/preview/protocol';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-sequence-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 /** Footage whose brightness says which moment it is: grey level = 20 + 40 for each second. */
 const footage = (dir: string) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:size=320x180:rate=20:duration=5,format=yuv444p,geq=lum='16+219*(20+40*T)/255':cb=128:cr=128", '-f', 'lavfi', '-i', 'sine=frequency=500:duration=5', '-c:v', 'libx264', '-qp', '8', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_range', 'tv', '-c:a', 'aac', join(dir, 'time.mp4')], { windowsHide: true });
 const CUT: Edit = { version: 1, fps: 20, tracks: [

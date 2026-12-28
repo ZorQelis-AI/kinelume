@@ -10,7 +10,7 @@ import { Session } from '../src/engine/session';
 import { parseCaptions, splitCaptions } from '../src/shared/captions';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-captions-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const brief = (list: { from: number; to: number; text: string }[]) => list.map((c) => `${+c.from.toFixed(3)}-${+c.to.toFixed(3)} ${c.text}`);
 
 test('SubRip and WebVTT: hours or none, tags, entities, notes, Windows line ends, word times', () => {

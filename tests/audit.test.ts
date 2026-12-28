@@ -66,7 +66,7 @@ test('a partial theme keeps the defaults for everything left out', () => {
 });
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-audit-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 test('the loopback server only answers its own address and only writes with its token', async () => {
   const project = join(folder, 'project');

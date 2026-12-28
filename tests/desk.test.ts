@@ -13,7 +13,7 @@ import { gradeNumbers, mixGrades } from '../src/shared/grade';
 import type { AudioFx, AudioSpec, VideoDoc } from '../src/shared/types';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-desk-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const tone = (hz: number, seconds = 1, level = 0.5): Stereo => { const c = Float32Array.from({ length: seconds * RATE }, (_, i) => level * Math.sin((2 * Math.PI * hz * i) / RATE)); return [c, c.slice()]; };
 const rms = (c: Float32Array, from = 0, to = c.length) => { let s = 0; for (let i = from; i < to; i++) s += c[i]! ** 2; return Math.sqrt(s / (to - from)); };
 /** Gain in dB that a chain gives a steady tone, once it has settled. */

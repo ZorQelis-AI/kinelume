@@ -12,7 +12,7 @@ import { viewModel } from '../src/engine/modelview';
 import { Session, SessionError } from '../src/engine/session';
 
 const folder = mkdtempSync(join(tmpdir(), 'kinelume-model-test-'));
-after(() => rmSync(folder, { recursive: true, force: true }));
+after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 /** Glowing parts, seen straight on without any light, so that a pixel says exactly what is there. */
 const FLAGS = `import { defineModel, finish, form, model, part, repeat } from 'kinelume/kiln';
