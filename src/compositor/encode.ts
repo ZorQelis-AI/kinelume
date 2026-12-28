@@ -29,18 +29,45 @@ export function encoderConfig(width: number, height: number, fps: number, bitrat
  * plenty; 14 doubled the file for a quarter of a decibel.
  */
 const quantizerFor = (width: number, height: number) => (width * height > 4.5e6 ? 16 : 18);
+/**
+ * Encodes three grey frames and finishes. Saying yes to a setting is not the same as doing it: Chrome on a Mac without a
+ * hardware encoder accepts constant quality and then fails with "Flushing error" when the video is finished.
+ */
+async function works(config: VideoEncoderConfig, quantizer: number | null): Promise<boolean> {
+  const { width, height } = config, stride = Math.ceil(width / 4) * 4;
+  let failed = false, encoder: VideoEncoder | null = null;
+  try {
+    encoder = new VideoEncoder({ output: () => {}, error: () => { failed = true; } });
+    encoder.configure(config);
+    const grey = new Uint8Array(stride * height * 1.5).fill(128);
+    const layout: PlaneLayout[] = [{ offset: 0, stride }, { offset: stride * height, stride: stride / 2 }, { offset: stride * height * 1.25, stride: stride / 2 }];
+    for (let i = 0; i < 3; i++) {
+      const frame = new VideoFrame(grey, { format: 'I420', codedWidth: width, codedHeight: height, timestamp: i * 33_333, duration: 33_333, layout, colorSpace: BT709 });
+      encoder.encode(frame, { keyFrame: i === 0, ...(quantizer === null ? {} : { avc: { quantizer } }) });
+      frame.close();
+    }
+    await encoder.flush();
+    return !failed;
+  } catch {
+    return false;
+  } finally {
+    if (encoder && encoder.state !== 'closed') encoder.close();
+  }
+}
 /** The same settings, but for constant quality; null when this encoder only works towards a bitrate. */
 async function constantQuality(config: VideoEncoderConfig): Promise<VideoEncoderConfig | null> {
   const { bitrate: _, ...rest } = config, steady: VideoEncoderConfig = { ...rest, bitrateMode: 'quantizer' };
-  return (await VideoEncoder.isConfigSupported(steady).catch(() => null))?.supported ? steady : null;
+  if (!(await VideoEncoder.isConfigSupported(steady).catch(() => null))?.supported) return null;
+  return await works(steady, quantizerFor(config.width, config.height)) ? steady : null;
 }
 
 /** Whether this browser can encode H.264 at this size, and how; runs before the scene is set up, in parallel with it. */
 export async function probeEncoder(config: VideoEncoderConfig): Promise<'hardware' | 'software' | null> {
   if (typeof VideoEncoder === 'undefined') return null;
   for (const [name, acceleration] of [['hardware', 'prefer-hardware'], ['software', 'prefer-software']] as const) {
-    const support = await VideoEncoder.isConfigSupported({ ...config, hardwareAcceleration: acceleration }).catch(() => ({ supported: false }));
-    if (support.supported) return name;
+    const wanted: VideoEncoderConfig = { ...config, hardwareAcceleration: acceleration };
+    const support = await VideoEncoder.isConfigSupported(wanted).catch(() => ({ supported: false }));
+    if (support.supported && (await works(wanted, null) || await constantQuality(wanted))) return name;
   }
   return null;
 }

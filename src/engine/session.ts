@@ -1070,6 +1070,18 @@ export class Session {
    * the promise rejects with the signal's reason; an earlier file at `out` is never damaged.
    */
   async render(out: string, options: RenderOptions = {}): Promise<RenderResult> {
+    try {
+      return await this.renderOnce(out, options);
+    } catch (error) {
+      // The browser's encoder can accept its settings and still fail on the way. FFmpeg then does the whole video.
+      const chosen = options.encoder ?? this.options.encoder ?? 'auto';
+      if (chosen !== 'auto' || options.signal?.aborted || !String((error as Error)?.message ?? error).includes('EncodingError')) throw error;
+      this.options.log("The browser's video encoder failed, so FFmpeg encodes this video instead.");
+      return this.renderOnce(out, { ...options, encoder: 'ffmpeg' });
+    }
+  }
+
+  private async renderOnce(out: string, options: RenderOptions): Promise<RenderResult> {
     const { signal, onProgress } = options;
     signal?.throwIfAborted();
     this.lap('before render'); // the caller's own work since the session opened: `render` draws frames for its checks
