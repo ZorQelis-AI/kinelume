@@ -30,14 +30,32 @@ export function encoderConfig(width: number, height: number, fps: number, bitrat
  */
 const quantizerFor = (width: number, height: number) => (width * height > 4.5e6 ? 16 : 18);
 /**
+ * Waits for the browser's encoder, and gives up when it has produced nothing for `seconds`. It can stall without ever
+ * saying so (seen on a Mac without a graphics card), and a render would then wait for ever. Counted in ticks of a real
+ * timer: `performance.now` is the video's clock in this page.
+ */
+export function answered<T>(work: Promise<T>, progress: () => number, seconds: number, tick = 1000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let seen = progress(), quiet = 0;
+    const timer = setInterval(() => {
+      const at = progress();
+      if (at !== seen) { seen = at; quiet = 0; return; }
+      if (++quiet < seconds) return;
+      clearInterval(timer);
+      reject(new Error(`EncodingError: the browser's video encoder gave nothing for ${seconds} s.`));
+    }, tick);
+    work.then((value) => { clearInterval(timer); resolve(value); }, (error) => { clearInterval(timer); reject(error); });
+  });
+}
+/**
  * Encodes three grey frames and finishes. Saying yes to a setting is not the same as doing it: Chrome on a Mac without a
  * hardware encoder accepts constant quality and then fails with "Flushing error" when the video is finished.
  */
 async function works(config: VideoEncoderConfig, quantizer: number | null): Promise<boolean> {
   const { width, height } = config, stride = Math.ceil(width / 4) * 4;
-  let failed = false, encoder: VideoEncoder | null = null;
+  let failed = false, outputs = 0, encoder: VideoEncoder | null = null;
   try {
-    encoder = new VideoEncoder({ output: () => {}, error: () => { failed = true; } });
+    encoder = new VideoEncoder({ output: () => { outputs++; }, error: () => { failed = true; } });
     encoder.configure(config);
     const grey = new Uint8Array(stride * height * 1.5).fill(128);
     const layout: PlaneLayout[] = [{ offset: 0, stride }, { offset: stride * height, stride: stride / 2 }, { offset: stride * height * 1.25, stride: stride / 2 }];
@@ -46,7 +64,7 @@ async function works(config: VideoEncoderConfig, quantizer: number | null): Prom
       encoder.encode(frame, { keyFrame: i === 0, ...(quantizer === null ? {} : { avc: { quantizer } }) });
       frame.close();
     }
-    await encoder.flush();
+    await answered(encoder.flush(), () => outputs, 8);
     return !failed;
   } catch {
     return false;
@@ -121,6 +139,8 @@ export function createEncoding(context: EncodeContext, picture: (frame: number) 
   let pending = 0;
   let part = 0;
   let count = 0;
+  /** Chunks the encoder has given: how a stalled one is told from a slow one. */
+  let outputs = 0;
   let name = '';
   let uploads: Promise<void> = Promise.resolve();
   let colorSpace: VideoColorSpaceInit | null = null;
@@ -156,6 +176,7 @@ export function createEncoding(context: EncodeContext, picture: (frame: number) 
     name = segment;
     encoder = new VideoEncoder({
       output: (chunk, meta) => {
+        outputs++;
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
         chunks.push(data);
@@ -181,13 +202,13 @@ export function createEncoding(context: EncodeContext, picture: (frame: number) 
     image.close();
     count++;
     while (encoder!.encodeQueueSize > depth && !failure) {
-      await new Promise<void>((done) => { wake = done; encoder!.addEventListener('dequeue', () => done(), { once: true }); });
+      await answered(new Promise<void>((done) => { wake = done; encoder!.addEventListener('dequeue', () => done(), { once: true }); }), () => outputs, 30);
     }
     if (failure) throw failure;
   }
 
   async function finishSegment() {
-    await encoder!.flush();
+    await answered(encoder!.flush(), () => outputs, 30);
     encoder!.close();
     await uploads;
     if (failure) throw failure;
