@@ -16,9 +16,9 @@ const COPY = {
   compose: [['Line', 'everything up.'], 'The GPU does the moving.'],
   change: ['Change one scene.', 'Render one scene.'],
   formats: ['One file.', 'Every shape.'],
-  speed: ['10 seconds of video.', 'Rendered in', '3.8'],
-  proof: '1080p30, median of four runs, RTX 5060 Ti',
-  end: ['Video, written as code.', 'Now with Kiln, its own 3D modeler.', 'by ZorQelis AI'],
+  speed: ['10 seconds of video.', 'Rendered in', '3.9'],
+  proof: '1080p30, median of three runs, RTX 5060 Ti',
+  end: ['Video, written as code.', 'With Kiln, its own 3D modeler.', 'by ZorQelis AI'],
 } as const;
 
 /** A headline, on one line where there is room for it, and the line under it. */

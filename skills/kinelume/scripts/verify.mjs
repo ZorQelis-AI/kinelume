@@ -47,7 +47,8 @@ const run = (command, commandArgs, options = {}) => {
 /**
  * The clearest thing in a large picture that a picture of half its width could not hold: the greatest difference (0 to
  * 255) between a frame and itself made half as large and enlarged again, over ten frames. Real 4K with text or edges in
- * focus was measured at 86 to 141; 1080p that somebody enlarged stays under 30, whatever its bitrate.
+ * focus was measured at 86 to 141; 1080p that somebody enlarged stays under 30 on Windows and reached 36 on Linux, whose
+ * fonts are drawn differently.
  */
 function detail(target, duration) {
   let most = 0;
@@ -106,7 +107,7 @@ function judge(info) {
   const expected = Math.round(v.fps * (v.duration || info.duration));
   if (Math.abs(v.frames - expected) > 1) bad('error', 'frame-count', `The video has ${v.frames} frames but ${(v.duration || info.duration).toFixed(2)} s at ${v.fps.toFixed(2)} fps should have about ${expected}; frames were dropped or repeated.`);
   if (v.width % 2 || v.height % 2) bad('warn', 'odd-size', `${v.width}×${v.height} has an odd side; H.264 players may refuse it.`);
-  if (info.detail !== undefined && info.detail < 34) bad('warn', 'enlarged', `The file is ${v.width}×${v.height}, but nothing in it is finer than a picture of half that size could show: it was probably enlarged, or everything is out of focus. Render the video itself at this size (kinelume render --size 4k) instead of enlarging a smaller file.`);
+  if (info.detail !== undefined && info.detail < 48) bad('warn', 'enlarged', `The file is ${v.width}×${v.height}, but nothing in it is finer than a picture of half that size could show: it was probably enlarged, or everything is out of focus. Render the video itself at this size (kinelume render --size 4k) instead of enlarging a smaller file.`);
   if (v.pixFmt === 'yuvj420p' || v.range === 'pc') bad('warn', 'full-range', 'The video is tagged full-range (yuvj420p). Most players handle it, but some show washed-out or crushed colours; --share makes a limited-range copy.');
   if (v.matrix && v.matrix !== 'bt709') bad('warn', 'matrix', `The colour matrix is ${v.matrix}, not bt709; colours may shift slightly in some players.`);
   const a = info.audio;
