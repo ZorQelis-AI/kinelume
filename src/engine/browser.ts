@@ -34,7 +34,8 @@ export function findBrowser(): string {
 
 /**
  * How WebGL is drawn. `hardware` uses the graphics card; `software` uses SwiftShader on the CPU (slow, but works on
- * servers and CI machines without a GPU); `auto` is `hardware` unless KINELUME_GL says otherwise.
+ * servers and CI machines without a GPU) and leaves the video hardware alone too; `auto` is `hardware` unless
+ * KINELUME_GL says otherwise.
  */
 export type GlMode = 'auto' | 'hardware' | 'software';
 
@@ -178,7 +179,8 @@ export async function launch({ gpu, gl = 'auto', server }: { gpu: boolean; gl?: 
       '--disable-backgrounding-occluded-windows',
       ...offline(Number(new URL(server).port)),
       ...(software
-        ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+        // No graphics card means no video hardware either: a virtual Mac offers an encoder that stops answering.
+        ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-accelerated-video-decode', '--disable-accelerated-video-encode']
         : gpu
           ? ['--enable-gpu', '--ignore-gpu-blocklist', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])]
           : ['--disable-gpu']),

@@ -29,6 +29,9 @@ export function encoderConfig(width: number, height: number, fps: number, bitrat
  * plenty; 14 doubled the file for a quarter of a decibel.
  */
 const quantizerFor = (width: number, height: number) => (width * height > 4.5e6 ? 16 : 18);
+const STALL = "EncodingError: the browser's video encoder gave nothing for";
+/** Set once the browser's encoder has stopped answering in this page: it is not trusted with a video after that. */
+let stalled = false;
 /**
  * Waits for the browser's encoder, and gives up when it has produced nothing for `seconds`. It can stall without ever
  * saying so (seen on a Mac without a graphics card), and a render would then wait for ever. Counted in ticks of a real
@@ -42,11 +45,19 @@ export function answered<T>(work: Promise<T>, progress: () => number, seconds: n
       if (at !== seen) { seen = at; quiet = 0; return; }
       if (++quiet < seconds) return;
       clearInterval(timer);
-      reject(new Error(`EncodingError: the browser's video encoder gave nothing for ${seconds} s.`));
+      reject(new Error(`${STALL} ${seconds} s.`));
     }, tick);
     work.then((value) => { clearInterval(timer); resolve(value); }, (error) => { clearInterval(timer); reject(error); });
   });
 }
+/** Remembers a stall; any other error only means that this way of encoding does not work. */
+function noted(error: unknown) {
+  if (String(error).includes(STALL)) stalled = true;
+  return false;
+}
+/** Whether the browser says it takes these settings. Even the question has been seen to stay unanswered. */
+const supported = (config: VideoEncoderConfig) =>
+  answered(VideoEncoder.isConfigSupported(config), () => 0, 10).then((answer) => !!answer.supported, noted);
 /**
  * Encodes three grey frames and finishes. Saying yes to a setting is not the same as doing it: Chrome on a Mac without a
  * hardware encoder accepts constant quality and then fails with "Flushing error" when the video is finished.
@@ -66,8 +77,8 @@ async function works(config: VideoEncoderConfig, quantizer: number | null): Prom
     }
     await answered(encoder.flush(), () => outputs, 8);
     return !failed;
-  } catch {
-    return false;
+  } catch (error) {
+    return noted(error);
   } finally {
     if (encoder && encoder.state !== 'closed') encoder.close();
   }
@@ -75,17 +86,20 @@ async function works(config: VideoEncoderConfig, quantizer: number | null): Prom
 /** The same settings, but for constant quality; null when this encoder only works towards a bitrate. */
 async function constantQuality(config: VideoEncoderConfig): Promise<VideoEncoderConfig | null> {
   const { bitrate: _, ...rest } = config, steady: VideoEncoderConfig = { ...rest, bitrateMode: 'quantizer' };
-  if (!(await VideoEncoder.isConfigSupported(steady).catch(() => null))?.supported) return null;
+  if (!await supported(steady)) return null;
   return await works(steady, quantizerFor(config.width, config.height)) ? steady : null;
 }
 
 /** Whether this browser can encode H.264 at this size, and how; runs before the scene is set up, in parallel with it. */
 export async function probeEncoder(config: VideoEncoderConfig): Promise<'hardware' | 'software' | null> {
-  if (typeof VideoEncoder === 'undefined') return null;
+  if (stalled || typeof VideoEncoder === 'undefined') return null;
   for (const [name, acceleration] of [['hardware', 'prefer-hardware'], ['software', 'prefer-software']] as const) {
     const wanted: VideoEncoderConfig = { ...config, hardwareAcceleration: acceleration };
-    const support = await VideoEncoder.isConfigSupported(wanted).catch(() => ({ supported: false }));
-    if (support.supported && (await works(wanted, null) || await constantQuality(wanted))) return name;
+    const taken = await supported(wanted);
+    // Both ways are tried: an encoder that stops answering in one is not used in the other, and FFmpeg encodes.
+    const plain = taken && await works(wanted, null), even = taken && !stalled && !!await constantQuality(wanted);
+    if (stalled) return null;
+    if (plain || even) return name;
   }
   return null;
 }
