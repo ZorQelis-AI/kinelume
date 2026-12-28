@@ -1,6 +1,6 @@
-# KineLume design, version 0.5
+# KineLume design, version 0.1
 
-The map of the code and the contracts between its parts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); what changed in 0.5 is in section 15 and [CHANGELOG.md](CHANGELOG.md).
+The map of the code and the contracts between its parts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the newest large change is in section 15; releases are in [CHANGELOG.md](CHANGELOG.md).
 
 Replaces the v0.1 proposal (a native engine without a browser). The change: HTML, CSS, React and GSAP are now first-class, so the engine keeps a browser and instead makes it do far less work.
 
@@ -98,7 +98,7 @@ Inspired by Sculta's ideas, written independently (Sculta is GPL-3.0).
 
 ## 9. What this version does not include
 
-Distributed rendering, an embeddable player or editor, HDR output, transcription and speech, asset generators and library search, shape morphing, automatic rigging, compatibility layers for Remotion or HyperFrames projects. (0.3 added the MCP server, props and batch rendering, and WebM, ProRes, GIF and PNG output with transparency.)
+Distributed rendering, an embeddable player or editor, HDR output, transcription and speech, asset generators and library search, shape morphing, automatic rigging, compatibility layers for Remotion or HyperFrames projects. (Later work added the MCP server, props and batch rendering, and WebM, ProRes, GIF and PNG output with transparency.)
 
 ## 10. Honest limits
 
@@ -107,7 +107,7 @@ Distributed rendering, an embeddable player or editor, HDR output, transcription
 - A scene made entirely of live planes gains nothing from photographs: it is as fast as Chrome can draw into a canvas, and where Chrome cannot, as slow as a screenshot renderer.
 - Speed against Remotion and HyperFrames is measured only on two scenes written by KineLume's author (README).
 
-## 11. Version 0.2: what the audit changed
+## 11. What the first audit changed
 
 An audit of 0.1 (ours plus a second agent's report, each claim checked against the code) led to these changes. Claims that did not hold up were not acted on: Ctrl+C does not orphan Chrome (puppeteer already handles the signals), and the shader's grow/blur units are consistent.
 
@@ -120,20 +120,20 @@ An audit of 0.1 (ours plus a second agent's report, each claim checked against t
 - **Found by the new tests.** The FFmpeg encoder path lost the last frame of every scene (B-frames); the checker flagged text against itself on layers; the server accepted a segment named `..`.
 - **Found while building the agent skill.** Simultaneous renders of one project raced on cache files: two runs encoding the identical scene shared one temporary file, and on Windows renaming over a file another run was reading failed with `EPERM` (about one run in four under a three-way stress test). Cache files are named by their content, so a publish that finds the file already present now keeps it and drops its own copy (`src/engine/fsutil.ts`); temporary names are per-run. The stale `nondeterministic` warning (it still flagged `Math.random` and `Date.now` after they became render-clock deterministic) now flags only real timers and `fetch`.
 
-## 12. Version 0.3: what changed and why
+## 12. The engineering pass after it: what changed and why
 
-An engineering pass on the 0.2 audit (`../kinelume-audit-and-roadmap.md`), each claim checked against the code first, plus an independent review. The report is `../kinelume-0.3-engineering-report.md`.
+An engineering pass on that audit, each claim checked against the code first, plus an independent review.
 
-- **Security boundary made real.** The 0.2 safety list said the pages could only reach the local server; WebSockets bypassed request interception, and the bundler could pull any file on disk into the page. Now a content policy covers WebSocket and EventSource, the render browsers have no DNS and no WebRTC, and imports must stay inside the project root (`SECURITY.md`).
+- **Security boundary made real.** The earlier safety list said the pages could only reach the local server; WebSockets bypassed request interception, and the bundler could pull any file on disk into the page. Now a content policy covers WebSocket and EventSource, the render browsers have no DNS and no WebRTC, and imports must stay inside the project root (`SECURITY.md`).
 - **Output pipeline generalised.** A pure planner (`engine/output.ts`) decides container, codec, alpha, quality and audio and refuses impossible combinations. H.264 without alpha keeps the fast path through the browser's encoder; every other format goes through FFmpeg per scene into Matroska segments joined by FFmpeg's concat list, so per-scene caching works for every format. GIF and PNG go through a lossless intermediate.
 - **Colour fixed at the source.** The browser's encoder chose full range when given RGB frames. The compositor now converts each frame to I420 itself (BT.709, limited range, chroma averaged per 2x2 block) and gives the encoder that, tagged. Fidelity against the canvas is the same as before; the files are standard.
 - **Transparency.** The compositor can clear to transparent; the post-effects pass keeps alpha and writes straight (not premultiplied) colour, which is what VP9, ProRes 4444, PNG and GIF expect. Checks judge a transparent video over its theme background.
 - **Props without re-bundling.** Props are embedded in the stage page, so new props need a page reload, not a new bundle or new browsers. Live scenes include the props in their cache key; other scenes are keyed by their markup, so a batch renders each scene once per distinct content.
 - **Packaging.** Dependencies are found the way Node finds them (they were assumed to be in `kinelume/node_modules`, which npm does not guarantee). The command line ships built.
 
-## 13. Version 0.4: what the second audit changed
+## 13. What the second audit changed
 
-Every claim was reproduced on the earlier code before anything was changed, and measured again after. The report is `../kinelume-0.4-engineering-report.md`.
+Every claim was reproduced on the earlier code before anything was changed, and measured again after.
 
 - **The picture is the reference.** The compositor was compared with Chrome's own rendering of the same moment, pixel by pixel. That showed what no test had: settled text was resampled at a scale of 1.06, clip boxes did not travel with their elements, footage was a frame late. Photographs are now taken at whole-number scales on a 4-pixel grid, drawn at rest without any filtering, and through a four-tap area filter when they shrink.
 - **Keys first, making later.** A session used to photograph, build and probe everything when it opened. Now it works out what everything would be called, and makes only what is asked for and not yet there. Lazy making is why a still, a cached render and an edited scene got faster; hardly anything in the per-frame loop did, because the graphics card's encoder sets that pace.
@@ -142,7 +142,7 @@ Every claim was reproduced on the earlier code before anything was changed, and 
 - **Kiln stands on its kernel.** Its 2D cuts were bookkeeping (a list of holes), so crossing shapes gave broken meshes. They now go through the same kernel as the solids, and everything that kernel offers cheaply (hulls, rounding, smoothing, distance fields) is a method on a form.
 - **One renderer.** `kinelume model`, contact sheets, the preview and the checks all draw with the compositor that renders the video, so what is looked at is what will be filmed.
 
-## 14. What making two films taught (0.4)
+## 14. What making two films taught
 
 The two films in `examples/` were made with the skill's own instructions, and every place where that went wrong was fixed in the framework or the skill rather than worked around in the film.
 
@@ -152,9 +152,9 @@ The two films in `examples/` were made with the skill's own instructions, and ev
 - **A default may be shared, a result may not.** `standardMaterial` cached its result; the first caller who changed one changed them all. Sharing now happens where nobody holds the object.
 - **Offsets, not mitres, when details vanish.** A bevel moves each corner inwards while that keeps the outline's shape. When it would not, the layers are true offsets and the bands between them are triangulated, which holds for any outline.
 
-## 15. Version 0.5: a large picture, a cutting room, a figure that walks
+## 15. A large picture, a cutting room, a figure that walks
 
-- **Draw at the size you promise.** An earlier build of 0.5 drew each sample at half the width and height, every one at another place between the pixels, and laid them together. It was quick, and it was wrong: relief and texture were measured across large pixels, and thin bright lines came out as dots. Compared with a frame of 256 full samples it was hardly nearer than an enlarged 1080p frame in some shots. Now every sample is drawn whole, and the time is won where it does not show: a tile stops when two halves of its samples agree.
+- **Draw at the size you promise.** An earlier build drew each sample at half the width and height, every one at another place between the pixels, and laid them together. It was quick, and it was wrong: relief and texture were measured across large pixels, and thin bright lines came out as dots. Compared with a frame of 256 full samples it was hardly nearer than an enlarged 1080p frame in some shots. Now every sample is drawn whole, and the time is won where it does not show: a tile stops when two halves of its samples agree.
 - **Trouble of the machine is not trouble of the video.** A lost graphics context used to end a render that was fine. The two are told apart in one function (`machineTrouble`), and only the first kind is tried again.
 - **An edit is data, and an operation is a function.** The command line, the agent and the mouse all call the same pure functions, so no two of them can disagree about what a ripple trim is. The file is JSON with a clip to a line: a cut is a change that a colleague can review.
 - **Nothing of the person's is ever dropped.** Edits are written with a rename that retries, compared with the disk before they are written, and remembered in a history that `clean` leaves alone.

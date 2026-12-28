@@ -59,7 +59,7 @@ const PICTURES: Record<Name, () => ReactNode> = {
   'cover-lighthouse-tall': () => <><Lighthouse second={3.0} vertical /><Layer className="night tall"><h1>This lighthouse<br />is a text file.</h1></Layer></>,
   'cover-twice-fired-wide': () => <Layer className="cover fired"><img className="full" src={asset('assets/film-twice-fired.jpg')} /><h1>Twice<br />Fired</h1></Layer>,
   'cover-last-letter-wide': () => <Layer className="cover letter"><img className="full" src={asset('assets/film-last-letter.jpg')} /></Layer>,
-  'card-announce': () => <><Mark3D vertical /><Layer className="card"><h1>KineLume 0.5</h1><p>Video, written as code. Now with Kiln, its own 3D modeler.</p><footer>by ZorQelis AI</footer></Layer></>,
+  'card-announce': () => <><Mark3D vertical /><Layer className="card"><h1>KineLume</h1><p>Video, written as code. With Kiln, its own 3D modeler.</p><footer>by ZorQelis AI</footer></Layer></>,
   'card-kiln': () => <><Lighthouse second={24.6} vertical /><Layer className="card night"><h1>3D models,<br />written as code.</h1><footer>Kiln, in KineLume</footer></Layer></>,
   'card-code': () => (
     <Layer className="card code">
@@ -68,7 +68,7 @@ const PICTURES: Record<Name, () => ReactNode> = {
       <h1>The code. The picture.</h1>
     </Layer>
   ),
-  'card-speed': () => <Layer className="card speed"><h1>10 seconds<br />of video.<br />Rendered in</h1><b>3.9<i>s</i></b><p>KineLume 0.5, 1080p. Median of three rounds on an RTX 5060 Ti.</p></Layer>,
+  'card-speed': () => <Layer className="card speed"><h1>10 seconds<br />of video.<br />Rendered in</h1><b>3.9<i>s</i></b><p>KineLume 0.1, 1080p. Median of three rounds on an RTX 5060 Ti.</p></Layer>,
   avatar: () => <Layer className="avatar"><Logo dark /></Layer>,
   'avatar-light': () => <Layer className="avatar light"><Logo /></Layer>,
 };
