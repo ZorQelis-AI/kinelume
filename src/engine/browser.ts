@@ -1,6 +1,6 @@
 // Uses the Chrome or Edge already on the machine; nothing is downloaded.
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer-core';
@@ -72,18 +72,39 @@ export const within = async (ms: number, ...things: Promise<unknown>[]) => {
 };
 
 /**
+ * Deletes a folder one file after the other, and says whether nothing is left. `rm` starts all deletions at once: a profile
+ * has a thousand files, Node has four workers for all file work, and everything else that reads or writes (a save in an
+ * editor, a photograph on its way to the cache) would wait behind them for seconds.
+ */
+export async function clearFolder(folder: string): Promise<boolean> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? null : []));
+  if (!entries) return true;
+  const gone = (error: NodeJS.ErrnoException) => error.code === 'ENOENT';
+  let clear = true;
+  for (const entry of entries) {
+    const path = join(folder, entry.name);
+    if (!(entry.isDirectory() ? await clearFolder(path) : await unlink(path).then(() => true, gone))) clear = false;
+  }
+  return clear && rmdir(folder).then(() => true, gone);
+}
+
+/** One profile at a time. */
+let clearing: Promise<unknown> = Promise.resolve();
+const inLine = (folder: string): Promise<boolean> => { const mine = clearing.then(() => clearFolder(folder)); clearing = mine.catch(() => {}); return mine; };
+
+/**
  * Deletes a browser's profile, giving a virus scanner or a slow exit a moment to let go of its files. What cannot be
- * deleted now is tried again for as long as this process lives anyway, without keeping it alive, and after that is left
- * for the next run: retrying inside a recursive delete multiplies, and has kept finished commands from ending for minutes.
+ * deleted now is tried again every two seconds for as long as this process lives anyway, without keeping it alive, and after
+ * five minutes is left for the next run. (A busy Windows holds the files of an ended browser for a minute or two. Another
+ * try costs little: only the files that were held are still there.)
  */
 async function removeProfile(folder: string) {
-  const gone = () => rm(folder, { recursive: true, force: true, maxRetries: 0 }).then(() => true, () => false);
   for (const pause of [0, 100, 400]) {
     if (pause) await wait(pause);
-    if (await gone()) return;
+    if (await inLine(folder)) return;
   }
-  let tries = 30;
-  const again = () => setTimeout(async () => { if (!(await gone()) && --tries) again(); }, 1000).unref();
+  let tries = 150;
+  const again = () => setTimeout(async () => { if (!(await inLine(folder)) && --tries) again(); }, 2000).unref();
   again();
 }
 

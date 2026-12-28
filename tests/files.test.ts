@@ -1,10 +1,12 @@
 // Files that KineLume takes in, keeps and throws away: names, models that share one, the cache and its limit.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { addAsset, tidy } from '../src/engine/assets';
+import { clearFolder } from '../src/engine/browser';
 import { atomicWrite } from '../src/engine/fsutil';
 import { trimCache } from '../src/engine/tidy';
 
@@ -48,4 +50,18 @@ test('a file of the cache is replaced whole, also while others read it', async (
   await Promise.all([...Array.from({ length: 6 }, () => atomicWrite(file, '"new"')), ...Array.from({ length: 40 }, async () => assert.match(readFileSync(file, 'utf8'), /^"(old|new)"$/))]);
   assert.equal(readFileSync(file, 'utf8'), '"new"');
   assert.deepEqual(readdirSync(join(folder, 'atomic')), ['a.json'], 'nothing is left behind');
+});
+
+test('a large folder is cleared without holding up other file work', async () => {
+  const own = mkdtempSync(join(tmpdir(), 'kinelume-clear-')), other = join(own, 'other.txt'), full = join(own, 'profile');
+  writeFileSync(other, 'x');
+  for (let d = 0; d < 12; d++) { mkdirSync(join(full, `d${d}`, 'deep'), { recursive: true }); for (let i = 0; i < 80; i++) writeFileSync(join(full, `d${d}`, i % 2 ? 'deep' : '.', `f${i}`), 'x'); }
+  let done = false, slowest = 0;
+  const cleared = clearFolder(full).finally(() => { done = true; });
+  while (!done) { const t = performance.now(); await readFile(other); slowest = Math.max(slowest, performance.now() - t); await new Promise((next) => setTimeout(next, 4)); }
+  assert.equal(await cleared, true);
+  assert.equal(existsSync(full), false);
+  assert.ok(slowest < 400, `a small file took ${Math.round(slowest)} ms to read meanwhile`);
+  assert.equal(await clearFolder(full), true, 'a folder that is not there is clear');
+  rmSync(own, { recursive: true, force: true });
 });

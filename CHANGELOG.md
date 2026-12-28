@@ -47,6 +47,7 @@ True 4K, a cutting room, and a modeler that needs no other 3D program beside it.
 - `fire` and `smoke` that have an inside, `tumble` for things that fall and break, `cloth`; `near` and `far` for the camera of a landscape.
 - Four sounds: `shatter`, `ignite`, `rubble`, `flap`.
 - **A missing value in a world's props is named.** A camera made from `undefined` used to see nothing, and the picture was empty without a word.
+- **The preview keeps up with quick changes.** Edits that come while a frame is drawn share one new start instead of waiting in line for one each, and the folders of ended browsers are cleared one file at a time, so that other file work does not stand behind a thousand deletions.
 
 ### Also
 

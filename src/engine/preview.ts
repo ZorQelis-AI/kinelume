@@ -142,14 +142,19 @@ export async function startPreview(entry: string, options: PreviewOptions = {}):
   };
 
   // ---- edits ----
-  let edited: ReturnType<typeof setTimeout> | undefined;
+  let edited: ReturnType<typeof setTimeout> | undefined, waiting = false;
   let watcher: FSWatcher | null = null;
   try {
     watcher = watch(session.project, { recursive: true }, (_, name) => {
       if (name && IGNORED.test(String(name))) return;
       clearTimeout(edited);
       // Editors save in several steps.
-      edited = setTimeout(() => void change('reading', () => session.refresh()), 150);
+      edited = setTimeout(() => {
+        // Quick changes would each wait for the one before to be drawn. One that has not begun reads the newest files anyway.
+        if (waiting) return;
+        waiting = true;
+        void change('reading', () => { waiting = false; return session.refresh(); });
+      }, 150);
     });
     watcher.on('error', (error) => log(`No longer following edits: ${error.message}`));
   } catch (error) {
