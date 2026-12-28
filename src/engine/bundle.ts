@@ -200,6 +200,7 @@ export async function bundleStage(entry: string, outdir: string, options: Bundle
           import '@fontsource-variable/space-grotesk';
           import * as file from ${JSON.stringify(entry)};
           import { mount, validateProps } from ${JSON.stringify(join(FRAMEWORK, 'src/stage/runtime.tsx'))};
+          window.__klStarted = true;
           const video = file.default;
           // Available even when this page's own props are rejected, so a batch can check every row in one page.
           window.__klValidate = (props) => validateProps(video, props);
@@ -208,6 +209,8 @@ export async function bundleStage(entry: string, outdir: string, options: Bundle
         loader: 'tsx',
       },
       outfile: join(outdir, 'stage.js'),
+      // What the project throws while its files load happens before `mount`, which would otherwise be waited for in vain.
+      banner: { js: "addEventListener('error', (e) => { if (!window.__klStarted) window.__klError ??= String((e.error && e.error.stack) || e.message); });" },
       alias: {
         kinelume: join(FRAMEWORK, 'src/index.ts'),
         'kinelume/score': join(FRAMEWORK, 'src/score/index.ts'),

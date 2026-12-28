@@ -37,6 +37,8 @@ test('mistakes in a video are named where they are made', { timeout: 240_000 }, 
   const cases: [entry: string, expected: RegExp, level?: Finding['level']][] = [
     [project('export default 5;'), /video\.tsx has no video: it must "export default defineVideo/],
     [project("import { Layer } from 'kinelume';\nexport const other = Layer;"), /video\.tsx has no video/],
+    // Thrown while the files load, before there is a video to mount: said at once, not after two minutes of waiting.
+    [project('const { at } = undefined as never as { at: number };\nexport default at;'), /The video failed to load:\nTypeError: Cannot destructure property 'at'/],
     [video(`<Scene id="same" duration={1}>${text}</Scene><Scene id="same" duration={1}>${text}</Scene>`), /Two scenes are called "same"/],
     [video(`<Scene id={undefined as never} duration={1}>${text}</Scene>`), /A <Scene> has no id: give each its own/],
     [video(`<Scene id="s" duration={60000000}>${text}</Scene>`), /lasts 60000000 seconds; the longest scene is 12 hours/],
