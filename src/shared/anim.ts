@@ -134,6 +134,19 @@ export function animProblem(a: unknown): string | null {
   return null;
 }
 
+/**
+ * Animations that a world was handed in its props and that cannot be evaluated, each with the place it stands at. A world
+ * gets its props as they are, so without this a value that is missing becomes an empty picture and nobody says why.
+ */
+export function strayAnims(props: unknown, at = '', depth = 0): [path: string, problem: string][] {
+  if (!props || typeof props !== 'object' || depth > 8) return [];
+  if (Array.isArray(props)) return props.length > 400 ? [] : props.flatMap((v, i) => strayAnims(v, `${at}[${i}]`, depth + 1));
+  const names = Object.keys(props), { keys: path, curve: bends } = props as { keys?: unknown; curve?: unknown }, points = path ?? bends;
+  const anim = names.length === 1 ? Array.isArray(points) && points.length > 0 && points.every((p) => Array.isArray(p) && p.length >= 2 && p.length <= 3 && p.slice(0, 2).every((v) => v === null || typeof v === 'number')) : names.length === 2 && 'spin' in props && 'from' in props;
+  if (anim) { const why = animProblem(props); return why ? [[at || 'the props', why]] : []; }
+  return names.flatMap((name) => strayAnims((props as Record<string, unknown>)[name], at ? `${at}.${name}` : name, depth + 1));
+}
+
 export function tween(
   from: number,
   to: number,

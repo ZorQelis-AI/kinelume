@@ -40,10 +40,13 @@ True 4K, a cutting room, and a modeler that needs no other 3D program beside it.
 - **Booleans four to eight times as fast** when many follow each other: solids stay in the kernel between operations, and cuts in a row are made at once. Bevels can choose their edges (`only: 'top'`).
 - `.shatter`, `.sculpt`, `sdf.of(form)`; `path` for lines through space; `scatter`, `ring`, `rows` for places. Finishes take `sheen`, `iridescence`, `thick`.
 
+- **A tube can follow a curve**: `form.tube(path.through([...]), radius)`, and a list of radii is spread along it, for branches, horns and cables.
+
 ### Worlds
 
 - `fire` and `smoke` that have an inside, `tumble` for things that fall and break, `cloth`; `near` and `far` for the camera of a landscape.
 - Four sounds: `shatter`, `ignite`, `rubble`, `flap`.
+- **A missing value in a world's props is named.** A camera made from `undefined` used to see nothing, and the picture was empty without a word.
 
 ### Also
 
@@ -69,6 +72,8 @@ True 4K, a cutting room, and a modeler that needs no other 3D program beside it.
 - Splitting an edit at 23.976 frames a second could leave a clip of no length; a crossfade longer than its clips is refused.
 - **Tighter walls**: a page can reach nothing but its own run's server, not even other programs of the same computer; see [SECURITY.md](SECURITY.md).
 - New film: [Twice Fired](films/twice-fired), 113 s. The bird in The Last Letter is a bird now, and its flowers no longer vanish edge-on.
+- An error thrown while a video's files load is reported at once, not after two minutes of waiting.
+- The preview runs its checks once nobody waits for a frame, so a change is seen sooner.
 
 ## 0.4.0
 
